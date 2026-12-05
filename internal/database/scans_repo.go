@@ -896,11 +896,11 @@ func (d *DB) RecountWorkspaceScans(ctx context.Context, workspaceID string) erro
 	}
 	defer func() { _ = tx.Rollback() }()
 	count := func(severity string) string {
-		return `(SELECT COUNT(*) FROM findings f WHERE f.scan_id=scans.id AND f.severity='` + severity + `' AND NOT EXISTS (SELECT 1 FROM suppressed_findings s WHERE s.workspace_id=scans.workspace_id AND s.fingerprint=f.fingerprint))`
+		return `(SELECT COUNT(*) FROM findings f WHERE f.scan_id=scans.id AND f.severity='` + severity + `' AND NOT EXISTS (SELECT 1 FROM suppressed_findings s WHERE s.workspace_id=scans.workspace_id AND s.fingerprint=f.fingerprint AND (scans.kind='full' OR COALESCE(f.diff_class,'')='existing')))`
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE scans SET critical_count=`+count("critical")+`,high_count=`+count("high")+`,medium_count=`+count("medium")+`,low_count=`+count("low")+`,info_count=`+count("info")+` WHERE workspace_id=? AND kind='full' AND finished_at IS NOT NULL`, workspaceID)
+	_, err = tx.ExecContext(ctx, `UPDATE scans SET critical_count=`+count("critical")+`,high_count=`+count("high")+`,medium_count=`+count("medium")+`,low_count=`+count("low")+`,info_count=`+count("info")+` WHERE workspace_id=? AND kind IN ('full','diff','diff_base') AND finished_at IS NOT NULL`, workspaceID)
 	if err == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE scans SET total_findings=critical_count+high_count+medium_count+low_count+info_count WHERE workspace_id=? AND kind='full' AND finished_at IS NOT NULL`, workspaceID)
+		_, err = tx.ExecContext(ctx, `UPDATE scans SET total_findings=critical_count+high_count+medium_count+low_count+info_count WHERE workspace_id=? AND kind IN ('full','diff','diff_base') AND finished_at IS NOT NULL`, workspaceID)
 	}
 	if err != nil {
 		return err
