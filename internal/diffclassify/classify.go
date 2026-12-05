@@ -4,6 +4,7 @@
 package diffclassify
 
 import (
+	"math"
 	pathpkg "path"
 	"sort"
 	"strings"
@@ -93,6 +94,94 @@ func (e hunkLineEvidence) Line(side DiffSide, path string, line int) (string, bo
 		return "", false
 	}
 	return normalizeEvidenceLine(text), true
+}
+
+// maxEvidenceLineComparisons bounds analyzer-reported ranges when the evidence
+// source cannot enumerate real touched lines; crossing it fails closed.
+const maxEvidenceLineComparisons = 4096
+
+type touchedLineWalker interface {
+	walkTouchedLinesInRange(path string, startLine, endLine int, visit func(int) bool) bool
+}
+
+func (e hunkLineEvidence) walkTouchedLinesInRange(path string, startLine, endLine int, visit func(int) bool) bool {
+	if startLine < 1 || endLine < startLine {
+		return false
+	}
+	hunkSet, ok := e.hunks[normalizeDiffPath(path)]
+	if !ok {
+		return true
+	}
+	if hunkSet.FullyTouched {
+		return walkLimitedLineRange(startLine, endLine, visit)
+	}
+	for _, hunk := range hunkSet.Hunks {
+		hunkStart, hunkEnd, ok := touchedHunkRange(hunk)
+		if !ok {
+			return false
+		}
+		if hunkEnd < startLine || hunkStart > endLine {
+			continue
+		}
+		if hunkStart < startLine {
+			hunkStart = startLine
+		}
+		if hunkEnd > endLine {
+			hunkEnd = endLine
+		}
+		if !walkLineRange(hunkStart, hunkEnd, visit) {
+			return true
+		}
+	}
+	return true
+}
+
+func touchedHunkRange(hunk gitx.Hunk) (int, int, bool) {
+	start := hunk.HeadStart
+	if start < 1 {
+		start = 1
+	}
+	if hunk.HeadCount < 0 {
+		return 0, 0, false
+	}
+	end := start
+	if hunk.HeadCount > 0 {
+		if hunk.HeadCount-1 > math.MaxInt-start {
+			return 0, 0, false
+		}
+		end = start + hunk.HeadCount - 1
+	}
+	return start, end, true
+}
+
+func walkTouchedLines(lines LineEvidence, path string, startLine, endLine int, visit func(int) bool) bool {
+	if walker, ok := lines.(touchedLineWalker); ok {
+		return walker.walkTouchedLinesInRange(path, startLine, endLine, visit)
+	}
+	return walkLimitedLineRange(startLine, endLine, func(line int) bool {
+		if !lines.Touched(path, line, line) {
+			return true
+		}
+		return visit(line)
+	})
+}
+
+func walkLimitedLineRange(startLine, endLine int, visit func(int) bool) bool {
+	if startLine < 1 || endLine < startLine || endLine-startLine+1 > maxEvidenceLineComparisons {
+		return false
+	}
+	walkLineRange(startLine, endLine, visit)
+	return true
+}
+
+func walkLineRange(startLine, endLine int, visit func(int) bool) bool {
+	count := endLine - startLine + 1
+	for offset := 0; offset < count; offset++ {
+		if !visit(startLine + offset) {
+			return false
+		}
+	}
+	return true
 }
 
 // normalizeEvidenceLine removes line terminators while preserving the bytes
@@ -447,22 +536,34 @@ func identicalLineEvidence(lines LineEvidence, headEntry, baseEntry *findingEntr
 		return false
 	}
 	compared := false
-	for headLineNumber := headEntry.startLine; headLineNumber <= headEntry.endLine; headLineNumber++ {
-		if !lines.Touched(headEntry.comparePath, headLineNumber, headLineNumber) {
-			continue
-		}
-		baseLineNumber := baseEntry.startLine + headLineNumber - headEntry.startLine
-		if baseLineNumber < baseEntry.startLine || baseLineNumber > baseEntry.endLine {
+	matched := true
+	bounded := walkTouchedLines(lines, headEntry.comparePath, headEntry.startLine, headEntry.endLine, func(headLineNumber int) bool {
+		baseLineNumber, ok := alignedBaseLineNumber(baseEntry.startLine, headEntry.startLine, headLineNumber)
+		if !ok || baseLineNumber < baseEntry.startLine || baseLineNumber > baseEntry.endLine {
+			matched = false
 			return false
 		}
 		headLine, headOK := lines.Line(DiffSideHead, headEntry.evidencePath, headLineNumber)
 		baseLine, baseOK := lines.Line(DiffSideBase, baseEntry.evidencePath, baseLineNumber)
 		if !headOK || !baseOK || headLine != baseLine {
+			matched = false
 			return false
 		}
 		compared = true
+		return true
+	})
+	return bounded && matched && compared
+}
+
+func alignedBaseLineNumber(baseStart, headStart, headLine int) (int, bool) {
+	if headLine < headStart {
+		return 0, false
 	}
-	return compared
+	offset := headLine - headStart
+	if offset > math.MaxInt-baseStart {
+		return 0, false
+	}
+	return baseStart + offset, true
 }
 
 func unmatchedHeadClass(entry findingEntry, changes changeIndex, manifestsChanged bool) DiffClass {

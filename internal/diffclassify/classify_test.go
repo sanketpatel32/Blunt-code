@@ -1,6 +1,7 @@
 package diffclassify
 
 import (
+	"math"
 	"testing"
 
 	"bluntcode/internal/analyzers"
@@ -287,6 +288,99 @@ func TestClassifyMultilineRangeEvidenceUsesTouchedLines(t *testing.T) {
 	})
 }
 
+func TestClassifyHugeReportedRangeUsesOnlyHunkEvidence(t *testing.T) {
+	base := storedFingerprints([]analyzers.Finding{
+		testFinding("ruff", "E501", "main.py", "line too long", analyzers.SeverityMedium, 1, math.MaxInt),
+	})
+	head := storedFingerprints([]analyzers.Finding{
+		testFinding("ruff", "E501", "main.py", "line too long", analyzers.SeverityMedium, 1, math.MaxInt),
+	})
+	lines := lineMap{
+		{DiffSideBase, "main.py", 2}: "same logical line",
+		{DiffSideHead, "main.py", 2}: "same logical line",
+	}
+	reads := 0
+	read := func(side DiffSide, path string, line int) (string, bool) {
+		reads++
+		return lines.read(side, path, line)
+	}
+	hunks := fileHunks("main.py", gitx.Hunk{BaseStart: 2, BaseCount: 1, HeadStart: 2, HeadCount: 1})
+
+	result := Classify(head, base, changeMap(modifiedChange("main.py")), NewLineEvidence(hunks, read), Coverage{}, false)
+
+	requireHeadClass(t, result, 0, DiffClassExisting)
+	if reads != 2 {
+		t.Fatalf("line reads = %d, want only the head and base touched-line reads", reads)
+	}
+}
+
+func TestClassifyFullyTouchedRangeEvidenceBound(t *testing.T) {
+	newPair := func(start, end int) ([]analyzers.Finding, []analyzers.Finding) {
+		base := storedFingerprints([]analyzers.Finding{
+			testFinding("ruff", "E501", "main.py", "line too long", analyzers.SeverityMedium, start, end),
+		})
+		head := storedFingerprints([]analyzers.Finding{
+			testFinding("ruff", "E501", "main.py", "line too long", analyzers.SeverityMedium, start, end),
+		})
+		return head, base
+	}
+	newEvidence := func() ([]gitx.FileHunks, *int) {
+		reads := 0
+		return []gitx.FileHunks{{BasePath: "main.py", HeadPath: "main.py", FullyTouched: true}}, &reads
+	}
+
+	t.Run("small range still compares every line", func(t *testing.T) {
+		head, base := newPair(2, 3)
+		hunks, reads := newEvidence()
+		lines := lineMap{
+			{DiffSideBase, "main.py", 2}: "same first",
+			{DiffSideBase, "main.py", 3}: "same second",
+			{DiffSideHead, "main.py", 2}: "same first",
+			{DiffSideHead, "main.py", 3}: "same second",
+		}
+		read := func(side DiffSide, path string, line int) (string, bool) {
+			*reads++
+			return lines.read(side, path, line)
+		}
+		result := Classify(head, base, changeMap(modifiedChange("main.py")), NewLineEvidence(hunks, read), Coverage{}, false)
+		requireHeadClass(t, result, 0, DiffClassExisting)
+	})
+
+	t.Run("huge range fails closed", func(t *testing.T) {
+		head, base := newPair(1, math.MaxInt)
+		hunks, reads := newEvidence()
+		read := func(DiffSide, string, int) (string, bool) {
+			*reads++
+			return "same", true
+		}
+		result := Classify(head, base, changeMap(modifiedChange("main.py")), NewLineEvidence(hunks, read), Coverage{}, false)
+		requireHeadClass(t, result, 0, DiffClassIntroduced)
+		if *reads != 0 {
+			t.Fatalf("line reads = %d, want no reads for an unbounded fully-touched range", *reads)
+		}
+	})
+}
+
+func TestClassifyHugeReportedRangeUnknownEvidenceFailsClosed(t *testing.T) {
+	base := storedFingerprints([]analyzers.Finding{
+		testFinding("ruff", "E501", "main.py", "line too long", analyzers.SeverityMedium, 1, math.MaxInt),
+	})
+	head := storedFingerprints([]analyzers.Finding{
+		testFinding("ruff", "E501", "main.py", "line too long", analyzers.SeverityMedium, 1, math.MaxInt),
+	})
+	evidence := &countingEvidence{}
+
+	result := Classify(head, base, changeMap(modifiedChange("main.py")), evidence, Coverage{}, false)
+
+	requireHeadClass(t, result, 0, DiffClassIntroduced)
+	if evidence.touchedCalls != 1 {
+		t.Fatalf("touched calls = %d, want only the initial range probe", evidence.touchedCalls)
+	}
+	if evidence.lineCalls != 0 {
+		t.Fatalf("line calls = %d, want no line reads for an unbounded unknown range", evidence.lineCalls)
+	}
+}
+
 func TestClassifyDeletedFileIsFixedWithoutHeadCoverage(t *testing.T) {
 	base := storedFingerprints([]analyzers.Finding{
 		testFinding("ruff", "F401", "deleted.py", "unused import", analyzers.SeverityLow, 1, 1),
@@ -340,6 +434,21 @@ func TestClassifyProjectLicensePath(t *testing.T) {
 			requireHeadClass(t, result, 0, tc.want)
 		})
 	}
+}
+
+type countingEvidence struct {
+	touchedCalls int
+	lineCalls    int
+}
+
+func (e *countingEvidence) Touched(string, int, int) bool {
+	e.touchedCalls++
+	return true
+}
+
+func (e *countingEvidence) Line(DiffSide, string, int) (string, bool) {
+	e.lineCalls++
+	return "same", true
 }
 
 type recordingEvidence struct {
