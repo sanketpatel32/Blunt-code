@@ -117,10 +117,12 @@ type scanConfig struct {
 	diff string
 	head string
 	// gate is the CI fail-gate assembled from --fail-on and --max-findings;
-	// the zero value keeps the historical gate-free exit codes. Valid gate
-	// inputs are never zero, so resolution can tell omission from input while
-	// still layering the two pieces independently.
+	// the zero value keeps the historical gate-free exit codes. failOnSet
+	// preserves the explicit empty --fail-on form the flag historically
+	// accepted, so it can clear a configured severity gate instead of looking
+	// like an omitted flag.
 	gate        scans.GateConfig
+	failOnSet   bool
 	baselineSet bool
 }
 
@@ -280,14 +282,14 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 		return usageError("baseline must be a scan ID or the path of a SARIF file")
 	}
 	if explicit["fail-on"] {
-		if strings.TrimSpace(*failOn) == "" {
-			return usageError("fail-on must name at least one severity")
+		cfg.failOnSet = true
+		if strings.TrimSpace(*failOn) != "" {
+			spec, specErr := scans.ParseSeveritySpec(*failOn)
+			if specErr != nil {
+				return usageError(specErr.Error())
+			}
+			cfg.gate.FailOn = spec
 		}
-		spec, specErr := scans.ParseSeveritySpec(*failOn)
-		if specErr != nil {
-			return usageError(specErr.Error())
-		}
-		cfg.gate.FailOn = spec
 	}
 	if explicit["max-findings"] {
 		if *maxFindings <= 0 {
@@ -345,11 +347,26 @@ func applyScanRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr i
 	if err != nil {
 		return scanConfig{}, err
 	}
-	resolved := repoconfig.ResolveFullScan(root, repoCfg, repoconfig.ScanOverrides{
+	if repoCfg == nil {
+		// A missing config keeps the pre-D5 command behavior byte-for-byte:
+		// in particular the CLI's standard default does not suddenly become
+		// the workspace default merely because resolution machinery exists.
+		return cfg, nil
+	}
+	overrides := repoconfig.ScanOverrides{
 		Profile: cfg.profile, ProfileSet: cfg.profileSet,
-		Gate:     cfg.gate,
+		Gate: cfg.gate, FailOnSet: cfg.failOnSet,
 		Baseline: cfg.baseline, BaselineSet: cfg.baselineSet,
-	}, repoconfig.WorkspaceSettings{Profile: workspaceProfile})
+	}
+	workspace := repoconfig.WorkspaceSettings{Profile: workspaceProfile}
+	if cfg.diff != "" {
+		resolved := repoconfig.ResolveDiffScan(repoCfg, overrides, workspace)
+		cfg.profile = resolved.Profile
+		cfg.gate = resolved.Gate
+		cfg.baseline = ""
+		return cfg, nil
+	}
+	resolved := repoconfig.ResolveFullScan(root, repoCfg, overrides, workspace)
 	cfg.profile = resolved.Profile
 	cfg.gate = resolved.Gate
 	cfg.baseline = resolved.Baseline
@@ -360,6 +377,10 @@ func applyScanRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr i
 func runScan(args []string) {
 	os.Exit(runScanCommand(args, os.Stdout, os.Stderr))
 }
+
+// openScanCore is the production core constructor; tests replace it so the
+// normal scan command entry point can run hermetic analyzer fixtures.
+var openScanCore = openCore
 
 // scanSummary is everything the CLI prints after a scan reaches a terminal
 // state. It is kept as plain data so output rendering can be tested without
@@ -511,7 +532,7 @@ func runScanCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	app, release, err := openCore()
+	app, release, err := openScanCore()
 	if err != nil {
 		if errors.Is(err, instance.ErrAlreadyRunning) {
 			// The app holds the data directory, but it serves the same scan
