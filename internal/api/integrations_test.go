@@ -298,6 +298,49 @@ func TestIntegrationTestIntentUsesResolvedCredentialWithoutStoring(t *testing.T)
 	}
 }
 
+func TestGetWithWorkspaceScopeValidatesOnlyMatchingHostRepository(t *testing.T) {
+	fixture := newIntegrationFixture(t)
+	workspace, err := fixture.server.db.CreateWorkspace(context.Background(), core.Workspace{RootPath: t.TempDir(), Name: "Repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.resolver.resolutions[forge.HostGitHub] = auth.Resolution{Credential: githubCredential("scoped-secret")}
+	fixture.remote = func(context.Context, string) (string, error) {
+		return "https://github.com/acme/repo.git", nil
+	}
+	repoValidated := false
+	fixture.validateRepo = func(_ context.Context, credential auth.Credential, repo forge.RepoRef) error {
+		repoValidated = true
+		if credential.Token != "scoped-secret" || repo.Owner != "acme" || repo.Repo != "repo" {
+			t.Fatalf("validation input mismatch: repo=%+v", repo)
+		}
+		return nil
+	}
+	fixture.lookup = func(context.Context, auth.Credential) (forge.Identity, error) {
+		return forge.Identity{Username: "octocat"}, nil
+	}
+	response := serve(fixture.server, fixture.request(http.MethodGet, "/api/v1/integrations?workspace_id="+workspace.ID, ""))
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET scoped integrations: %d %s", response.Code, response.Body.String())
+	}
+	if !repoValidated {
+		t.Fatal("matching host repository was not validated")
+	}
+	if fixture.resolver.repoCalls != 1 {
+		t.Fatalf("repo-aware resolution calls = %d, want only the matching host", fixture.resolver.repoCalls)
+	}
+	items := decodeIntegrationItems(t, response.Body.String())
+	if items[0].RepoAccess != integrationRepoValidated || items[0].IdentityState != integrationIdentityAvailable || items[0].Repository != "acme/repo" {
+		t.Fatalf("scoped github item mismatch: %+v", items[0])
+	}
+	if items[1].RepoAccess != integrationRepoAnonymous || items[1].Message == "" {
+		t.Fatalf("non-matching host must stay unscoped and honest: %+v", items[1])
+	}
+	if strings.Contains(response.Body.String(), "scoped-secret") {
+		t.Fatal("scoped GET leaked token material")
+	}
+}
+
 func TestGetRedactsCredentialDerivedFormsInValidationMessages(t *testing.T) {
 	fixture := newIntegrationFixture(t)
 	token := "redact-me-secret"
