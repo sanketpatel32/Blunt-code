@@ -39,6 +39,29 @@ func ValidateRepository(ctx context.Context, credential Credential, repo forge.R
 	return validator.ValidateRepository(ctx, repo)
 }
 
+// ValidateRepositoryAndPRRead checks the linked repository and one bounded
+// pull-request read. It is the minimum repo-aware proof needed when a helper
+// returns an ambiguous Bitbucket credential. Identity remains optional and is
+// not queried.
+func ValidateRepositoryAndPRRead(ctx context.Context, credential Credential, repo forge.RepoRef, httpClient *http.Client) error {
+	client, err := NewForgeClient(credential, httpClient)
+	if err != nil {
+		return err
+	}
+	repositoryValidator, ok := client.(forge.RepositoryValidator)
+	if !ok {
+		return fmt.Errorf("%s client does not implement repository validation", credential.Host)
+	}
+	prValidator, ok := client.(forge.PullRequestReadValidator)
+	if !ok {
+		return fmt.Errorf("%s client does not implement bounded pull-request validation", credential.Host)
+	}
+	if err := repositoryValidator.ValidateRepository(ctx, repo); err != nil {
+		return err
+	}
+	return prValidator.ValidatePullRequestRead(ctx, repo)
+}
+
 // LookupIdentity is the optional identity capability used only for Mine and
 // Review filters. ErrNoIdentity is an expected result, not a repo-access
 // failure; ValidateRepository is the required repository check.
