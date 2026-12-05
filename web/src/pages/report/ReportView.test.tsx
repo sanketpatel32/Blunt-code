@@ -544,6 +544,73 @@ describe('ReportView split pane', () => {
     });
   });
 
+  it('shows prose remediation and the machine fix suggestion as two distinct blocks', async () => {
+    const guided = {
+      ...finding,
+      id: 'finding-guided',
+      analyzer_id: 'semgrep',
+      rule_id: 'blunt-code.python.yaml-unsafe-load',
+      remediation: 'Use yaml.safe_load() so only plain data objects are constructed.',
+      documentation_url: 'https://pyyaml.org/wiki/PyYAMLDocumentation',
+      metadata: { fix_suggestion: 'yaml.safe_load(data)', category: 'security' },
+    };
+    await fetchMock.withImplementation((input: string) => {
+      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [guided] }));
+      if (input.includes('/preview')) return Promise.resolve(json(previewBody));
+      if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [guided], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
+      return Promise.resolve(json({ items: [] }));
+    }, async () => {
+      const host = await render();
+      await click(rows(host)[0]);
+      await settle();
+      const pane = host.querySelector('.source-pane')!;
+      expect(pane.querySelector('.remediation')!.textContent).toBe('Use yaml.safe_load() so only plain data objects are constructed.');
+      const suggestion = pane.querySelector('.fix-suggestion')!;
+      expect(suggestion.textContent).toContain('Suggested replacement');
+      expect(suggestion.querySelector('pre code')!.textContent).toBe('yaml.safe_load(data)');
+      // Prose and replacement text stay in their own elements — the replacement
+      // must not be mistaken for the guidance or vice versa.
+      expect(pane.querySelector('.remediation')!.textContent).not.toContain('yaml.safe_load(data)');
+      expect(pane.querySelector<HTMLAnchorElement>('a[title="Opens the rule\'s documentation"]')!.getAttribute('href')).toBe('https://pyyaml.org/wiki/PyYAMLDocumentation');
+    });
+  });
+
+  it('omits the fix suggestion block for findings without one, including malformed metadata', async () => {
+    const plain = { ...finding, id: 'finding-plain', remediation: 'Define the name before use.', metadata: { fix_suggestion: 42 } };
+    await fetchMock.withImplementation((input: string) => {
+      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [plain] }));
+      if (input.includes('/preview')) return Promise.resolve(json(previewBody));
+      if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [plain], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
+      return Promise.resolve(json({ items: [] }));
+    }, async () => {
+      const host = await render();
+      await click(rows(host)[0]);
+      await settle();
+      const pane = host.querySelector('.source-pane')!;
+      expect(pane.querySelector('.remediation')!.textContent).toBe('Define the name before use.');
+      expect(pane.querySelector('.fix-suggestion')).toBeNull();
+    });
+  });
+
+  it('never renders a javascript: documentation_url as a link, falling back to the safe semgrep search link', async () => {
+    const evil = { ...finding, id: 'finding-evil', analyzer_id: 'semgrep', rule_id: 'python/lang/correctness', documentation_url: 'javascript:alert(1)' };
+    await fetchMock.withImplementation((input: string) => {
+      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [evil] }));
+      if (input.includes('/preview')) return Promise.resolve(json(previewBody));
+      if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [evil], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
+      return Promise.resolve(json({ items: [] }));
+    }, async () => {
+      const host = await render();
+      await click(rows(host)[0]);
+      await settle();
+      const pane = host.querySelector('.source-pane')!;
+      for (const anchor of pane.querySelectorAll('a')) {
+        expect(anchor.getAttribute('href') ?? '').not.toMatch(/^javascript:/i);
+      }
+      expect(pane.querySelector<HTMLAnchorElement>('a[title="Opens the rule\'s documentation"]')!.getAttribute('href')).toBe('https://semgrep.dev/r?q=python%2Flang%2Fcorrectness');
+    });
+  });
+
   it('Escape closes the pane and the list returns to full width', async () => {
     await twoFindings(async (host) => {
       await click(rows(host)[0]);

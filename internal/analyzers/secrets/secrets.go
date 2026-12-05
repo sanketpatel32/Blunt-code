@@ -31,6 +31,10 @@ const (
 
 const remediation = "Rotate the exposed credential, remove it from the source and version history, and load the replacement from a secret manager or environment variable."
 
+// documentationURL is the OWASP primary guidance for managing secrets outside
+// source control, matching the rotation and externalization advice above.
+const documentationURL = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+
 // Adapter is the built-in secrets analyzer. It holds no state and no
 // executable; New is a tools-free constructor.
 type Adapter struct{}
@@ -185,20 +189,21 @@ func (a *Adapter) Normalize(_ context.Context, result analyzers.AnalyzerResult) 
 			continue
 		}
 		f := analyzers.Finding{
-			AnalyzerID:   ID,
-			RuleID:       d.Rule,
-			Severity:     severityFor(d.Rule),
-			Category:     analyzers.CategorySecurity,
-			Title:        d.Kind,
-			Message:      messageFor(d),
-			RelativePath: filepath.ToSlash(d.Path),
-			StartLine:    d.Line,
-			StartColumn:  d.Column,
-			EndLine:      d.EndLine,
-			EndColumn:    d.EndColumn,
-			Remediation:  remediation,
-			RawSeverity:  "warning",
-			Metadata:     map[string]any{"kind": d.Kind, "secret_length": d.SecretLength},
+			AnalyzerID:       ID,
+			RuleID:           d.Rule,
+			Severity:         severityFor(d.Rule),
+			Category:         analyzers.CategorySecurity,
+			Title:            d.Kind,
+			Message:          messageFor(d),
+			RelativePath:     filepath.ToSlash(d.Path),
+			StartLine:        d.Line,
+			StartColumn:      d.Column,
+			EndLine:          d.EndLine,
+			EndColumn:        d.EndColumn,
+			Remediation:      remediation,
+			DocumentationURL: documentationURL,
+			RawSeverity:      "warning",
+			Metadata:         map[string]any{"kind": d.Kind, "secret_length": d.SecretLength},
 		}
 		if d.Key != "" {
 			f.Metadata["assignment_key"] = d.Key

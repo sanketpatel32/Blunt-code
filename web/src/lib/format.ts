@@ -242,7 +242,7 @@ export function shortPath(path: string): string {
  * Undefined when nothing reliable can be guessed — a wrong link is worse than none.
  */
 export function ruleDocsUrl(finding: Pick<Finding, 'analyzer_id' | 'rule_id' | 'documentation_url'>): string | undefined {
-  if (finding.documentation_url) return finding.documentation_url;
+  if (safeHttpUrl(finding.documentation_url)) return finding.documentation_url;
   const rule = finding.rule_id?.trim();
   if (!rule) return undefined;
   if (finding.analyzer_id === 'sonarqube') {
@@ -256,6 +256,42 @@ export function ruleDocsUrl(finding: Pick<Finding, 'analyzer_id' | 'rule_id' | '
   if (finding.analyzer_id === 'biome') return `https://biomejs.dev/linter/rules/${rule.toLowerCase()}/`;
   if (finding.analyzer_id === 'semgrep') return `https://semgrep.dev/r?q=${encodeURIComponent(rule)}`;
   return undefined;
+}
+
+/**
+ * True when a stored documentation URL is safe to hand to an anchor: it must
+ * parse as a URL and use the http or https scheme. Rule metadata is analyzer
+ * output, not trusted input — a javascript: or data: URL in stored metadata
+ * must never become a clickable link, so the caller falls back to a
+ * synthesized link or no link instead. Credentials are rejected too: a docs
+ * link never needs userinfo, and `https://user@host` exists to obscure hosts.
+ */
+export function safeHttpUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  if (url.username || url.password) return false;
+  return true;
+}
+
+/**
+ * The analyzer's machine replacement suggestion, carried in finding metadata
+ * under `fix_suggestion` (Semgrep emits it as `fix` apart from the prose
+ * remediation). Returned verbatim — it is code, so interior whitespace is
+ * meaningful — but anything that is not a non-empty string reads as absent so
+ * malformed stored metadata renders as no suggestion rather than breaking the
+ * pane. React escapes the text when the pane renders it; it is inert guidance,
+ * never applied.
+ */
+export function findingFixSuggestion(finding: Pick<Finding, 'metadata'>): string | undefined {
+  const value = finding.metadata?.['fix_suggestion'];
+  if (typeof value !== 'string' || value.trim() === '') return undefined;
+  return value;
 }
 
 /** First sentence/clause of a message (cut at the first "." or ":"), capped near 80 chars — heading material. */

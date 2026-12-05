@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api';
 import type { Finding } from '../../types';
 import { message } from '../../lib/notice';
-import { SEVERITY_LABELS, analyzerName, findingLocation, friendlyFindingTitle, ruleDocsUrl } from '../../lib/format';
+import { SEVERITY_LABELS, analyzerName, findingFixSuggestion, findingLocation, friendlyFindingTitle, ruleDocsUrl } from '../../lib/format';
 import { copyToClipboard } from '../../lib/clipboard';
 import { useLoad } from '../../hooks/useLoad';
 import { SkeletonLines } from '../../components/skeletons';
@@ -100,6 +100,9 @@ export function SourcePane({
   // is synthesized from the message so it reads like a sentence, not an id.
   const title = friendlyFindingTitle(finding);
   const docsUrl = ruleDocsUrl(finding);
+  // Semgrep's machine replacement text, shown read-only next to the prose
+  // remediation so the two never collapse into one ambiguous blob again.
+  const fixSuggestion = findingFixSuggestion(finding);
   const openUrl = editorUrl(workspaceRoot, finding);
   return <>
   {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: phone-only (CSS) dimmer behind the full-height sheet; tapping it closes the sheet, keyboard users close with Esc or the × button. */}
@@ -117,6 +120,10 @@ export function SourcePane({
         <div className="context-row"><strong>{title}</strong>{finding.rule_id && finding.rule_id !== title && <code>{finding.rule_id}</code>}<span className="badge">{analyzerName(finding.analyzer_id)}</span>{finding.status && <span className={`status-text${suppressed ? ' suppressed' : ''}`}>{finding.status}</span>}</div>
         <p className="pane-message">{finding.message}</p>
         <p className="remediation">{finding.remediation || 'No remediation provided for this rule.'}</p>
+        {fixSuggestion && <div className="fix-suggestion">
+          <span className="fix-suggestion-label">Suggested replacement — review it before editing; nothing is applied for you.</span>
+          <pre><code>{fixSuggestion}</code></pre>
+        </div>}
         {docsUrl && <a href={docsUrl} target="_blank" rel="noreferrer" title="Opens the rule's documentation">Rule docs</a>}
       </div>
       <div className="source-pane-body">

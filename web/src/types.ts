@@ -229,6 +229,10 @@ export interface Finding {
   start_column?: number;
   remediation?: string;
   documentation_url?: string;
+  /** Analyzer-supplied extra detail (Semgrep rule metadata, CWE ids, fix
+   *  suggestions). Untyped by design: consumers type-check per key and ignore
+   *  whatever they do not understand, so malformed stored metadata is inert. */
+  metadata?: Record<string, unknown>;
   /** Computed per scan by the backend; `suppressed` marks a fingerprint dismissed for this workspace. */
   status?: 'new' | 'persistent' | 'suppressed';
 }
