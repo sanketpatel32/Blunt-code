@@ -244,9 +244,10 @@ func (d *DB) HasAnyActiveScan(ctx context.Context, workspaceID string) (bool, er
 
 // FingerprintExists reports whether a finding with this fingerprint exists in
 // the workspace, guarding note writes against orphaned phantom fingerprints.
+// It is scan-local validation rather than a full-scan view, so every scan kind counts.
 func (d *DB) FingerprintExists(ctx context.Context, workspaceID, fingerprint string) (bool, error) {
 	var one int
-	err := d.SQL.QueryRowContext(ctx, `SELECT 1 FROM findings f JOIN scans s ON f.scan_id=s.id WHERE s.workspace_id=? AND s.kind='full' AND f.fingerprint=? LIMIT 1`, workspaceID, fingerprint).Scan(&one)
+	err := d.SQL.QueryRowContext(ctx, `SELECT 1 FROM findings f JOIN scans s ON f.scan_id=s.id WHERE s.workspace_id=? AND s.kind IN ('full','diff','diff_base') AND f.fingerprint=? LIMIT 1`, workspaceID, fingerprint).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -854,7 +855,8 @@ func (d *DB) CompleteScan(ctx context.Context, scanID, state, reportPath string)
 }
 
 // RecountWorkspaceScans recomputes the persisted severity counts and totals
-// of every finished full scan in a workspace with the same rule CompleteScan uses:
+// of every finished scan in a workspace, across all kinds because they are
+// scan-local fields rather than a workspace aggregate with the same rule CompleteScan uses:
 // suppressed fingerprints do not count. Suppressing or restoring a finding
 // calls it so the scan header, grade, history and home totals change at once
 // instead of only after the next scan.
@@ -867,9 +869,9 @@ func (d *DB) RecountWorkspaceScans(ctx context.Context, workspaceID string) erro
 	count := func(severity string) string {
 		return `(SELECT COUNT(*) FROM findings f WHERE f.scan_id=scans.id AND f.severity='` + severity + `' AND NOT EXISTS (SELECT 1 FROM suppressed_findings s WHERE s.workspace_id=scans.workspace_id AND s.fingerprint=f.fingerprint))`
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE scans SET critical_count=`+count("critical")+`,high_count=`+count("high")+`,medium_count=`+count("medium")+`,low_count=`+count("low")+`,info_count=`+count("info")+` WHERE workspace_id=? AND kind='full' AND finished_at IS NOT NULL`, workspaceID)
+	_, err = tx.ExecContext(ctx, `UPDATE scans SET critical_count=`+count("critical")+`,high_count=`+count("high")+`,medium_count=`+count("medium")+`,low_count=`+count("low")+`,info_count=`+count("info")+` WHERE workspace_id=? AND kind IN ('full','diff','diff_base') AND finished_at IS NOT NULL`, workspaceID)
 	if err == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE scans SET total_findings=critical_count+high_count+medium_count+low_count+info_count WHERE workspace_id=? AND kind='full' AND finished_at IS NOT NULL`, workspaceID)
+		_, err = tx.ExecContext(ctx, `UPDATE scans SET total_findings=critical_count+high_count+medium_count+low_count+info_count WHERE workspace_id=? AND kind IN ('full','diff','diff_base') AND finished_at IS NOT NULL`, workspaceID)
 	}
 	if err != nil {
 		return err
