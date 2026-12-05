@@ -84,21 +84,16 @@ func runConfig(args []string) {
 	report.WriteHuman(os.Stdout)
 }
 
-// resolveReportPaths resolves exactly the paths config.DefaultPaths resolves —
-// LOCALAPPDATA (then the user cache directory) plus the Blunt Code data
-// directory — but never creates them. A read-only report must describe a
+// resolveReportPaths resolves exactly the paths config.DefaultPaths resolves
+// but never creates them. A read-only report must describe a
 // machine where Blunt Code has never run without materializing directories;
 // the layout half is kept identical to internal/config by test.
 func resolveReportPaths(getenv func(string) string) (config.Paths, error) {
-	base := getenv("LOCALAPPDATA")
-	if base == "" {
-		userCache, err := os.UserCacheDir()
-		if err != nil {
-			return config.Paths{}, fmt.Errorf("resolve local application data directory: %w", err)
-		}
-		base = userCache
+	dataDir, err := config.DataDirFromEnv(getenv)
+	if err != nil {
+		return config.Paths{}, err
 	}
-	return layoutPaths(filepath.Join(base, config.AppName))
+	return layoutPaths(dataDir)
 }
 
 // layoutPaths is config.NewPaths minus the MkdirAll pass.
