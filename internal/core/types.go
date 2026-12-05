@@ -74,18 +74,24 @@ type PRScanMeta struct {
 }
 
 type Scan struct {
-	ID                 string     `json:"id"`
-	WorkspaceID        string     `json:"workspace_id"`
-	State              string     `json:"state"`
-	Profile            string     `json:"profile"`
-	Kind               string     `json:"kind"`
-	BaseScanID         string     `json:"base_scan_id,omitempty"`
-	DiffKey            string     `json:"diff_key,omitempty"`
-	StartedAt          *time.Time `json:"started_at,omitempty"`
-	FinishedAt         *time.Time `json:"finished_at,omitempty"`
-	CandidateFileCount int        `json:"candidate_file_count"`
-	SelectedFileCount  int        `json:"selected_file_count"`
-	TotalFindings      int        `json:"total_findings"`
+	ID                 string      `json:"id"`
+	WorkspaceID        string      `json:"workspace_id"`
+	State              string      `json:"state"`
+	Profile            string      `json:"profile"`
+	Kind               string      `json:"kind"`
+	BaseScanID         string      `json:"base_scan_id,omitempty"`
+	DiffKey            string      `json:"diff_key,omitempty"`
+	HeadSHA            string      `json:"head_sha,omitempty"`
+	BaseSHA            string      `json:"base_sha,omitempty"`
+	DiffSource         string      `json:"diff_source,omitempty"`
+	DiffVerdict        string      `json:"diff_verdict,omitempty"`
+	DiffSummaryJSON    string      `json:"-"`
+	PRMeta             *PRScanMeta `json:"pr_meta,omitempty"`
+	StartedAt          *time.Time  `json:"started_at,omitempty"`
+	FinishedAt         *time.Time  `json:"finished_at,omitempty"`
+	CandidateFileCount int         `json:"candidate_file_count"`
+	SelectedFileCount  int         `json:"selected_file_count"`
+	TotalFindings      int         `json:"total_findings"`
 	// Severity split persisted once by CompleteScan; zero until the scan
 	// finishes. Suppressed findings are excluded, so the split can disagree
 	// with a raw findings query on the same scan.

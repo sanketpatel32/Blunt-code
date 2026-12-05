@@ -115,6 +115,10 @@ type Finding struct {
 	// previous completed scan. It is not analyzer output and is not persisted.
 	Status   string         `json:"status,omitempty"`
 	Metadata map[string]any `json:"metadata,omitempty"`
+	// DiffClass and MatchedBaseFingerprint are persisted diff-scan
+	// classification fields. They stay empty on full scans.
+	DiffClass              string `json:"diff_class,omitempty"`
+	MatchedBaseFingerprint string `json:"matched_base_fingerprint,omitempty"`
 }
 
 // FingerprintVersion versions the finding-identity schema. V1: sha256 over
