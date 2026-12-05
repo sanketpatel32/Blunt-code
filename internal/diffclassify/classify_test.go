@@ -411,6 +411,67 @@ func TestClassifySkippedOrRejectedChangedFileIsIncomplete(t *testing.T) {
 	}
 }
 
+func TestClassifyUnevaluatedChangedFileIsIncomplete(t *testing.T) {
+	base := storedFingerprints([]analyzers.Finding{
+		testFinding("ruff", "F401", "big.py", "unused import", analyzers.SeverityLow, 1, 1),
+	})
+	coverage := Coverage{Head: SideCoverage{Analyzers: []AnalyzerCoverage{{
+		AnalyzerID:       "ruff",
+		Applicable:       true,
+		Outcome:          OutcomeSucceeded,
+		UnevaluatedPaths: []string{"big.py"},
+	}}}}
+
+	result := Classify(nil, base, changeMap(modifiedChange("big.py")), nil, coverage, false)
+
+	if !result.Incomplete {
+		t.Fatal("successful analyzer with an unevaluated changed file did not make the result incomplete")
+	}
+	requireBaseClass(t, result, 0, DiffClassNotEvaluated)
+	if got := result.Verdict(false); got != DiffVerdictIncomplete {
+		t.Fatalf("verdict = %q, want incomplete", got)
+	}
+}
+
+func TestClassifyUnevaluatedPathsStayExplicit(t *testing.T) {
+	changes := changeMap(modifiedChange("main.py"))
+
+	t.Run("missing evaluated paths are not inferred as gaps", func(t *testing.T) {
+		coverage := successfulHeadCoverage("ruff")
+		result := Classify(nil, nil, changes, nil, coverage, false)
+		if result.Incomplete {
+			t.Fatal("missing evaluated paths were treated as an explicit coverage gap")
+		}
+	})
+
+	t.Run("out of scope unevaluated path is not a gap", func(t *testing.T) {
+		coverage := Coverage{Head: SideCoverage{Analyzers: []AnalyzerCoverage{{
+			AnalyzerID:       "ruff",
+			Applicable:       true,
+			Outcome:          OutcomeSucceeded,
+			EvaluatedPaths:   []string{"main.py"},
+			UnevaluatedPaths: []string{"other.py"},
+		}}}}
+		result := Classify(nil, nil, changes, nil, coverage, false)
+		if result.Incomplete {
+			t.Fatal("out-of-scope unevaluated path made the result incomplete")
+		}
+	})
+
+	t.Run("inapplicable analyzer has no inputs to miss", func(t *testing.T) {
+		coverage := Coverage{Head: SideCoverage{Analyzers: []AnalyzerCoverage{{
+			AnalyzerID:       "ruff",
+			Applicable:       false,
+			Outcome:          OutcomeSkipped,
+			UnevaluatedPaths: []string{"main.py"},
+		}}}}
+		result := Classify(nil, nil, changes, nil, coverage, false)
+		if result.Incomplete {
+			t.Fatal("inapplicable analyzer made the result incomplete")
+		}
+	})
+}
+
 func TestClassifyApplicableAnalyzerFailuresAreIncomplete(t *testing.T) {
 	for _, outcome := range []string{OutcomeFailed, OutcomeWarned, OutcomeSkipped, ""} {
 		t.Run("outcome "+outcome, func(t *testing.T) {

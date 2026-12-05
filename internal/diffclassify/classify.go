@@ -130,12 +130,14 @@ const (
 // profile analyzers even when Applicable is false: that explicit false is how
 // the classifier knows they had nothing to do on a single-language or
 // delete-only side. EvaluatedPaths are repository-relative paths the analyzer
-// read in full.
+// read in full. UnevaluatedPaths are only paths proven to be partially read or
+// unparseable; absent paths and deliberate omissions are not coverage gaps.
 type AnalyzerCoverage struct {
-	AnalyzerID     string
-	Applicable     bool
-	Outcome        string
-	EvaluatedPaths []string
+	AnalyzerID       string
+	Applicable       bool
+	Outcome          string
+	EvaluatedPaths   []string
+	UnevaluatedPaths []string
 }
 
 // SideCoverage is the execution and materialization truth for one side.
@@ -491,8 +493,9 @@ func deletedBaseFinding(entry findingEntry, changes changeIndex) bool {
 }
 
 type analyzerCoverageView struct {
-	coverage  AnalyzerCoverage
-	evaluated map[string]bool
+	coverage    AnalyzerCoverage
+	evaluated   map[string]bool
+	unevaluated map[string]bool
 }
 
 func indexAnalyzerCoverage(items []AnalyzerCoverage) map[string]analyzerCoverageView {
@@ -508,7 +511,11 @@ func indexAnalyzerCoverage(items []AnalyzerCoverage) map[string]analyzerCoverage
 		for _, path := range item.EvaluatedPaths {
 			evaluated[normalizeDiffPath(path)] = true
 		}
-		out[item.AnalyzerID] = analyzerCoverageView{coverage: item, evaluated: evaluated}
+		unevaluated := make(map[string]bool, len(item.UnevaluatedPaths))
+		for _, path := range item.UnevaluatedPaths {
+			unevaluated[normalizeDiffPath(path)] = true
+		}
+		out[item.AnalyzerID] = analyzerCoverageView{coverage: item, evaluated: evaluated, unevaluated: unevaluated}
 	}
 	return out
 }
@@ -521,14 +528,22 @@ func fixedByHeadCoverage(entry findingEntry, analyzersByID map[string]analyzerCo
 	if entry.comparePath == "" {
 		return true
 	}
-	return view.evaluated[entry.comparePath]
+	return view.evaluated[entry.comparePath] && !view.unevaluated[entry.comparePath]
 }
 
 func incompleteCoverage(coverage Coverage, changes changeIndex) bool {
 	for _, side := range []SideCoverage{coverage.Base, coverage.Head} {
 		for _, analyzer := range side.Analyzers {
-			if analyzer.Applicable && analyzer.Outcome != OutcomeSucceeded {
+			if !analyzer.Applicable {
+				continue
+			}
+			if analyzer.Outcome != OutcomeSucceeded {
 				return true
+			}
+			for _, path := range analyzer.UnevaluatedPaths {
+				if uncoveredInScope(path, changes) {
+					return true
+				}
 			}
 		}
 		for _, uncovered := range side.Uncovered {
