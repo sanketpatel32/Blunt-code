@@ -9,12 +9,17 @@ import (
 )
 
 // ScanOverrides are the scan-shaping inputs explicitly supplied by one entry
-// point (CLI today, diff CLI/API and PR scans later). Gate values are valid
-// only when non-zero, so a zero GateConfig means that piece was omitted.
+// point (CLI today, diff CLI/API and PR scans later). Positive MaxFindings and
+// non-empty FailOn are self-evidently explicit; FailOnSet covers the empty
+// severity-list override.
 type ScanOverrides struct {
-	Profile     string
-	ProfileSet  bool
-	Gate        scans.GateConfig
+	Profile    string
+	ProfileSet bool
+	Gate       scans.GateConfig
+	// FailOnSet matters only for the explicit empty severity-list form the
+	// scan CLI already accepted: it clears a configured fail_on instead of
+	// looking like an omitted flag. Non-empty valid specs need no boolean.
+	FailOnSet   bool
 	Baseline    string
 	BaselineSet bool
 }
@@ -69,7 +74,7 @@ func resolveScan(cfg *Config, overrides ScanOverrides, workspace WorkspaceSettin
 			settings.Gate.MaxFindings = cfg.Gate.MaxFindings
 		}
 	}
-	if !overrides.Gate.FailOn.Empty() {
+	if overrides.FailOnSet || !overrides.Gate.FailOn.Empty() {
 		settings.Gate.FailOn = overrides.Gate.FailOn
 	}
 	if overrides.Gate.MaxFindings > 0 {
@@ -112,7 +117,7 @@ func ResolvePRScan(cfg *Config, overrides ScanOverrides, workspace WorkspaceSett
 			settings.Comment = cfg.PR.Comment
 		}
 	}
-	if !overrides.Gate.FailOn.Empty() {
+	if overrides.FailOnSet || !overrides.Gate.FailOn.Empty() {
 		settings.Gate.FailOn = overrides.Gate.FailOn
 	}
 	if overrides.ProfileSet {
