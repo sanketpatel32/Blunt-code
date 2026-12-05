@@ -421,12 +421,12 @@ func (s *Server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	// active-scan read and the delete.
 	unlock := s.lockWorkspace(workspace.ID)
 	defer unlock()
-	active, err := s.db.ActiveScanID(r.Context(), workspace.ID)
+	active, err := s.db.HasAnyActiveScan(r.Context(), workspace.ID)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not check active scans.")
 		return
 	}
-	if active != "" {
+	if active {
 		fail(w, 409, "SCAN_IN_PROGRESS", "A scan is still running on this workspace. Cancel it before removing the workspace.")
 		return
 	}

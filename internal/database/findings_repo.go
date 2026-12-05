@@ -639,10 +639,10 @@ type SearchedFinding struct {
 // wildcard expression.
 // latestCompletedScanIDsSQL restricts a findings⋈scans query to each
 // workspace's newest completed scan.
-const latestCompletedScanIDsSQL = `scans.id IN (SELECT id FROM (SELECT id,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE state IN ('completed','completed_with_warnings')) WHERE recency=1)`
+const latestCompletedScanIDsSQL = `scans.id IN (SELECT id FROM (SELECT id,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE kind='full' AND state IN ('completed','completed_with_warnings')) WHERE recency=1)`
 
 func searchFindingsWhere(filter GlobalFindingsFilter) (string, []any) {
-	where := []string{}
+	where := []string{"scans.kind='full'"}
 	args := []any{}
 	if filter.WorkspaceID != "" {
 		where = append(where, "scans.workspace_id=?")
