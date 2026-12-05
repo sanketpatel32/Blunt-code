@@ -91,10 +91,7 @@ func (s *Service) preparePolicyScan(ctx context.Context, work core.Workspace, pr
 	}
 	work = policyWorkspace(work, policy)
 	info, err := statWorkspaceRoot(work.RootPath)
-	if err != nil {
-		return core.Scan{}, work, nil, nil, err
-	}
-	if !info.IsDir() {
+	if err != nil || !info.IsDir() {
 		return core.Scan{}, work, nil, nil, ErrWorkspaceRootMissing
 	}
 	effectiveExcludes := effectivePolicyExcludes(work.RootPath, excludes, policy)
@@ -112,14 +109,14 @@ func (s *Service) preparePolicyScan(ctx context.Context, work core.Workspace, pr
 	if err != nil {
 		return core.Scan{}, work, nil, nil, err
 	}
-	return scan, work, found.Files, s.selectionDeselectedWithPolicy(ctx, work.ID, policy), nil
+	return scan, work, found.Files, s.selectionDeselectedWithPolicy(ctx, work.ID, work.RootPath, policy), nil
 }
 
 // selectionDeselectedWithPolicy is selectionDeselected plus the explicit
 // policy rule source. Root ignore files are not read here: in ordinary scans
 // their patterns already shaped discovery, and in policy scans a non-nil
 // IgnoreRules slice replaces them by contract.
-func (s *Service) selectionDeselectedWithPolicy(ctx context.Context, workspaceID string, policy ScanPolicy) func(string) bool {
+func (s *Service) selectionDeselectedWithPolicy(ctx context.Context, workspaceID, root string, policy ScanPolicy) func(string) bool {
 	overrides, err := s.db.PathOverrides(ctx, workspaceID)
 	if err != nil {
 		overrides = nil
@@ -135,6 +132,11 @@ func (s *Service) selectionDeselectedWithPolicy(ctx context.Context, workspaceID
 	}
 	if policy.IgnoreRules != nil {
 		patterns = mergePolicyExcludes(patterns, policy.IgnoreRules)
+	} else {
+		// Directory walkers can report files discovery never selected. Ordinary
+		// scans therefore enforce the same root ignore source discovery used;
+		// a non-nil policy rule set replaces that source instead.
+		patterns = discovery.WorkspaceExcludes(root, patterns)
 	}
 	return deselectMatcher(overrides, patterns)
 }

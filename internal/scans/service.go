@@ -166,7 +166,7 @@ func (s *Service) startWithPolicy(ctx context.Context, work core.Workspace, prof
 		}
 		return core.Scan{}, err
 	}
-	deselect := s.selectionDeselectedWithPolicy(ctx, work.ID, policy)
+	deselect := s.selectionDeselectedWithPolicy(ctx, work.ID, work.RootPath, policy)
 	runCtx, cancel := context.WithCancel(context.Background())
 	if atCapacity {
 		s.mu.Lock()
@@ -510,7 +510,7 @@ func (s *Service) run(ctx context.Context, scan core.Scan, work core.Workspace, 
 	// The analyzer phase itself lives in executePolicy. The full-scan
 	// lifecycle passes its prepared routing in and keeps ownership of hashing,
 	// reports, completion, retention, and terminal events.
-	execution := s.executePolicy(ctx, scan, policy, policyExecutionConfig{work: work, files: files, languages: languages, routing: routing, jobs: opts.Jobs, deselect: deselect})
+	execution := s.executePolicy(ctx, scan, policy, policyExecutionConfig{work: work, languages: languages, routing: routing, jobs: opts.Jobs, deselect: deselect})
 	if execution.err != nil {
 		s.failScan(scan.ID, scrubCredentialText(execution.err.Error()))
 		return

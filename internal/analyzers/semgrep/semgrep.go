@@ -99,11 +99,18 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 }
 func (a *Adapter) Run(ctx context.Context, p analyzers.AnalyzerPlan, e analyzers.EventEmitter) (analyzers.AnalyzerResult, error) {
 	if len(p.Commands) <= 1 {
-		return analyzers.RunDirect(ctx, p, e)
+		result, err := analyzers.RunDirect(ctx, p, e)
+		if err == nil && (result.ExitCode == 0 || result.ExitCode == 1) && len(p.Commands) == 1 {
+			warnings, paths := parseErrorCoverage(result.Stdout, p.Commands[0].Dir)
+			result.Warnings = append(result.Warnings, warnings...)
+			result.UnevaluatedPaths = append(result.UnevaluatedPaths, paths...)
+		}
+		return result, err
 	}
 	started := time.Now()
 	merged := result{}
 	warnings := make([]string, 0)
+	unevaluated := make([]string, 0)
 	for index, command := range p.Commands {
 		partPlan := p
 		partPlan.Commands = []analyzers.ProcessSpec{command}
@@ -124,18 +131,70 @@ func (a *Adapter) Run(ctx context.Context, p analyzers.AnalyzerPlan, e analyzers
 		}
 		merged.Results = append(merged.Results, parsed.Results...)
 		merged.Errors = append(merged.Errors, parsed.Errors...)
+		parseWarnings, parsePaths := parseErrors(parsed.Errors, command.Dir)
+		warnings = append(warnings, parseWarnings...)
+		unevaluated = append(unevaluated, parsePaths...)
 	}
 	stdout, err := json.Marshal(merged)
 	if err != nil {
 		return analyzers.AnalyzerResult{Plan: p}, err
 	}
-	return analyzers.AnalyzerResult{Plan: p, Stdout: stdout, StartedAt: started, FinishedAt: time.Now(), Warnings: warnings}, nil
+	return analyzers.AnalyzerResult{Plan: p, Stdout: stdout, StartedAt: started, FinishedAt: time.Now(), Warnings: warnings, UnevaluatedPaths: unevaluated}, nil
+}
+
+// parseErrorCoverage decodes a successful semgrep JSON envelope solely for
+// per-file analysis errors. Unparseable output is left to Normalize, which
+// fails the run as before.
+func parseErrorCoverage(stdout []byte, root string) ([]string, []string) {
+	if len(stdout) == 0 {
+		return nil, nil
+	}
+	var parsed result
+	if err := json.Unmarshal(stdout, &parsed); err != nil {
+		return nil, nil
+	}
+	return parseErrors(parsed.Errors, root)
+}
+
+// parseErrors turns semgrep per-file analysis errors into coverage warnings
+// and absolute unevaluated input paths. Semgrep continues scanning other
+// files after such errors, so they are degraded coverage rather than a failed
+// analyzer run.
+func parseErrors(errors []struct {
+	Message string `json:"message"`
+	Path    string `json:"path"`
+}, root string) ([]string, []string) {
+	warnings := make([]string, 0, len(errors))
+	paths := make([]string, 0, len(errors))
+	seen := map[string]bool{}
+	for _, item := range errors {
+		path := strings.TrimSpace(item.Path)
+		absolute := path
+		if absolute != "" && !filepath.IsAbs(absolute) {
+			absolute = filepath.Join(root, absolute)
+		}
+		message := strings.TrimSpace(item.Message)
+		if message == "" {
+			message = "analysis error"
+		}
+		if path == "" {
+			warnings = append(warnings, "semgrep reported an analysis error: "+message)
+			continue
+		}
+		warnings = append(warnings, fmt.Sprintf("semgrep could not analyze %s (%s); its findings are not included", path, message))
+		if !seen[absolute] {
+			seen[absolute] = true
+			paths = append(paths, absolute)
+		}
+	}
+	return warnings, paths
 }
 
 type result struct {
 	Results []issue `json:"results"`
 	Errors  []struct {
 		Message string `json:"message"`
+		Path    string `json:"path"`
 	} `json:"errors"`
 }
 type issue struct {

@@ -110,6 +110,21 @@ func TestPolicyIgnoreRulesReplaceRootIgnoreFilesInDiscoveryAndSelection(t *testi
 	if stored, err := fixture.db.Workspace(context.Background(), fixture.work.ID); err != nil || stored.RootPath != root {
 		t.Fatalf("root override leaked into workspace row: %#v err=%v", stored, err)
 	}
+
+	customPolicy := ScanPolicy{RootOverride: override, IgnoreRules: []string{"git_ignored.py"}}
+	customScan, _, _, customDeselect, err := fixture.service.preparePolicyScan(context.Background(), fixture.work, "standard", nil, customPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(customScan.Snapshot.SelectedFiles, "git_ignored.py") {
+		t.Fatalf("explicit policy rule did not exclude discovery input: %v", customScan.Snapshot.SelectedFiles)
+	}
+	if !slices.Contains(customScan.Snapshot.SelectedFiles, "blunt_ignored.py") {
+		t.Fatalf("root .bluntcodeignore still applied beside explicit policy rules: %v", customScan.Snapshot.SelectedFiles)
+	}
+	if !customDeselect("git_ignored.py") || customDeselect("blunt_ignored.py") {
+		t.Fatalf("selection did not follow explicit policy rules: git=%v blunt=%v", customDeselect("git_ignored.py"), customDeselect("blunt_ignored.py"))
+	}
 }
 
 func TestPolicyAllowEmptyCompletesCleanly(t *testing.T) {

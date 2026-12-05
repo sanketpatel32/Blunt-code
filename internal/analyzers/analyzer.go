@@ -321,6 +321,11 @@ type AnalyzerResult struct {
 	// it (analyzer_runs.warning_count, completed_with_warnings, CLI exit 3)
 	// instead of presenting a full-coverage result.
 	Warnings []string
+	// UnevaluatedPaths lists input paths whose analysis was attempted but
+	// whose results could not be evaluated (for example a file parse failure
+	// or an unparseable output batch). Paths are absolute when the adapter
+	// knows them; orchestration uses them only for coverage accounting.
+	UnevaluatedPaths []string
 }
 
 // MaxCommandArgumentCharacters stays well below the Windows 32,767-character

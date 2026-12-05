@@ -331,6 +331,7 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 				counters.markSucceeded(adapter.ID())
 				if len(result.Warnings) > 0 {
 					counters.markWarned()
+					counters.recordUnevaluated(adapter.ID(), result.UnevaluatedPaths)
 					counters.recordUnevaluated(adapter.ID(), batchParseFailureFiles(plan, result.Warnings))
 				}
 				event := map[string]any{"analyzer_id": adapter.ID(), "findings": len(findings), "severities": severityCounts(findings)}
@@ -418,7 +419,6 @@ func (s *Service) runAnalyzersBounded(ctx context.Context, scan core.Scan, work 
 // immutable manifest.
 type policyExecutionConfig struct {
 	work      core.Workspace
-	files     []core.FileEntry
 	languages []analyzers.Language
 	routing   scanRouting
 	jobs      int
@@ -449,6 +449,16 @@ func policyAnalyzerList(all []analyzers.Analyzer, policy ScanPolicy) []analyzers
 // none of the full-scan completion stages: no report, no CompleteScan, no file
 // hashes, no pruning, and no completion event.
 func (s *Service) executePolicy(ctx context.Context, scan core.Scan, policy ScanPolicy, configs ...policyExecutionConfig) policyExecution {
+	if policy.ForceUntrusted && scan.Snapshot != nil {
+		// The scan row is normally prepared with this policy already, but a
+		// direct caller can hand executePolicy a legacy or caller-built scan.
+		// Keep the execution-time view honest without writing snapshot state
+		// from the analyzer-only phase.
+		snapshot := *scan.Snapshot
+		snapshot.TrustRepoAnalyzerConfig = false
+		snapshot.Untrusted = true
+		scan.Snapshot = &snapshot
+	}
 	cfg := policyExecutionConfig{}
 	if len(configs) > 0 {
 		cfg = configs[0]
@@ -458,18 +468,18 @@ func (s *Service) executePolicy(ctx context.Context, scan core.Scan, policy Scan
 			return policyExecution{err: err}
 		}
 		cfg.work = policyWorkspace(work, policy)
-		cfg.files, err = s.db.ScanFiles(ctx, scan.ID)
+		files, err := s.db.ScanFiles(ctx, scan.ID)
 		if err != nil {
 			return policyExecution{err: err}
 		}
 		var absoluteFiles []string
 		var filesByLanguage map[analyzers.Language][]string
-		cfg.languages, absoluteFiles, filesByLanguage = scanInputs(cfg.work.RootPath, cfg.files)
+		cfg.languages, absoluteFiles, filesByLanguage = scanInputs(cfg.work.RootPath, files)
 		if len(absoluteFiles) == 0 && len(scanDependencyInputs(scan)) == 0 && scanTargetURL(scan) == "" && !policy.AllowEmpty {
 			return policyExecution{err: fmt.Errorf("no supported source files were selected")}
 		}
 		cfg.routing = fullRouting(filesByLanguage)
-		cfg.deselect = s.selectionDeselectedWithPolicy(ctx, scan.WorkspaceID, policy)
+		cfg.deselect = s.selectionDeselectedWithPolicy(ctx, scan.WorkspaceID, cfg.work.RootPath, policy)
 	}
 	jobs := cfg.jobs
 	if jobs < 1 {

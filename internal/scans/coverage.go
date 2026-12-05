@@ -7,9 +7,11 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/core"
+	"bluntcode/internal/discovery"
 )
 
 // AnalyzerCoverage is the execution truth executePolicy returns for one
@@ -72,25 +74,77 @@ func workspaceTreeFiles(root string) []string {
 
 // candidateEvaluatedPaths reproduces the routing input classes instead of
 // treating every selected file as every analyzer's coverage: language
-// analyzers use their language-routed files, dependency analyzers use the
-// discovery dependency inputs, and workspace walkers cover the tree they
+// analyzers use their language-routed files, pure dependency analyzers use
+// the discovery dependency inputs, and workspace walkers cover the tree they
 // traverse. Target analyzers evaluate a URL rather than paths.
 func candidateEvaluatedPaths(adapter analyzers.Analyzer, scan core.Scan, work core.Workspace, routing scanRouting, adapterFiles []string) []string {
 	if analyzers.RequiresTarget(adapter.ID()) {
 		return nil
 	}
 	dependencies := scanDependencyInputs(scan)
-	if analyzers.TakesDependencyInputs(adapter.ID()) && len(dependencies) > 0 {
-		out := make([]string, 0, len(dependencies))
-		for _, rel := range dependencies {
-			out = append(out, filepath.Join(work.RootPath, filepath.FromSlash(rel)))
-		}
-		return out
+	if onlyDependencyInputs(adapter.ID()) && len(dependencies) > 0 {
+		return dependencyInputPaths(work.RootPath, dependencies)
+	}
+	if adapter.ID() == "license-scan" {
+		return licenseInputPaths(work.RootPath, dependencies)
 	}
 	if analyzers.ReusesWorkspaceScope(adapter.ID()) {
 		return workspaceTreeFiles(work.RootPath)
 	}
+	// A mixed-input analyzer that was eligible only because dependency inputs
+	// exist (the executor's explicit fallback) evaluated those inputs even
+	// when no language-routed file was available.
+	if len(adapterFiles) == 0 && analyzers.TakesDependencyInputs(adapter.ID()) && len(dependencies) > 0 {
+		return dependencyInputPaths(work.RootPath, dependencies)
+	}
 	return append([]string(nil), adapterFiles...)
+}
+
+func onlyDependencyInputs(analyzerID string) bool {
+	capability, ok := analyzers.CapabilityFor(analyzerID)
+	if !ok || len(capability.InputKinds) == 0 {
+		return false
+	}
+	for _, kind := range capability.InputKinds {
+		if kind != analyzers.InputDependencies {
+			return false
+		}
+	}
+	return true
+}
+
+func dependencyInputPaths(root string, dependencies []string) []string {
+	out := make([]string, 0, len(dependencies))
+	for _, rel := range dependencies {
+		out = append(out, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	return out
+}
+
+var licenseManifestNames = map[string]bool{
+	"package.json": true, "pyproject.toml": true, "cargo.toml": true, "composer.json": true,
+}
+
+// licenseInputPaths mirrors the license adapter's real reads: license-like
+// files anywhere in the tree (including root probes, whether or not discovery
+// selected them) plus the dependency manifests whose license fields it parses.
+func licenseInputPaths(root string, dependencies []string) []string {
+	var out []string
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !entry.Type().IsRegular() || entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if discovery.IsLicenseFileName(strings.ToLower(entry.Name())) {
+			out = append(out, path)
+		}
+		return nil
+	})
+	for _, rel := range dependencies {
+		if licenseManifestNames[strings.ToLower(filepath.Base(filepath.FromSlash(rel)))] {
+			out = append(out, filepath.Join(root, filepath.FromSlash(rel)))
+		}
+	}
+	return out
 }
 
 func analyzerReadCap(analyzerID string) int64 {
