@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"bluntcode/internal/analyzers"
+	secretsanalyzer "bluntcode/internal/analyzers/secrets"
 	"bluntcode/internal/core"
+	"bluntcode/internal/redact"
 	"bluntcode/internal/reports"
 )
 
@@ -755,6 +757,10 @@ type AnalyzerRunInput struct {
 }
 
 func (d *DB) SaveAnalyzerResult(ctx context.Context, scanID string, run AnalyzerRunInput, findings []analyzers.Finding, metrics []analyzers.Metric) (string, error) {
+	// Persistence is the last trust boundary for analyzer diagnostics: even a
+	// future caller that forgot to scrub its error must not store credential
+	// material copied out of stderr or a malformed report.
+	run.Error = secretsanalyzer.Mask(redact.Credentials(run.Error))
 	runID := NewID()
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {

@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"bluntcode/internal/analyzers"
+	secretsanalyzer "bluntcode/internal/analyzers/secrets"
 	"bluntcode/internal/config"
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
 	"bluntcode/internal/discovery"
 	"bluntcode/internal/events"
+	"bluntcode/internal/redact"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/tools"
 )
@@ -382,7 +384,43 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	}
 }
 func (s *Service) emit(scanID, event string, data map[string]any) {
-	s.bus.Publish(events.Event{Type: event, ScanID: scanID, Data: data})
+	s.bus.Publish(events.Event{Type: event, ScanID: scanID, Data: scrubEventValue(data)})
+}
+
+// scrubCredentialText is the scan pipeline's one scrubbing rule for text that
+// may be stored or emitted: first the credential transport formats, then the
+// built-in secrets detector for tool output that echoes source assignments.
+func scrubCredentialText(text string, known ...string) string {
+	return secretsanalyzer.Mask(redact.Credentials(text, known...))
+}
+
+func scrubEventValue(value any) any {
+	switch v := value.(type) {
+	case string:
+		return scrubCredentialText(v)
+	case error:
+		return scrubCredentialText(v.Error())
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			out[scrubCredentialText(key)] = scrubEventValue(item)
+		}
+		return out
+	case []string:
+		out := make([]string, len(v))
+		for i, item := range v {
+			out[i] = scrubCredentialText(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = scrubEventValue(item)
+		}
+		return out
+	default:
+		return value
+	}
 }
 func (s *Service) run(ctx context.Context, scan core.Scan, work core.Workspace, files []core.FileEntry, opts ScanOptions, deselect func(string) bool) {
 	defer s.runs.Done()
@@ -646,7 +684,10 @@ func (s *Service) writeDiagnosticLog(scanID, analyzerID string, result analyzers
 	if command := planCommandLine(result.Plan); command != "" {
 		content += "command:\n" + command + "\n\n"
 	}
-	content += "stdout:\n" + redactDiagnosticOutput(string(result.Stdout)) + "\n\nstderr:\n" + redactDiagnosticOutput(string(result.Stderr)) + "\n"
+	// Raw analyzer stdout is normalization input only: several tools put
+	// source lines or secret-bearing report rows there, so the diagnostic log
+	// records its size and never its bytes.
+	content += fmt.Sprintf("exit_code: %d\nstdout_bytes: %d\n\nstderr:\n%s\n", result.ExitCode, len(result.Stdout), scrubCredentialText(string(result.Stderr)))
 	if result.OutputTruncated {
 		content += "\n[output truncated at the managed safety limit]\n"
 	}
@@ -662,20 +703,7 @@ func planCommandLine(p analyzers.AnalyzerPlan) string {
 	if len(p.Commands) == 0 || p.Commands[0].Executable == "" {
 		return ""
 	}
-	return redactDiagnosticOutput(strings.Join(append([]string{p.Commands[0].Executable}, p.Commands[0].Args...), " "))
-}
-
-func redactDiagnosticOutput(output string) string {
-	lines := strings.Split(output, "\n")
-	for i, line := range lines {
-		lower := strings.ToLower(line)
-		if strings.Contains(lower, "token") || strings.Contains(lower, "password") || strings.Contains(lower, "secret") || strings.Contains(lower, "authorization") {
-			if index := strings.IndexAny(line, "=:"); index >= 0 {
-				lines[i] = line[:index+1] + " ***"
-			}
-		}
-	}
-	return strings.Join(lines, "\n")
+	return scrubCredentialText(strings.Join(append([]string{p.Commands[0].Executable}, p.Commands[0].Args...), " "))
 }
 
 func pruneDiagnosticLogs(dir string) {
@@ -715,9 +743,9 @@ func pruneDiagnosticLogs(dir string) {
 // purpose: a cancelled scan must still be able to record that it ended. A
 // failed write is logged and returned, never swallowed.
 func (s *Service) setState(scanID, state, summary string) error {
-	if err := s.db.UpdateScanState(context.Background(), scanID, state, summary); err != nil {
-		log.Printf("scan %s: could not record state %q (%v)", scanID, state, err)
-		return fmt.Errorf("record scan state %q: %w", state, err)
+	if err := s.db.UpdateScanState(context.Background(), scanID, state, scrubCredentialText(summary)); err != nil {
+		log.Printf("scan %s: could not record state %q (%v)", scanID, state, scrubCredentialText(err.Error()))
+		return fmt.Errorf("record scan state %q: %s", state, scrubCredentialText(err.Error()))
 	}
 	return nil
 }
