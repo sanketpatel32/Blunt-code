@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -27,6 +28,7 @@ type Request struct {
 	Args        []string
 	Dir         string
 	Env         []string
+	Stdin       io.Reader
 	OutputLimit int
 	OnOutput    func(stream, line string)
 }
@@ -73,6 +75,9 @@ func Run(ctx context.Context, req Request) (Result, error) {
 	}}
 	cmd.Stdout = out
 	cmd.Stderr = errout
+	if req.Stdin != nil {
+		cmd.Stdin = req.Stdin
+	}
 	// Every executed child joins a kill-on-close job object for its whole
 	// life: descendants that outlive cancellation (pipe-holding
 	// grandchildren) are ended by the operating system when the job handle
