@@ -12,8 +12,11 @@ import (
 	"strconv"
 	"strings"
 
+	"bluntcode/internal/core"
 	"bluntcode/internal/database"
+	"bluntcode/internal/gitx"
 	"bluntcode/internal/reports"
+	"bluntcode/internal/scans"
 	"bluntcode/internal/workspace"
 )
 
@@ -329,8 +332,10 @@ func (s *Server) findingsJSONL(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(reports.JSONL(model))
 }
 
-// findingPreview returns a small, current-source excerpt. The stored path is
-// validated again so a finding can never be used to read outside its workspace.
+// findingPreview returns a small source excerpt. Full scans read the current
+// workspace file after re-validating its stored path. Diff scans instead read
+// the pinned base/head side through the shared diff loader; fixed rows are
+// found through the public head scan ID by falling back to base_scan_id.
 func (s *Server) findingPreview(w http.ResponseWriter, r *http.Request) {
 	scanID, findingID := pathID(r), strings.ToLower(r.PathValue("findingID"))
 	if !validID(scanID) || !validID(findingID) {
@@ -347,6 +352,11 @@ func (s *Server) findingPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	finding, err := s.db.Finding(r.Context(), scanID, findingID)
+	baseRow := false
+	if errors.Is(err, sql.ErrNoRows) && scan.Kind == core.ScanKindDiff && scan.BaseScanID != "" {
+		finding, err = s.db.Finding(r.Context(), scan.BaseScanID, findingID)
+		baseRow = err == nil
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "FINDING_NOT_FOUND", "Finding was not found.")
 		return
@@ -360,36 +370,64 @@ func (s *Server) findingPreview(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Could not load workspace.")
 		return
 	}
-	if s.failRootUnavailable(w, work) {
-		return
-	}
-	relative, err := workspace.ValidateRelativePath(work.RootPath, filepath.FromSlash(finding.RelativePath))
-	if err != nil {
-		fail(w, 422, "SOURCE_PATH_UNAVAILABLE", "The finding path is no longer available inside this workspace.")
-		return
-	}
-	path := filepath.Join(work.RootPath, relative)
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		fail(w, 404, "SOURCE_FILE_NOT_FOUND", "This source file no longer exists.")
-		return
-	}
-	if err != nil {
-		fail(w, 422, "SOURCE_PATH_UNAVAILABLE", "This source file cannot be opened.")
-		return
-	}
-	if !info.Mode().IsRegular() {
-		fail(w, 422, "SOURCE_NOT_A_FILE", "Only source files can be previewed.")
-		return
-	}
-	if info.Size() > maxPreviewFileBytes {
-		fail(w, 413, "SOURCE_FILE_TOO_LARGE", "This source file is too large to preview.")
-		return
-	}
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		fail(w, 422, "SOURCE_PATH_UNAVAILABLE", "This source file cannot be opened.")
-		return
+	var contents []byte
+	relative := ""
+	if scan.Kind == core.ScanKindDiff {
+		// PR content must come from the future app-owned store through this
+		// resolver seam, never by falling back to the registered workspace root.
+		if scan.DiffSource != "pr" && s.failRootUnavailable(w, work) {
+			return
+		}
+		var loadErr error
+		contents, relative, loadErr = scans.LoadDiffPreviewSource(r.Context(), scan, finding, baseRow, work.RootPath, maxPreviewFileBytes, s.diffPRRepo)
+		switch {
+		case errors.Is(loadErr, scans.ErrDiffSourceUnavailable):
+			fail(w, 422, "SOURCE_UNAVAILABLE", "The pinned diff source is unavailable.")
+			return
+		case errors.Is(loadErr, gitx.ErrBlobTooLarge):
+			fail(w, 413, "SOURCE_FILE_TOO_LARGE", "This source file is too large to preview.")
+			return
+		case errors.Is(loadErr, os.ErrNotExist):
+			fail(w, 404, "SOURCE_FILE_NOT_FOUND", "This source file no longer exists.")
+			return
+		case loadErr != nil:
+			fail(w, 422, "SOURCE_UNAVAILABLE", "This source file cannot be opened.")
+			return
+		}
+	} else {
+		if s.failRootUnavailable(w, work) {
+			return
+		}
+		var pathErr error
+		relative, pathErr = workspace.ValidateRelativePath(work.RootPath, filepath.FromSlash(finding.RelativePath))
+		if pathErr != nil {
+			fail(w, 422, "SOURCE_PATH_UNAVAILABLE", "The finding path is no longer available inside this workspace.")
+			return
+		}
+		path := filepath.Join(work.RootPath, relative)
+		info, statErr := os.Stat(path)
+		if errors.Is(statErr, os.ErrNotExist) {
+			fail(w, 404, "SOURCE_FILE_NOT_FOUND", "This source file no longer exists.")
+			return
+		}
+		if statErr != nil {
+			fail(w, 422, "SOURCE_PATH_UNAVAILABLE", "This source file cannot be opened.")
+			return
+		}
+		if !info.Mode().IsRegular() {
+			fail(w, 422, "SOURCE_NOT_A_FILE", "Only source files can be previewed.")
+			return
+		}
+		if info.Size() > maxPreviewFileBytes {
+			fail(w, 413, "SOURCE_FILE_TOO_LARGE", "This source file is too large to preview.")
+			return
+		}
+		var readErr error
+		contents, readErr = os.ReadFile(path)
+		if readErr != nil {
+			fail(w, 422, "SOURCE_PATH_UNAVAILABLE", "This source file cannot be opened.")
+			return
+		}
 	}
 	lines := strings.Split(strings.ReplaceAll(string(contents), "\r\n", "\n"), "\n")
 	start, end, note := finding.StartLine, finding.EndLine, ""
