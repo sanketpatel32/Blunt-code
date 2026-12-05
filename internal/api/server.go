@@ -174,6 +174,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/workspaces/{id}/scans", s.listScans)
 	s.mux.HandleFunc("DELETE /api/v1/workspaces/{id}/scans", s.pruneWorkspaceScans)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/scans", s.startScan)
+	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/diff-scans", s.startDiffScan)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("POST /api/v1/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("GET /api/v1/scans", s.recentScans)
@@ -183,6 +184,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/scans/{id}/cancel", s.cancelScan)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/events", s.scanEvents)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/findings", s.findings)
+	s.mux.HandleFunc("GET /api/v1/scans/{id}/diff-summary", s.diffSummary)
 	// Export routes get a per-handler write deadline: a stalled reader holds
 	// the handler goroutine — and, with MaxOpenConns(1), its DB slot — forever
 	// otherwise. SSE and the JSON API stay deadline-free by design.
