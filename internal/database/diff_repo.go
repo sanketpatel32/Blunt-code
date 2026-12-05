@@ -90,6 +90,16 @@ func (d *DB) updateScanPreparation(ctx context.Context, scanID, profile string, 
 	return tx.Commit()
 }
 
+// UpdateDiffScanProfile records the effective profile as soon as lazy Prepare
+// supplies it, so even a scan that fails during input preparation is terminal
+// under the policy it actually attempted to run.
+func (d *DB) UpdateDiffScanProfile(ctx context.Context, scanID, profile string) error {
+	return retrySQLiteBusy(ctx, func() error {
+		_, err := d.SQL.ExecContext(ctx, `UPDATE scans SET profile=? WHERE id=? AND kind='diff'`, profile, scanID)
+		return err
+	})
+}
+
 // UpdateDiffScanKey fills a diff key that could not be derived until lazy
 // preparation supplied its refs. Explicit keys are immutable because diff_key
 // owns retention grouping.
