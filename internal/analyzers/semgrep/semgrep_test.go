@@ -99,6 +99,37 @@ func TestPlanUsesOnlyLocalRulesAndDisablesSemgrepNetworkSignals(t *testing.T) {
 	}
 }
 
+func TestPlanUntrustedDisablesGitIgnoreAndNosem(t *testing.T) {
+	rules := filepath.Join(t.TempDir(), "rules")
+	plan, err := New("semgrep", "1.172.0", rules).Plan(context.Background(), analyzers.ScanRequest{
+		WorkspaceRoot: testpath.Native(`C:\source`), Files: []string{testpath.Native(`C:\source\app.py`)},
+		Languages: []analyzers.Language{analyzers.LanguagePython}, Untrusted: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(plan.Commands[0].Args, "\x00")
+	for _, flag := range []string{"--no-git-ignore", "--disable-nosem"} {
+		if !strings.Contains(joined, flag) {
+			t.Fatalf("untrusted args missing %s: %#v", flag, plan.Commands[0].Args)
+		}
+	}
+	normal, err := New("semgrep", "1.172.0", rules).Plan(context.Background(), analyzers.ScanRequest{
+		WorkspaceRoot: testpath.Native(`C:\source`), Files: []string{testpath.Native(`C:\source\app.py`)},
+		Languages: []analyzers.Language{analyzers.LanguagePython}, TrustRepoConfig: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--no-git-ignore", "--disable-nosem"} {
+		for _, arg := range normal.Commands[0].Args {
+			if arg == flag {
+				t.Fatalf("trusted normal scan unexpectedly used %s: %#v", flag, normal.Commands[0].Args)
+			}
+		}
+	}
+}
+
 func TestNormalizeSeparatesFixSuggestionFromRemediationProse(t *testing.T) {
 	stdout := []byte(`{"results":[{
 		"check_id":"blunt-code.python.yaml-unsafe-load",

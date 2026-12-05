@@ -81,6 +81,9 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 		"scan", "--json", "--config", a.RulesPath, "--no-rewrite-rule-ids",
 		"--metrics=off", "--disable-version-check", "--oss-only",
 	}
+	if req.Untrusted {
+		prefix = append(prefix, "--no-git-ignore", "--disable-nosem")
+	}
 	commands := make([]analyzers.ProcessSpec, 0)
 	for _, args := range analyzers.FileArgumentBatches(prefix, analyzers.FilesInside(req.WorkspaceRoot, req.Files)) {
 		commands = append(commands, analyzers.ProcessSpec{
