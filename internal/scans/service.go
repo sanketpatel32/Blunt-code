@@ -249,7 +249,11 @@ func (s *Service) drainQueue() {
 		// run keeps entry.ctx: the cancels wrapper still in place cancels the
 		// context run actually uses, so a Cancel landing between pop and launch
 		// cannot be lost to a discarded context.
-		go s.run(entry.ctx, entry.scan, entry.work, entry.files, entry.opts, entry.policy, entry.deselect)
+		if entry.diff != nil {
+			go s.runDiff(entry.ctx, entry.scan, entry.work, *entry.diff)
+		} else {
+			go s.run(entry.ctx, entry.scan, entry.work, entry.files, entry.opts, entry.policy, entry.deselect)
+		}
 		return
 	}
 }

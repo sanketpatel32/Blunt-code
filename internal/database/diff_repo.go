@@ -90,6 +90,16 @@ func (d *DB) updateScanPreparation(ctx context.Context, scanID, profile string, 
 	return tx.Commit()
 }
 
+// UpdateDiffScanKey fills a diff key that could not be derived until lazy
+// preparation supplied its refs. Explicit keys are immutable because diff_key
+// owns retention grouping.
+func (d *DB) UpdateDiffScanKey(ctx context.Context, scanID, diffKey string) error {
+	return retrySQLiteBusy(ctx, func() error {
+		_, err := d.SQL.ExecContext(ctx, `UPDATE scans SET diff_key=? WHERE id=? AND kind='diff' AND COALESCE(diff_key,'')=''`, nullIfEmpty(diffKey), scanID)
+		return err
+	})
+}
+
 // PersistDiffResult writes both sides' finding classes and the diff row's
 // metadata in one transaction. It deliberately does not terminal-complete
 // either scan: lifecycle state stays in the scan completion path, while this
