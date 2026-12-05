@@ -44,12 +44,12 @@ func TestParseScanFlagsAcceptsFlagsAfterPath(t *testing.T) {
 		{
 			"flags after path",
 			[]string{`C:\my proj`, "--json", "--profile", "quick", "--timeout", "5m"},
-			scanConfig{path: `C:\my proj`, profile: "quick", json: true, timeout: 5 * time.Minute, githubCap: 10},
+			scanConfig{path: `C:\my proj`, profile: "quick", profileSet: true, json: true, timeout: 5 * time.Minute, githubCap: 10},
 		},
 		{
 			"flags before path",
 			[]string{"--json", "--profile", "quick", "--timeout", "5m", `C:\my proj`},
-			scanConfig{path: `C:\my proj`, profile: "quick", json: true, timeout: 5 * time.Minute, githubCap: 10},
+			scanConfig{path: `C:\my proj`, profile: "quick", profileSet: true, json: true, timeout: 5 * time.Minute, githubCap: 10},
 		},
 		{
 			"flags around path",
