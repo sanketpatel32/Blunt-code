@@ -90,7 +90,7 @@ type Chain struct {
 }
 
 func NewChain(vault Vault) *Chain {
-	chain := &Chain{
+	return &Chain{
 		LookupEnv:      os.Getenv,
 		Vault:          vault,
 		VaultAvailable: runtime.GOOS == "windows",
@@ -98,10 +98,6 @@ func NewChain(vault Vault) *Chain {
 		GHTimeout:      defaultGHTimeout,
 		GCMTimeout:     defaultGCMTimeout,
 	}
-	chain.CredentialValidator = func(ctx context.Context, credential Credential, repo forge.RepoRef) error {
-		return ValidateRepositoryAndPRRead(ctx, credential, repo, chain.HTTPClient)
-	}
-	return chain
 }
 
 func (c *Chain) lookupEnv() func(string) string {
@@ -130,6 +126,15 @@ func (c *Chain) gcmTimeout() time.Duration {
 		return c.GCMTimeout
 	}
 	return defaultGCMTimeout
+}
+
+func (c *Chain) credentialValidator() CredentialValidator {
+	if c != nil && c.CredentialValidator != nil {
+		return c.CredentialValidator
+	}
+	return func(ctx context.Context, credential Credential, repo forge.RepoRef) error {
+		return ValidateRepositoryAndPRRead(ctx, credential, repo, c.HTTPClient)
+	}
 }
 
 // Resolve walks the exact provider order for the host and stops at the first
@@ -379,14 +384,11 @@ func (c *Chain) resolveBitbucketGCM(ctx context.Context, repo forge.RepoRef) (Cr
 	if len(candidates) == 0 {
 		return Credential{}, "git credential fill did not return a supported Bitbucket credential", false
 	}
-	if c == nil || c.CredentialValidator == nil {
-		return Credential{}, "Bitbucket GCM credential validation is not configured", false
-	}
-
+	validator := c.credentialValidator()
 	failures := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		validateCtx, cancel := context.WithTimeout(ctx, c.gcmTimeout())
-		err := c.CredentialValidator(validateCtx, candidate, repo)
+		err := validator(validateCtx, candidate, repo)
 		cancel()
 		if err == nil {
 			return candidate, "", true
