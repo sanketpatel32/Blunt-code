@@ -24,7 +24,12 @@ const ID = "semgrep"
 // carry a version whose YAML semgrep rejects, and a stale pack must read as
 // not-ready so the orchestrator's install path re-extracts instead of failing
 // every scan.
-const RulesVersion = "3.1.2"
+const RulesVersion = "3.2.0"
+
+// fixSuggestionMetadataKey carries Semgrep's machine replacement text apart
+// from the human prose in Finding.Remediation. It stays in metadata because a
+// suggestion is inert guidance, not an auto-apply operation.
+const fixSuggestionMetadataKey = "fix_suggestion"
 
 type Adapter struct{ Executable, Version, RulesPath string }
 
@@ -248,7 +253,8 @@ func (a *Adapter) Normalize(_ context.Context, r analyzers.AnalyzerResult) ([]an
 			cat = category(c)
 		}
 		sev, severityMapped := severity(x.Extra.Severity)
-		f := analyzers.Finding{AnalyzerID: ID, RuleID: x.CheckID, Severity: sev, Category: cat, Title: x.CheckID, Message: msg, RelativePath: filepath.ToSlash(path), StartLine: x.Start.Line, StartColumn: x.Start.Col, EndLine: x.End.Line, EndColumn: x.End.Col, Remediation: x.Extra.Fix, RawSeverity: x.Extra.Severity, Metadata: x.Extra.Metadata}
+		metadata := copyIssueMetadata(x.Extra.Metadata, x.Extra.Fix)
+		f := analyzers.Finding{AnalyzerID: ID, RuleID: x.CheckID, Severity: sev, Category: cat, Title: x.CheckID, Message: msg, RelativePath: filepath.ToSlash(path), StartLine: x.Start.Line, StartColumn: x.Start.Col, EndLine: x.End.Line, EndColumn: x.End.Col, Remediation: metadataText(x.Extra.Metadata, "remediation"), DocumentationURL: documentationURL(x.Extra.Metadata), RawSeverity: x.Extra.Severity, Metadata: metadata}
 		if !severityMapped {
 			analyzers.MarkSeverityUnmapped(&f)
 		}
@@ -256,6 +262,54 @@ func (a *Adapter) Normalize(_ context.Context, r analyzers.AnalyzerResult) ([]an
 		out = append(out, f)
 	}
 	return out, nil, nil
+}
+
+// copyIssueMetadata passes rule metadata through verbatim and adds the
+// machine replacement text as its own key when semgrep emitted one. The input
+// map is copied so the stored finding cannot be mutated through the decoded
+// result afterwards. Metadata carrying malformed value types is preserved
+// as-is: consumers type-assert per key and ignore what they do not understand.
+func copyIssueMetadata(extra map[string]any, fix string) map[string]any {
+	if len(extra) == 0 && fix == "" {
+		return nil
+	}
+	metadata := make(map[string]any, len(extra)+1)
+	for key, value := range extra {
+		metadata[key] = value
+	}
+	if fix != "" {
+		metadata[fixSuggestionMetadataKey] = fix
+	}
+	return metadata
+}
+
+// metadataText reads one prose string from rule metadata. Non-string or empty
+// values read as absent so malformed metadata never surfaces as guidance.
+func metadataText(metadata map[string]any, key string) string {
+	value, ok := metadata[key].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+// documentationURL prefers an explicit documentation_url and falls back to
+// the first references entry, matching semgrep's conventional rule metadata.
+// Only well-formed strings are considered; anything else reads as absent and
+// the UI applies its own scheme validation before rendering the link.
+func documentationURL(metadata map[string]any) string {
+	if url := metadataText(metadata, "documentation_url"); url != "" {
+		return url
+	}
+	references, ok := metadata["references"].([]any)
+	if !ok || len(references) == 0 {
+		return ""
+	}
+	first, ok := references[0].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(first)
 }
 
 // severity projects semgrep's result severity onto the normalized scale.

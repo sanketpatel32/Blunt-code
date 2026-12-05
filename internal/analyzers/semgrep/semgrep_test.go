@@ -98,3 +98,126 @@ func TestPlanUsesOnlyLocalRulesAndDisablesSemgrepNetworkSignals(t *testing.T) {
 		t.Fatalf("unexpected plan metadata: %#v", plan.Metadata)
 	}
 }
+
+func TestNormalizeSeparatesFixSuggestionFromRemediationProse(t *testing.T) {
+	stdout := []byte(`{"results":[{
+		"check_id":"blunt-code.python.yaml-unsafe-load",
+		"path":"app.py",
+		"start":{"line":3,"col":1},
+		"end":{"line":3,"col":20},
+		"extra":{
+			"message":"yaml.load() can construct arbitrary objects.",
+			"severity":"WARNING",
+			"fix":"yaml.safe_load(data)",
+			"metadata":{
+				"category":"security",
+				"remediation":"Use yaml.safe_load() so only plain data objects are constructed.",
+				"documentation_url":"https://pyyaml.org/wiki/PyYAMLDocumentation",
+				"references":["https://example.com/unused-first-reference"]
+			}
+		}
+	}]}`)
+	got, _, err := New("semgrep.exe", "test", "rules").Normalize(context.Background(), analyzers.AnalyzerResult{
+		Stdout: stdout,
+		Plan:   analyzers.AnalyzerPlan{Commands: []analyzers.ProcessSpec{{Dir: "."}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d findings, want 1", len(got))
+	}
+	f := got[0]
+	const prose = "Use yaml.safe_load() so only plain data objects are constructed."
+	if f.Remediation != prose {
+		t.Fatalf("remediation = %q, want the prose guidance %q", f.Remediation, prose)
+	}
+	if f.Remediation == "yaml.safe_load(data)" {
+		t.Fatal("remediation must be prose guidance, not the machine replacement text")
+	}
+	if fix, ok := f.Metadata[fixSuggestionMetadataKey].(string); !ok || fix != "yaml.safe_load(data)" {
+		t.Fatalf("metadata fix suggestion = %#v, want %q", f.Metadata[fixSuggestionMetadataKey], "yaml.safe_load(data)")
+	}
+	if f.DocumentationURL != "https://pyyaml.org/wiki/PyYAMLDocumentation" {
+		t.Fatalf("documentation url = %q, want the explicit documentation_url metadata", f.DocumentationURL)
+	}
+	if f.Metadata["category"] != "security" {
+		t.Fatalf("metadata must pass through verbatim, got %#v", f.Metadata)
+	}
+}
+
+func TestNormalizeDocumentationURLFallbacks(t *testing.T) {
+	issue := func(metadata string) string {
+		return `{"check_id":"blunt-code.python.eval","path":"app.py","start":{"line":1,"col":1},"end":{"line":1,"col":5},"extra":{"message":"m","severity":"ERROR","metadata":` + metadata + `}}`
+	}
+	cases := []struct {
+		name     string
+		metadata string
+		wantURL  string
+	}{
+		{"references first entry", `{"references":["https://docs.python.org/3/library/functions.html#eval","https://example.com/second"]}`, "https://docs.python.org/3/library/functions.html#eval"},
+		{"documentation_url wins over references", `{"documentation_url":"https://example.com/doc","references":["https://example.com/ref"]}`, "https://example.com/doc"},
+		{"malformed documentation_url falls back to references", `{"documentation_url":42,"references":["https://example.com/ref"]}`, "https://example.com/ref"},
+		{"malformed references type", `{"references":"https://example.com/not-a-list"}`, ""},
+		{"malformed first reference", `{"references":[42,"https://example.com/second"]}`, ""},
+		{"absent metadata keys", `{"category":"security"}`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout := []byte(`{"results":[` + issue(tc.metadata) + `]}`)
+			got, _, err := New("semgrep.exe", "test", "rules").Normalize(context.Background(), analyzers.AnalyzerResult{
+				Stdout: stdout,
+				Plan:   analyzers.AnalyzerPlan{Commands: []analyzers.ProcessSpec{{Dir: "."}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("got %d findings, want 1", len(got))
+			}
+			if got[0].DocumentationURL != tc.wantURL {
+				t.Fatalf("documentation url = %q, want %q", got[0].DocumentationURL, tc.wantURL)
+			}
+		})
+	}
+}
+
+func TestNormalizeToleratesAbsentOrMalformedMetadata(t *testing.T) {
+	// Absent metadata entirely: no guidance, no metadata map, no panic.
+	absent := []byte(`{"results":[{"check_id":"blunt-code.python.eval","path":"app.py","start":{"line":1,"col":1},"end":{"line":1,"col":5},"extra":{"message":"m","severity":"ERROR"}}]}`)
+	got, _, err := New("semgrep.exe", "test", "rules").Normalize(context.Background(), analyzers.AnalyzerResult{
+		Stdout: absent,
+		Plan:   analyzers.AnalyzerPlan{Commands: []analyzers.ProcessSpec{{Dir: "."}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d findings, want 1", len(got))
+	}
+	if got[0].Remediation != "" || got[0].DocumentationURL != "" {
+		t.Fatalf("absent metadata must yield empty guidance, got remediation %q url %q", got[0].Remediation, got[0].DocumentationURL)
+	}
+	if got[0].Metadata != nil {
+		t.Fatalf("absent metadata must stay nil rather than an empty map, got %#v", got[0].Metadata)
+	}
+
+	// Malformed value types: prose keys that are not strings read as absent.
+	malformed := []byte(`{"results":[{"check_id":"blunt-code.python.eval","path":"app.py","start":{"line":1,"col":1},"end":{"line":1,"col":5},"extra":{"message":"m","severity":"ERROR","fix":"x","metadata":{"remediation":42,"documentation_url":true}}}]}`)
+	got, _, err = New("semgrep.exe", "test", "rules").Normalize(context.Background(), analyzers.AnalyzerResult{
+		Stdout: malformed,
+		Plan:   analyzers.AnalyzerPlan{Commands: []analyzers.ProcessSpec{{Dir: "."}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d findings, want 1", len(got))
+	}
+	if got[0].Remediation != "" || got[0].DocumentationURL != "" {
+		t.Fatalf("malformed metadata values must read as absent, got remediation %q url %q", got[0].Remediation, got[0].DocumentationURL)
+	}
+	if fix, ok := got[0].Metadata[fixSuggestionMetadataKey].(string); !ok || fix != "x" {
+		t.Fatalf("fix suggestion must survive malformed sibling metadata, got %#v", got[0].Metadata[fixSuggestionMetadataKey])
+	}
+}
