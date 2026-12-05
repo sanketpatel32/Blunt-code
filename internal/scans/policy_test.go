@@ -14,10 +14,11 @@ import (
 )
 
 type policyCaptureAnalyzer struct {
-	mu    sync.Mutex
-	reqs  []analyzers.ScanRequest
-	id    string
-	langs []analyzers.Language
+	mu     sync.Mutex
+	reqs   []analyzers.ScanRequest
+	id     string
+	langs  []analyzers.Language
+	result analyzers.AnalyzerResult
 }
 
 func (a *policyCaptureAnalyzer) ID() string {
@@ -46,7 +47,7 @@ func (a *policyCaptureAnalyzer) Plan(_ context.Context, req analyzers.ScanReques
 	return analyzers.AnalyzerPlan{AnalyzerID: a.ID(), Version: "test"}, nil
 }
 func (a *policyCaptureAnalyzer) Run(context.Context, analyzers.AnalyzerPlan, analyzers.EventEmitter) (analyzers.AnalyzerResult, error) {
-	return analyzers.AnalyzerResult{}, nil
+	return a.result, nil
 }
 func (a *policyCaptureAnalyzer) Normalize(context.Context, analyzers.AnalyzerResult) ([]analyzers.Finding, []analyzers.Metric, error) {
 	return nil, nil, nil
@@ -287,6 +288,84 @@ func TestEvaluatedPathsAccountForReadCapsAndParseLoss(t *testing.T) {
 	lost := batchParseFailureFiles(plan, []string{"batch 1/1 produced unparseable ruff output; its findings are not included"})
 	if len(lost) != 1 || lost[0] != batchFile {
 		t.Fatalf("parse-loss files %v, want %s", lost, batchFile)
+	}
+}
+
+func TestPolicyCoverageReportsCappedRoutedPathAsPartial(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "small.py"), []byte("x=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oversized := append([]byte("x=1\n"), make([]byte, 1<<20)...)
+	for _, path := range []string{"large.py", "large.js"} {
+		if err := os.WriteFile(filepath.Join(root, path), oversized, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	adapter := &policyCaptureAnalyzer{id: "secrets"}
+	fixture := newScanFixtureWithRoot(t, root, adapter)
+	scan, _, _, _, err := fixture.service.preparePolicyScan(context.Background(), fixture.work, "standard", nil, ScanPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := fixture.service.executePolicy(context.Background(), scan, ScanPolicy{})
+	if execution.err != nil {
+		t.Fatal(execution.err)
+	}
+	var coverage AnalyzerCoverage
+	for _, item := range execution.coverage {
+		if item.AnalyzerID == adapter.ID() {
+			coverage = item
+		}
+	}
+	if !coverage.Applicable || coverage.Outcome != "succeeded" {
+		t.Fatalf("capped adapter coverage = %#v", coverage)
+	}
+	if len(coverage.EvaluatedPaths) != 1 || coverage.EvaluatedPaths[0] != "small.py" {
+		t.Fatalf("evaluated paths = %v, want [small.py]", coverage.EvaluatedPaths)
+	}
+	if len(coverage.UnevaluatedPaths) != 1 || coverage.UnevaluatedPaths[0] != "large.py" {
+		t.Fatalf("partially read paths = %v, want only routed [large.py]", coverage.UnevaluatedPaths)
+	}
+}
+
+func TestPolicyCoverageReportsOnlyRoutedParseLoss(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"small.py", "parse.py", "unrouted.js"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte("x=1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parsePath := filepath.Join(root, "parse.py")
+	unroutedPath := filepath.Join(root, "unrouted.js")
+	outsidePath := filepath.Join(t.TempDir(), "outside.py")
+	adapter := &policyCaptureAnalyzer{id: "semgrep", result: analyzers.AnalyzerResult{
+		Warnings:         []string{"parse.py could not be parsed"},
+		UnevaluatedPaths: []string{parsePath, parsePath, unroutedPath, outsidePath},
+	}}
+	fixture := newScanFixtureWithRoot(t, root, adapter)
+	scan, _, _, _, err := fixture.service.preparePolicyScan(context.Background(), fixture.work, "standard", nil, ScanPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := fixture.service.executePolicy(context.Background(), scan, ScanPolicy{})
+	if execution.err != nil {
+		t.Fatal(execution.err)
+	}
+	var coverage AnalyzerCoverage
+	for _, item := range execution.coverage {
+		if item.AnalyzerID == adapter.ID() {
+			coverage = item
+		}
+	}
+	if !coverage.Applicable || coverage.Outcome != "warned" {
+		t.Fatalf("parse-loss adapter coverage = %#v", coverage)
+	}
+	if len(coverage.EvaluatedPaths) != 1 || coverage.EvaluatedPaths[0] != "small.py" {
+		t.Fatalf("evaluated paths = %v, want [small.py]", coverage.EvaluatedPaths)
+	}
+	if len(coverage.UnevaluatedPaths) != 1 || coverage.UnevaluatedPaths[0] != "parse.py" {
+		t.Fatalf("partially read paths = %v, want only routed [parse.py]", coverage.UnevaluatedPaths)
 	}
 }
 

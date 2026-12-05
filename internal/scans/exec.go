@@ -530,8 +530,9 @@ func (s *Service) policyCoverage(ctx context.Context, scan core.Scan, work core.
 			}
 			if coverage.Outcome == "succeeded" || coverage.Outcome == "warned" {
 				paths := candidateEvaluatedPaths(adapter, scan, work, routing, adapterFiles)
-				paths = refineEvaluatedPaths(adapter.ID(), paths, counters.unevaluatedPaths(adapter.ID()))
-				coverage.EvaluatedPaths = relativeEvaluatedPaths(work.RootPath, paths)
+				evaluated, unevaluated := refineCoveragePaths(adapter.ID(), paths, counters.unevaluatedPaths(adapter.ID()))
+				coverage.EvaluatedPaths = relativeEvaluatedPaths(work.RootPath, evaluated)
+				coverage.UnevaluatedPaths = relativeSortedUniquePaths(work.RootPath, unevaluated)
 			}
 		}
 		out = append(out, coverage)

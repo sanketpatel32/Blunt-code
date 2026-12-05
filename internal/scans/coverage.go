@@ -18,11 +18,15 @@ import (
 // analyzer. Applicable means the analyzer had routed inputs (or a target);
 // Outcome is succeeded, failed, warned, or skipped. EvaluatedPaths are
 // workspace-relative paths the analyzer actually evaluated successfully.
+// UnevaluatedPaths are routed workspace-relative inputs known not to have
+// been evaluated in full, whether a read cap truncated them or the analyzer
+// reported their output as parse/evaluation loss.
 type AnalyzerCoverage struct {
-	AnalyzerID     string   `json:"analyzer_id"`
-	Applicable     bool     `json:"applicable"`
-	Outcome        string   `json:"outcome"`
-	EvaluatedPaths []string `json:"evaluated_paths,omitempty"`
+	AnalyzerID       string   `json:"analyzer_id"`
+	Applicable       bool     `json:"applicable"`
+	Outcome          string   `json:"outcome"`
+	EvaluatedPaths   []string `json:"evaluated_paths,omitempty"`
+	UnevaluatedPaths []string `json:"unevaluated_paths,omitempty"`
 }
 
 var batchWarningRE = regexp.MustCompile(`^batch ([0-9]+)/[0-9]+ produced unparseable `)
@@ -205,20 +209,37 @@ func analyzerReadCap(analyzerID string) int64 {
 	}
 }
 
-func removePathSet(paths []string, remove map[string]bool) []string {
-	if len(remove) == 0 {
-		return paths
-	}
-	kept := make([]string, 0, len(paths))
+func partitionPathSet(paths []string, remove map[string]bool) (kept, removed []string) {
+	kept = make([]string, 0, len(paths))
 	for _, path := range paths {
-		if !remove[filepath.Clean(path)] {
-			kept = append(kept, path)
+		if remove[filepath.Clean(path)] {
+			removed = append(removed, path)
+			continue
 		}
+		kept = append(kept, path)
 	}
-	return kept
+	return kept, removed
 }
 
-func refineEvaluatedPaths(analyzerID string, paths []string, unevaluated []string) []string {
+func sortedUniquePaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	seen := map[string]bool{}
+	for _, path := range paths {
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		out = append(out, path)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// refineCoveragePaths applies every known full-read exclusion once and returns
+// the two coverage sides of the same routed input set: fully evaluated paths
+// and routed paths known to be partially read or unevaluated. Reporter evidence
+// outside the routed input set stays out of both sides.
+func refineCoveragePaths(analyzerID string, paths []string, unevaluated []string) (evaluated, partiallyRead []string) {
 	remove := map[string]bool{}
 	for _, path := range unevaluated {
 		remove[filepath.Clean(path)] = true
@@ -236,18 +257,13 @@ func refineEvaluatedPaths(analyzerID string, paths []string, unevaluated []strin
 			}
 		}
 	}
-	paths = removePathSet(paths, remove)
-	out := make([]string, 0, len(paths))
-	seen := map[string]bool{}
-	for _, path := range paths {
-		if seen[path] {
-			continue
-		}
-		seen[path] = true
-		out = append(out, path)
-	}
-	sort.Strings(out)
-	return out
+	evaluatedPaths, partialPaths := partitionPathSet(paths, remove)
+	return sortedUniquePaths(evaluatedPaths), sortedUniquePaths(partialPaths)
+}
+
+func refineEvaluatedPaths(analyzerID string, paths []string, unevaluated []string) []string {
+	evaluated, _ := refineCoveragePaths(analyzerID, paths, unevaluated)
+	return evaluated
 }
 
 func relativeEvaluatedPaths(root string, paths []string) []string {
@@ -255,5 +271,20 @@ func relativeEvaluatedPaths(root string, paths []string) []string {
 	for _, path := range paths {
 		out = append(out, analyzers.RelativePath(root, path))
 	}
+	return out
+}
+
+func relativeSortedUniquePaths(root string, paths []string) []string {
+	out := make([]string, 0, len(paths))
+	seen := map[string]bool{}
+	for _, path := range paths {
+		rel := analyzers.RelativePath(root, path)
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		out = append(out, rel)
+	}
+	sort.Strings(out)
 	return out
 }
