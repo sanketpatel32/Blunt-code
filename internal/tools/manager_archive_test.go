@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,6 +152,24 @@ func TestRawBinaryInstallWritesExactBytesWithOwnerExecutableMode(t *testing.T) {
 		if got := info.Mode().Perm(); got != 0o700 {
 			t.Fatalf("raw executable mode = %o, want 700", got)
 		}
+	}
+}
+
+func TestCopyReaderStopsAtExtractionLimit(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "payload")
+	n, err := copyReader(dest, bytes.NewReader(bytes.Repeat([]byte("x"), 32)), 0o600, 5)
+	if !errors.Is(err, errArchiveExtractionLimit) {
+		t.Fatalf("copyReader error = %v, want extraction limit", err)
+	}
+	if n != 5 {
+		t.Fatalf("copyReader wrote %d bytes, want limit", n)
+	}
+	info, statErr := os.Stat(dest)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if info.Size() != 5 {
+		t.Fatalf("copyReader left %d bytes, want limit", info.Size())
 	}
 }
 

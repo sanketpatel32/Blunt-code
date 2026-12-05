@@ -603,9 +603,12 @@ func (m Manager) installZIP(ctx context.Context, a Artifact) error {
 			if err != nil {
 				return err
 			}
-			n, copyErr := copyReader(dest, in, 0o700)
+			n, copyErr := copyReader(dest, in, 0o700, maxArchiveExtractedBytes-extracted)
 			closeErr := in.Close()
 			if copyErr != nil {
+				if errors.Is(copyErr, errArchiveExtractionLimit) {
+					return fmt.Errorf("archive for %s exceeds extraction limit", a.ToolID)
+				}
 				return copyErr
 			}
 			if closeErr != nil {
@@ -669,8 +672,11 @@ func (m Manager) installTarGz(ctx context.Context, a Artifact) error {
 					return err
 				}
 				mode := tarEntryMode(hdr.Mode, 0o600)
-				n, copyErr := copyReader(dest, tr, mode)
+				n, copyErr := copyReader(dest, tr, mode, maxArchiveExtractedBytes-extracted)
 				if copyErr != nil {
+					if errors.Is(copyErr, errArchiveExtractionLimit) {
+						return fmt.Errorf("archive for %s exceeds extraction limit", a.ToolID)
+					}
 					return copyErr
 				}
 				if err := os.Chmod(dest, mode); err != nil {
@@ -688,6 +694,8 @@ func (m Manager) installTarGz(ctx context.Context, a Artifact) error {
 }
 
 const maxArchiveExtractedBytes = 4 << 30
+
+var errArchiveExtractionLimit = errors.New("archive extraction limit exceeded")
 
 func tarEntryMode(headerMode int64, ownerMode os.FileMode) os.FileMode {
 	return os.FileMode(headerMode&0o777) | ownerMode
@@ -856,18 +864,39 @@ func copyFile(dst, src string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	return closeErr
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Chmod(dst, mode)
 }
 
-func copyReader(dst string, in io.Reader, mode os.FileMode) (int64, error) {
+func copyReader(dst string, in io.Reader, mode os.FileMode, limit int64) (int64, error) {
+	if limit < 0 {
+		return 0, fmt.Errorf("negative copy limit")
+	}
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
 		return 0, err
 	}
-	n, err := io.Copy(out, in)
+	n, err := io.Copy(out, io.LimitReader(in, limit))
+	if err == nil && n == limit {
+		var probe [1]byte
+		read, probeErr := in.Read(probe[:])
+		if read > 0 {
+			err = errArchiveExtractionLimit
+		} else if probeErr != nil && !errors.Is(probeErr, io.EOF) {
+			err = probeErr
+		}
+	}
 	closeErr := out.Close()
 	if err != nil {
 		return n, err
 	}
-	return n, closeErr
+	if closeErr != nil {
+		return n, closeErr
+	}
+	if err := os.Chmod(dst, mode); err != nil {
+		return n, err
+	}
+	return n, nil
 }
