@@ -423,3 +423,52 @@ func TestDiscoverDeepTreeResponsiveness(t *testing.T) {
 	}
 	assertDiscoveryBudget(t, "Discover/depth-15 tree", p95, worst, 300*time.Millisecond)
 }
+
+// TestDiscoverWithOptionsNonNilIgnoreRulesReplaceRootFiles pins the scan-
+// policy contract: once a policy supplies its own rule slice, neither root
+// ignore file is read at all, even when that slice is empty.
+func TestDiscoverWithOptionsNonNilIgnoreRulesReplaceRootFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"git.py", "blunt.py", "custom.py", "keep.py"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte("x=1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("git.py\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, IgnoreFileName), []byte("blunt.py\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := DiscoverWithOptions(context.Background(), root, nil, DiscoverOptions{IgnoreRules: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]bool{}
+	for _, file := range got.Files {
+		paths[file.RelativePath] = true
+	}
+	for _, path := range []string{"git.py", "blunt.py", "custom.py", "keep.py"} {
+		if !paths[path] {
+			t.Fatalf("%s missing with an explicit empty policy rule set: %v", path, paths)
+		}
+	}
+
+	got, err = DiscoverWithOptions(context.Background(), root, nil, DiscoverOptions{IgnoreRules: []string{"custom.py"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths = map[string]bool{}
+	for _, file := range got.Files {
+		paths[file.RelativePath] = true
+	}
+	if paths["custom.py"] {
+		t.Fatalf("custom.py should be excluded by the explicit policy rules: %v", paths)
+	}
+	for _, path := range []string{"git.py", "blunt.py", "keep.py"} {
+		if !paths[path] {
+			t.Fatalf("%s missing; root ignore files must not apply under non-nil policy rules: %v", path, paths)
+		}
+	}
+}

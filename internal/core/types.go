@@ -132,6 +132,12 @@ type ScanSnapshot struct {
 	// TrustRepoAnalyzerConfig records whether this scan let analyzers load
 	// the scanned repository's own analyzer config files.
 	TrustRepoAnalyzerConfig bool `json:"trust_repo_analyzer_config"`
+	// Untrusted records that scan policy explicitly forced untrusted input
+	// mode. It is not merely the inverse of TrustRepoAnalyzerConfig: ordinary
+	// workspaces are untrusted-by-default for repo config while still honoring
+	// inline suppressions; untrusted mode is the stronger PR input contract
+	// consumed by later analyzer hardening.
+	Untrusted bool `json:"untrusted,omitempty"`
 	// RepoAnalyzerConfigs lists the in-repo analyzer config files discovery
 	// saw (workspace-relative, capped). They were ignored unless
 	// TrustRepoAnalyzerConfig is true.

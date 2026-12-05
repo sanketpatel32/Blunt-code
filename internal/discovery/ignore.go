@@ -127,13 +127,22 @@ func gitIgnorePatterns(root string) []string {
 func WorkspaceExcludes(root string, userExcludes []string) []string {
 	bluntPatterns, _ := loadIgnorePatterns(filepath.Join(root, IgnoreFileName))
 	filePatterns := append(bluntPatterns, gitIgnorePatterns(root)...)
-	if len(filePatterns) == 0 {
+	return mergeExcludes(userExcludes, filePatterns)
+}
+
+// mergeExcludes appends additional patterns to userExcludes and
+// deduplicates case-insensitively, mirroring how the matcher normalizes
+// patterns. It is the shared core of WorkspaceExcludes and policy-driven
+// discovery, where an explicit non-nil rule set replaces the root files
+// rather than augmenting them.
+func mergeExcludes(userExcludes, additional []string) []string {
+	if len(additional) == 0 {
 		return append([]string(nil), userExcludes...)
 	}
-	merged := make([]string, 0, len(userExcludes)+len(filePatterns))
-	seen := make(map[string]struct{}, len(userExcludes)+len(filePatterns))
-	for _, pattern := range append(append([]string(nil), userExcludes...), filePatterns...) {
-		key := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(pattern), `\`, "/"))
+	merged := make([]string, 0, len(userExcludes)+len(additional))
+	seen := make(map[string]struct{}, len(userExcludes)+len(additional))
+	for _, pattern := range append(append([]string(nil), userExcludes...), additional...) {
+		key := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(pattern), "\\", "/"))
 		if key == "" {
 			continue
 		}

@@ -170,8 +170,28 @@ const (
 
 const maxDependencyInputs = 500
 
+// DiscoverOptions controls policy-driven deviations from ordinary workspace
+// discovery. A nil IgnoreRules slice is the default: read the root's
+// .bluntcodeignore and .gitignore. A non-nil slice — including an explicitly
+// empty one — replaces both root files; those files are not even read.
+// Caller-supplied userExcludes still apply in either mode.
+type DiscoverOptions struct {
+	IgnoreRules []string
+}
+
 func Discover(ctx context.Context, root string, userExcludes []string) (Result, error) {
-	userExcludes = WorkspaceExcludes(root, userExcludes)
+	return DiscoverWithOptions(ctx, root, userExcludes, DiscoverOptions{})
+}
+
+// DiscoverWithOptions is Discover with explicit ignore-source semantics.
+// It exists for diff/policy scans whose effective ignore rules travel with
+// the scan rather than with files inside the materialized root.
+func DiscoverWithOptions(ctx context.Context, root string, userExcludes []string, options DiscoverOptions) (Result, error) {
+	if options.IgnoreRules != nil {
+		userExcludes = mergeExcludes(userExcludes, options.IgnoreRules)
+	} else {
+		userExcludes = WorkspaceExcludes(root, userExcludes)
+	}
 	result := Result{Languages: map[string]int{}, SkipCounts: map[string]int{}}
 	skip := func(reason string) {
 		result.Skipped++

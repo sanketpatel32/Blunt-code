@@ -282,6 +282,11 @@ type ScanRequest struct {
 	// pins every external analyzer to Blunt Code-owned configuration so the
 	// repository under audit cannot disable rules or exclude paths.
 	TrustRepoConfig bool
+	// Untrusted is set only when scan policy explicitly forces untrusted input
+	// handling. It is not the inverse of TrustRepoConfig: ordinary workspaces
+	// already run untrusted-by-default for repo config while continuing to
+	// honor inline suppressions. Later analyzer hardening keys off this flag.
+	Untrusted bool
 	// TargetURL is the live endpoint the scan was asked to probe (pentest
 	// profile only). Empty means no dynamic probing; target-driven analyzers
 	// (capability input kind target-url) are skipped before Plan.
