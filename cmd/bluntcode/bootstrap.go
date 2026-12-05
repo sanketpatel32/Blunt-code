@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"bluntcode/internal/analyzers"
@@ -122,43 +123,21 @@ func openCore() (core *appCore, release func(), err error) {
 		return abort(fmt.Errorf("load application settings: %w", err))
 	}
 	toolService.SetOffline(appSettings.Offline)
-	semgrepExecutable, semgrepRules, semgrepVersion := "", "", ""
-	if semgrepPaths, ok := toolService.SemgrepPaths(); ok {
-		semgrepExecutable, semgrepRules = semgrepPaths.Executable, semgrepPaths.RulesDir
-	}
-	semgrepVersion = toolService.Status("semgrep").Version
-	managedSonar, err := sonarqube.NewManaged(paths.DataDir, toolService.Manager, manifest)
-	if err != nil {
-		// One optional analyzer's platform restriction must not take the whole
-		// app down: warn and keep booting — the registry/UI already model
-		// not-ready tools.
-		logger.Warn("managed SonarQube unavailable; scans run without it", "error", err)
-		managedSonar = nil
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	var managedSonar *sonarqube.Adapter
+	if managedSonarArtifactsPresent(manifest, platform) {
+		var sonarErr error
+		managedSonar, sonarErr = sonarqube.NewManaged(paths.DataDir, toolService.Manager, manifest)
+		if sonarErr != nil {
+			// One optional analyzer's platform restriction must not take the whole
+			// app down: warn and keep booting — the registry/UI already model
+			// not-ready tools.
+			logger.Warn("managed SonarQube unavailable; scans run without it", "error", sonarErr)
+			managedSonar = nil
+		}
 	}
 	registry := analyzers.NewRegistry()
-	// Analyzer adapters only execute Blunt Code-managed paths; no PATH lookup is used.
-	_ = registry.Register(ruff.New(filepath.Join(paths.ToolsDir, "ruff", "0.16.0", "ruff.exe"), "0.16.0"))
-	_ = registry.Register(biome.New(filepath.Join(paths.ToolsDir, "biome", "2.5.6", "biome.exe"), "2.5.6"))
-	_ = registry.Register(gitleaks.New(filepath.Join(paths.ToolsDir, "gitleaks-secrets", "8.30.1", "gitleaks.exe"), "8.30.1"))
-	// Both dependency scanners always match locally (osv against its managed
-	// DB cache, trivy with telemetry and update checks off). Offline mode
-	// additionally stops their database downloads: osv refuses to run when
-	// the databases were never fetched, and trivy refuses cold-cache scans.
-	osvAdapter := analyzersosv.New(filepath.Join(paths.ToolsDir, "osv-dependencies", "2.5.1", "osv-scanner.exe"), "2.5.1")
-	osvAdapter.Offline = appSettings.Offline
-	osvAdapter.DBCacheDir = filepath.Join(paths.DataDir, "osv-db-cache")
-	_ = registry.Register(osvAdapter)
-	// trivy's vulnerability DB decompresses to ~1.3 GB, so its cache is pinned
-	// inside the app data dir instead of trivy's user-wide %LOCALAPPDATA% default.
-	trivyAdapter := analyzerstrivy.New(filepath.Join(paths.ToolsDir, "container-trivy", "0.74.0", "trivy.exe"), "0.74.0")
-	trivyAdapter.CacheDir = filepath.Join(paths.DataDir, "trivy-cache")
-	trivyAdapter.Offline = appSettings.Offline
-	_ = registry.Register(trivyAdapter)
-	// checkov runs through its uv tool venv's interpreter (uv's Windows shim
-	// resolves python from PATH, so python -m checkov.main is the hermetic
-	// entry); the path mirrors the manifest's executable field.
-	_ = registry.Register(analyzerscheckov.New(filepath.Join(paths.ToolsDir, "iac-checkov", "3.3.16", "env", "checkov", "Scripts", "python.exe"), "3.3.16"))
-	_ = registry.Register(semgrep.New(semgrepExecutable, semgrepVersion, semgrepRules))
+	registerManagedToolAnalyzers(registry, toolService.Manager, manifest, platform, paths.DataDir, appSettings.Offline)
 	if managedSonar != nil {
 		_ = registry.Register(managedSonar)
 	}
@@ -191,6 +170,73 @@ func openCore() (core *appCore, release func(), err error) {
 		_ = logSink.Close()
 	}
 	return app, release, nil
+}
+
+func registerManagedToolAnalyzers(registry *analyzers.Registry, manager tools.Manager, manifest tools.Manifest, platform, dataDir string, offline bool) {
+	executable := func(id string) (string, string) {
+		return manifestToolExecutable(manager, manifest, platform, id)
+	}
+	ruffExecutable, ruffVersion := executable("ruff")
+	biomeExecutable, biomeVersion := executable("biome")
+	gitleaksExecutable, gitleaksVersion := executable("gitleaks-secrets")
+	// Analyzer adapters only execute Blunt Code-managed paths; no PATH lookup is used.
+	_ = registry.Register(ruff.New(ruffExecutable, ruffVersion))
+	_ = registry.Register(biome.New(biomeExecutable, biomeVersion))
+	_ = registry.Register(gitleaks.New(gitleaksExecutable, gitleaksVersion))
+	// Both dependency scanners always match locally (osv against its managed
+	// DB cache, trivy with telemetry and update checks off). Offline mode
+	// additionally stops their database downloads: osv refuses to run when
+	// the databases were never fetched, and trivy refuses cold-cache scans.
+	osvExecutable, osvVersion := executable("osv-dependencies")
+	osvAdapter := analyzersosv.New(osvExecutable, osvVersion)
+	osvAdapter.Offline = offline
+	osvAdapter.DBCacheDir = filepath.Join(dataDir, "osv-db-cache")
+	_ = registry.Register(osvAdapter)
+	// trivy's vulnerability DB decompresses to ~1.3 GB, so its cache is pinned
+	// inside the app data dir instead of trivy's user-wide %LOCALAPPDATA% default.
+	trivyExecutable, trivyVersion := executable("container-trivy")
+	trivyAdapter := analyzerstrivy.New(trivyExecutable, trivyVersion)
+	trivyAdapter.CacheDir = filepath.Join(dataDir, "trivy-cache")
+	trivyAdapter.Offline = offline
+	_ = registry.Register(trivyAdapter)
+	// checkov runs through its uv tool venv's interpreter (uv's Windows shim
+	// resolves python from PATH, so python -m checkov.main is the hermetic
+	// entry); the path mirrors the manifest's executable field.
+	checkovExecutable, checkovVersion := executable("iac-checkov")
+	_ = registry.Register(analyzerscheckov.New(checkovExecutable, checkovVersion))
+	semgrepExecutable, semgrepVersion := executable("semgrep")
+	semgrepRules := ""
+	if artifact, ok := manifest.Find("semgrep", platform); ok {
+		semgrepRules = manager.UvToolPaths(artifact).RulesDir
+	}
+	_ = registry.Register(semgrep.New(semgrepExecutable, semgrepVersion, semgrepRules))
+	if !managedSonarArtifactsPresent(manifest, platform) {
+		_ = registry.Register(unavailableManagedSonar())
+	}
+}
+
+func manifestToolExecutable(manager tools.Manager, manifest tools.Manifest, platform, id string) (string, string) {
+	artifact, ok := manifest.Find(id, platform)
+	if !ok {
+		return "", ""
+	}
+	if artifact.InstallKind == "uv_tool" {
+		return manager.UvToolPaths(artifact).Executable, artifact.Version
+	}
+	return manager.Executable(artifact), artifact.Version
+}
+
+func managedSonarArtifactsPresent(manifest tools.Manifest, platform string) bool {
+	for _, id := range []string{"sonarqube-server", "sonar-scanner", "java"} {
+		if _, ok := manifest.Find(id, platform); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func unavailableManagedSonar() *sonarqube.Adapter {
+	return sonarqube.New(sonarqube.ManagedInstaller{}, sonarqube.ManagedRuntime{}, &sonarqube.ManagedServer{}, &sonarqube.APIClient{})
 }
 
 // scanShutdownTimeout bounds how long shutdown waits for cancelled scans to
