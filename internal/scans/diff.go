@@ -361,6 +361,7 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 		ScanID:          scan.ID,
 		BaseScanID:      prepared.base.scan.ID,
 		HeadSHA:         prepared.headSHA,
+		HeadSource:      prepared.headSourceKind,
 		BaseSHA:         prepared.baseSHA,
 		DiffSource:      req.DiffSource,
 		DiffVerdict:     string(verdict),
@@ -491,6 +492,7 @@ type preparedDiff struct {
 	hunks            []gitx.FileHunks
 	baseSHA          string
 	headSHA          string
+	headSourceKind   string
 	prMeta           *core.PRScanMeta
 	changes          []gitx.FileChange
 	manifestsChanged bool
@@ -503,6 +505,12 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 	}
 	headSHA := ""
 	headSource := req.Head
+	headSourceKind := gitx.SourceWorktree
+	if headSource == gitx.SourceIndex {
+		headSourceKind = gitx.SourceIndex
+	} else if headSource != gitx.SourceWorktree {
+		headSourceKind = "ref"
+	}
 	if headSource != gitx.SourceIndex && headSource != gitx.SourceWorktree {
 		headSHA, err = gitx.RevParse(ctx, req.Repo, headSource)
 		if err != nil {
@@ -594,7 +602,7 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 
 		baseScan: baseScan, baseWork: basePrep.work, baseFiles: basePrep.files, basePolicy: basePolicy, baseDeselect: basePrep.deselect, baseMaterialize: baseMaterialize,
 		headScan: headScan, headWork: headPrep.work, headFiles: headPrep.files, headPolicy: headPolicy, headDeselect: headPrep.deselect, headMaterialize: headMaterialize,
-		hunks: hunks, baseSHA: baseSHA, headSHA: headSHA, prMeta: prMeta, changes: changes, manifestsChanged: diffManifestsChanged(changes),
+		hunks: hunks, baseSHA: baseSHA, headSHA: headSHA, headSourceKind: headSourceKind, prMeta: prMeta, changes: changes, manifestsChanged: diffManifestsChanged(changes),
 	}, nil
 }
 
