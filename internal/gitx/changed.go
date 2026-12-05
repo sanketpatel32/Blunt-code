@@ -33,6 +33,11 @@ type FileChange struct {
 // SourceIndex, or SourceWorktree. Worktree mode adds untracked, non-ignored
 // files as additions.
 func ChangedFiles(ctx context.Context, repo, base, head string) ([]FileChange, error) {
+	changes, err := changedFiles(ctx, repo, base, head)
+	return changes, redactDiagnostic(err)
+}
+
+func changedFiles(ctx context.Context, repo, base, head string) ([]FileChange, error) {
 	if err := validateRev("base", base); err != nil {
 		return nil, err
 	}

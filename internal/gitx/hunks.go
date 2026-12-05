@@ -71,6 +71,11 @@ var hunkHeaderPattern = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]
 // attributes, clean/smudge filters, textconv, or external diff driver take
 // part. Nonempty pair paths must exist in their materialized root.
 func Hunks(ctx context.Context, baseDir, headDir string, pairs []FilePair) ([]FileHunks, error) {
+	hunks, err := diffHunks(ctx, baseDir, headDir, pairs)
+	return hunks, redactDiagnostic(err)
+}
+
+func diffHunks(ctx context.Context, baseDir, headDir string, pairs []FilePair) ([]FileHunks, error) {
 	if len(pairs) == 0 {
 		return nil, nil
 	}

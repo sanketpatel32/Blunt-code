@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bluntcode/internal/process"
+	"bluntcode/internal/redact"
 )
 
 // EmptyTree is git's well-known empty tree object. An unborn HEAD resolves to it.
@@ -27,6 +28,27 @@ const (
 	defaultGitOutputLimit = 64 << 20
 )
 
+type diagnosticError struct {
+	message string
+	cause   error
+}
+
+func (e *diagnosticError) Error() string { return e.message }
+
+func (e *diagnosticError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+func (e *diagnosticError) As(target any) bool { return errors.As(e.cause, target) }
+
+func redactDiagnostic(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := err.(*diagnosticError); ok {
+		return err
+	}
+	return &diagnosticError{message: redact.Credentials(err.Error()), cause: err}
+}
+
 func gitArgs(repo string, args ...string) []string {
 	argv := make([]string, 0, len(args)+7)
 	if repo != "" {
@@ -41,6 +63,9 @@ func runGit(ctx context.Context, repo string, outputLimit int, args ...string) (
 }
 
 func runGitInDir(ctx context.Context, repo, dir string, outputLimit int, args ...string) (process.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return process.Result{}, fmt.Errorf("git %s: %w", commandLabel(args), err)
+	}
 	if outputLimit <= 0 {
 		outputLimit = defaultGitOutputLimit
 	}
@@ -74,14 +99,20 @@ func runGitChecked(ctx context.Context, repo string, outputLimit int, args ...st
 }
 
 func gitExitError(args []string, result process.Result) error {
-	stderr := strings.TrimSpace(string(result.Stderr))
-	if stderr == "" {
-		stderr = strings.TrimSpace(string(result.Stdout))
+	detail := ""
+	if !result.Truncated {
+		detail = strings.TrimSpace(string(result.Stderr))
+		if detail == "" {
+			detail = strings.TrimSpace(string(result.Stdout))
+		}
 	}
-	if stderr == "" {
-		stderr = fmt.Sprintf("exit code %d", result.ExitCode)
+	if detail == "" {
+		detail = fmt.Sprintf("exit code %d", result.ExitCode)
+		if result.Truncated {
+			detail += " (captured output exceeded its limit; raw output omitted)"
+		}
 	}
-	return fmt.Errorf("git %s: %s", commandLabel(args), stderr)
+	return fmt.Errorf("git %s: %s", commandLabel(args), redact.Credentials(detail))
 }
 
 func commandLabel(args []string) string {
@@ -149,6 +180,11 @@ func validateRev(name, rev string) error {
 // RevParse resolves rev to a full commit object ID. HEAD on an unborn branch
 // resolves to EmptyTree so initial commits can use it as their base.
 func RevParse(ctx context.Context, repo, rev string) (string, error) {
+	oid, err := revParse(ctx, repo, rev)
+	return oid, redactDiagnostic(err)
+}
+
+func revParse(ctx context.Context, repo, rev string) (string, error) {
 	if err := validateRev("revision", rev); err != nil {
 		return "", err
 	}
@@ -178,6 +214,11 @@ func unbornHEAD(ctx context.Context, repo string) bool {
 // MergeBase returns the best common ancestor of two revisions. The special
 // index and worktree heads use HEAD, because neither is a commit.
 func MergeBase(ctx context.Context, repo, base, head string) (string, error) {
+	oid, err := mergeBase(ctx, repo, base, head)
+	return oid, redactDiagnostic(err)
+}
+
+func mergeBase(ctx context.Context, repo, base, head string) (string, error) {
 	if err := validateRev("base", base); err != nil {
 		return "", err
 	}
@@ -196,6 +237,10 @@ func MergeBase(ctx context.Context, repo, base, head string) (string, error) {
 
 // DeleteRefs deletes refs best-effort and returns their joined errors.
 func DeleteRefs(ctx context.Context, repo string, refs ...string) error {
+	return redactDiagnostic(deleteRefs(ctx, repo, refs...))
+}
+
+func deleteRefs(ctx context.Context, repo string, refs ...string) error {
 	var errs []error
 	for _, ref := range refs {
 		if !strings.HasPrefix(ref, "refs/") {

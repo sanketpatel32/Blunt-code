@@ -19,6 +19,7 @@ import (
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/discovery"
 	"bluntcode/internal/process"
+	"bluntcode/internal/redact"
 	"bluntcode/internal/workspace"
 )
 
@@ -70,6 +71,11 @@ type MaterializeOptions struct {
 // read as blobs, so clean/smudge, LFS, textconv and attribute filters never
 // run. Dest must be an empty directory (or a path this call can create).
 func Materialize(ctx context.Context, repo, source string, paths []string, dest string, opts MaterializeOptions) (MaterializeResult, error) {
+	result, err := materializeImpl(ctx, repo, source, paths, dest, opts)
+	return result, redactDiagnostic(err)
+}
+
+func materializeImpl(ctx context.Context, repo, source string, paths []string, dest string, opts MaterializeOptions) (MaterializeResult, error) {
 	var result MaterializeResult
 	if err := validateMaterializeSource(source); err != nil {
 		return result, err
@@ -385,17 +391,25 @@ func writeCatFileBatch(ctx context.Context, repo, dest string, entries []listedE
 	}
 	waitErr := cmd.Wait()
 	if consumeErr != nil {
+		if err := timeoutCtx.Err(); err != nil {
+			return fmt.Errorf("git cat-file: %w", err)
+		}
 		return consumeErr
 	}
 	if err := timeoutCtx.Err(); err != nil {
 		return fmt.Errorf("git cat-file: %w", err)
 	}
 	if waitErr != nil {
-		message := strings.TrimSpace(string(stderr.Bytes()))
-		if message == "" {
-			message = waitErr.Error()
+		message := ""
+		if stderr.Truncated() {
+			message = waitErr.Error() + " (diagnostic output exceeded its capture limit; raw output omitted)"
+		} else {
+			message = strings.TrimSpace(string(stderr.Bytes()))
+			if message == "" {
+				message = waitErr.Error()
+			}
 		}
-		return fmt.Errorf("git cat-file: %s", message)
+		return fmt.Errorf("git cat-file: %s", redact.Credentials(message))
 	}
 	return nil
 }
