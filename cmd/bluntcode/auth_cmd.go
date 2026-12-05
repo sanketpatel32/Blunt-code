@@ -36,13 +36,14 @@ func printAuthHelp(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Credential chain:")
 	fmt.Fprintln(w, "  GitHub:    env (GH_TOKEN, GITHUB_TOKEN) -> vault -> gh -> Git Credential Manager -> anonymous")
-	fmt.Fprintln(w, "  Bitbucket: env (BITBUCKET_EMAIL+BITBUCKET_API_TOKEN or BITBUCKET_ACCESS_TOKEN) -> vault -> anonymous")
+	fmt.Fprintln(w, "  Bitbucket: env (BITBUCKET_EMAIL+BITBUCKET_API_TOKEN or BITBUCKET_ACCESS_TOKEN) -> vault -> GCM -> anonymous")
 	fmt.Fprintln(w, "  The encrypted vault is Windows-only and is skipped on other platforms.")
-	fmt.Fprintln(w, "  Bitbucket GCM is disabled until its REST credential shape is proven.")
+	fmt.Fprintln(w, "  Bitbucket GCM is used only after validation against the linked repository and a bounded PR read.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Status reports the credential source only. Repository access is validated")
 	fmt.Fprintln(w, "against a linked repository; user identity is optional and only enables")
-	fmt.Fprintln(w, "Mine/Review filters when the host exposes it.")
+	fmt.Fprintln(w, "Mine/Review filters when the host exposes it. Because status has no linked")
+	fmt.Fprintln(w, "repository, it does not claim an unvalidated Bitbucket GCM credential.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Logout removes only Blunt Code's vault entry. It never changes git config,")
 	fmt.Fprintln(w, "Git Credential Manager, gh, or environment variables.")
@@ -189,6 +190,9 @@ func runAuthStatus(args []string, stdout, stderr io.Writer, deps authDeps) int {
 	}
 	writeTable(stdout, []string{"HOST", "SOURCE", "CREDENTIAL"}, rows)
 	fmt.Fprintln(stdout, "Repository access is validated separately against a linked repository; identity is optional.")
+	if len(positional) == 0 || hosts[0] == forge.HostBitbucket {
+		fmt.Fprintln(stdout, "Bitbucket GCM is not claimed here because status has no linked repository to validate it against.")
+	}
 	return 0
 }
 

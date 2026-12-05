@@ -153,6 +153,9 @@ func TestAuthStatusShowsSourceAndKindNeverToken(t *testing.T) {
 	if !strings.Contains(stdout, "Repository access is validated separately") {
 		t.Fatalf("status output missing validation/identity distinction:\n%s", stdout)
 	}
+	if !strings.Contains(stdout, "Bitbucket GCM is not claimed here") {
+		t.Fatalf("status output missing honest no-repo GCM caveat:\n%s", stdout)
+	}
 }
 
 func TestAuthStatusScrubsHelperFailuresAcrossAllOutput(t *testing.T) {
