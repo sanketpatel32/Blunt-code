@@ -43,7 +43,7 @@ func ResolveFullScan(root string, cfg *Config, overrides ScanOverrides, workspac
 		settings.Baseline = overrides.Baseline
 	} else if cfg != nil && cfg.BaselineSet {
 		settings.Baseline = cfg.Baseline
-		if !filepath.IsAbs(settings.Baseline) {
+		if !filepath.IsAbs(settings.Baseline) && !looksLikeScanID(settings.Baseline) {
 			settings.Baseline = filepath.Join(root, filepath.FromSlash(settings.Baseline))
 		}
 	}
@@ -132,6 +132,29 @@ func resolveProfile(cfg *Config, specificProfile string, specificSet bool, overr
 		profile = overrides.Profile
 	}
 	return profile
+}
+
+// looksLikeScanID preserves compatibility with the pre-existing --baseline
+// scan-reference form while still resolving ordinary committed paths relative
+// to the repository. A real file path wins when it contains a slash or dot;
+// only the exact UUID shape stays a scan reference.
+func looksLikeScanID(value string) bool {
+	if len(value) != 36 {
+		return false
+	}
+	for index, r := range value {
+		switch index {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func mustSeveritySpec(raw string) scans.SeveritySpec {
