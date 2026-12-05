@@ -31,6 +31,7 @@ type proxyFake struct {
 	state            string
 	completeAfterGet int
 	findings         []analyzers.Finding
+	diffVerdict      string
 	scanPosts        []string
 	scanGets         int
 	cancelCalls      int
@@ -46,6 +47,14 @@ func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&input)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": "work-1", "name": "Demo", "root_path": input["root_path"]})
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces/work-1/diff-scans":
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.scanPosts = append(f.scanPosts, string(body))
+		profile := f.profile
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(proxyScanDetail("scan-1", "running", profile, "diff"))
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces/work-1/scans":
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
@@ -68,9 +77,13 @@ func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.completeAfterGet > 0 && gets >= f.completeAfterGet {
 			state = "completed"
 		}
-		kind, profile := f.kind, f.profile
+		kind, profile, verdict := f.kind, f.profile, f.diffVerdict
 		f.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(proxyScanDetail("scan-1", state, profile, kind))
+		payload := proxyScanDetail("scan-1", state, profile, kind)
+		if kind == "diff" {
+			payload["diff_verdict"] = verdict
+		}
+		_ = json.NewEncoder(w).Encode(payload)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/scans/scan-1/findings":
 		f.mu.Lock()
 		items := append([]analyzers.Finding(nil), f.findings...)
@@ -340,5 +353,52 @@ func TestProxyClientStartedInterruptCancelsAndExitsFour(t *testing.T) {
 	_, cancelCalls := fake.counts()
 	if cancelCalls != 1 {
 		t.Fatalf("client-started interrupt posted %d cancels, want 1", cancelCalls)
+	}
+}
+
+func TestProxiedDiffScanExitZeroOneAndThree(t *testing.T) {
+	introduced := analyzers.Finding{AnalyzerID: "test", RuleID: "high", Severity: analyzers.SeverityHigh, Category: analyzers.CategorySecurity, RelativePath: "main.py", StartLine: 1, DiffClass: "introduced"}
+	cases := []struct {
+		name     string
+		verdict  string
+		findings []analyzers.Finding
+		want     int
+	}{
+		{name: "pass exits zero", verdict: "pass", want: 0},
+		{name: "introduced block exits one", verdict: "block", findings: []analyzers.Finding{introduced}, want: 1},
+		{name: "incomplete exits three", verdict: "incomplete", want: 3},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			fake := &proxyFake{kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: item.verdict, findings: item.findings}
+			pointProxyAt(t, newProxyFakeServer(t, fake))
+			cfg := scanConfig{path: t.TempDir(), profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10, diff: "main", head: "HEAD"}
+			var stdout, stderr bytes.Buffer
+			code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+			if !handled || code != item.want {
+				t.Fatalf("run=(%d,%v), want (%d,true); stdout=%q stderr=%q", code, handled, item.want, stdout.String(), stderr.String())
+			}
+			if fake.scanPostCount() != 1 {
+				t.Fatalf("diff scan posts=%d, want 1", fake.scanPostCount())
+			}
+		})
+	}
+}
+
+func TestProxiedDiffScanRequestShape(t *testing.T) {
+	fake := &proxyFake{kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	cfg := scanConfig{path: t.TempDir(), profile: "deep", timeout: time.Minute, quiet: true, githubCap: 10, diff: "origin/main", head: "HEAD"}
+	var stdout, stderr bytes.Buffer
+	if code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil); !handled || code != 0 {
+		t.Fatalf("run=(%d,%v), want proxy success; stderr=%q", code, handled, stderr.String())
+	}
+	fake.mu.Lock()
+	body := fake.scanPosts[0]
+	fake.mu.Unlock()
+	for _, want := range []string{`"base":"origin/main"`, `"head":"HEAD"`, `"merge_base":true`, `"profile":"deep"`, `"fail_on":"high+"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("diff scan request missing %s: %s", want, body)
+		}
 	}
 }
