@@ -171,5 +171,9 @@ func TestDiffUsageErrorsExitTwo(t *testing.T) {
 		if _, err := parseScanFlags(args, &errOut); err == nil {
 			t.Fatalf("parseScanFlags(%v) unexpectedly succeeded", args)
 		}
+		var stdout bytes.Buffer
+		if code := runScanCommand(args, &stdout, &errOut); code != 2 {
+			t.Fatalf("runScanCommand(%v) exit=%d, want 2", args, code)
+		}
 	}
 }

@@ -402,3 +402,17 @@ func TestProxiedDiffScanRequestShape(t *testing.T) {
 		}
 	}
 }
+
+func TestProxiedDiffUsageErrorExitsTwo(t *testing.T) {
+	fake := &proxyFake{kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	cfg := scanConfig{path: filepath.Join(t.TempDir(), "missing"), profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10, diff: "main"}
+	var stdout, stderr bytes.Buffer
+	code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+	if !handled || code != 2 {
+		t.Fatalf("run=(%d,%v), want proxied usage exit 2; stderr=%q", code, handled, stderr.String())
+	}
+	if fake.scanPostCount() != 0 {
+		t.Fatalf("usage error reached scan creation")
+	}
+}
