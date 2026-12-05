@@ -1343,6 +1343,7 @@ func TestPruneKeepsComparisonAnchorAndSuppressionHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	base := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 	var completedIDs []string
 	for i := 0; i < 3; i++ {
 		scan, err := db.CreateScan(ctx, core.Scan{WorkspaceID: work.ID, State: "running"})
@@ -1355,12 +1356,15 @@ func TestPruneKeepsComparisonAnchorAndSuppressionHistory(t *testing.T) {
 		if err := db.CompleteScan(ctx, scan.ID, "completed", ""); err != nil {
 			t.Fatal(err)
 		}
+		started := base.Add(time.Duration(i) * time.Minute)
+		forceScanTimes(t, db, scan.ID, started, started.Add(30*time.Second))
 		completedIDs = append(completedIDs, scan.ID)
 	}
 	running, err := db.CreateScan(ctx, core.Scan{WorkspaceID: work.ID, State: "running"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	forceScanTimes(t, db, running.ID, base.Add(3*time.Minute), time.Time{})
 	if _, err := db.AddSuppression(ctx, work.ID, "fp-fingerprint-1", "not a bug"); err != nil {
 		t.Fatal(err)
 	}
