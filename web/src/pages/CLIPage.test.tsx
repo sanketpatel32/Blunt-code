@@ -37,6 +37,14 @@ function stubClipboard() {
   return writeText;
 }
 
+function commandNavItem(host: HTMLElement, label: string) {
+  return [...host.querySelectorAll<HTMLButtonElement>('.cli-nav-item')].find((button) => button.textContent === label);
+}
+
+function commandDetail(host: HTMLElement) {
+  return host.querySelector<HTMLElement>('article.cli-detail');
+}
+
 afterEach(() => {
   if (root) {
     act(() => { root.unmount(); });
@@ -67,8 +75,12 @@ describe('CLIPage', () => {
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
 
-    expect(host.textContent).toContain('bluntcode pentest');
-    expect(host.textContent).not.toContain('bluntcode tools');
+    const navItems = [...host.querySelectorAll<HTMLButtonElement>('.cli-nav-item')];
+    expect(navItems.map((button) => button.textContent)).toEqual(['scan', 'workspace', 'pentest']);
+    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode scan'); // the current pick survives while it still matches
+
+    await act(async () => { commandNavItem(host, 'pentest')!.click(); });
+    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode pentest');
   });
 
   it('switches to CI/CD tab and shows GitHub Actions workflow', async () => {
@@ -228,9 +240,10 @@ describe('CLIPage', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(host.textContent).toContain('bluntcode clean');
-    expect(host.textContent).toContain('--vacuum');
-    expect(host.textContent).toContain('--cache');
+    await act(async () => { commandNavItem(host, 'clean')!.click(); });
+    expect(commandDetail(host)?.textContent).toContain('bluntcode clean');
+    expect(commandDetail(host)?.textContent).toContain('--vacuum');
+    expect(commandDetail(host)?.textContent).toContain('--cache');
 
     // Search for tools
     await act(async () => {
@@ -239,19 +252,19 @@ describe('CLIPage', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(host.textContent).toContain('bluntcode tools');
-    expect(host.textContent).toContain('uninstall');
+    await act(async () => { commandNavItem(host, 'tools')!.click(); });
+    expect(commandDetail(host)?.textContent).toContain('bluntcode tools');
+    expect(commandDetail(host)?.textContent).toContain('uninstall');
   });
 
-  it('renders quick jump bar and scrolls to target command', async () => {
+  it('uses the command index to open a target command', async () => {
     const host = await renderPage();
-    const jumpBar = host.querySelector('.cli-quick-jump');
-    expect(jumpBar).not.toBeNull();
-    expect(jumpBar?.textContent).toContain('Quick Jump:');
-    expect(jumpBar?.textContent).toContain('scan');
+    expect(host.querySelector('.cli-nav')?.getAttribute('aria-label')).toBe('Command index');
+    expect(commandNavItem(host, 'scan')).toBeInstanceOf(HTMLElement);
 
-    const scanChip = jumpBar?.querySelector('a[href="#scan"]') as HTMLAnchorElement | null;
-    expect(scanChip).not.toBeNull();
+    await act(async () => { commandNavItem(host, 'pentest')!.click(); });
+    expect(commandDetail(host)?.id).toBe('pentest');
+    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode pentest');
   });
 
   it('clears search when clear button is clicked', async () => {
@@ -275,7 +288,12 @@ describe('CLIPage', () => {
       clearBtn?.click();
     });
 
-    expect(host.textContent).toContain('bluntcode tools');
+    expect(input.value).toBe('');
+    expect(commandNavItem(host, 'tools')).toBeInstanceOf(HTMLElement);
+    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode scan');
+
+    await act(async () => { commandNavItem(host, 'tools')!.click(); });
+    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode tools');
   });
 
   it('applies workflow presets in Command Builder', async () => {
