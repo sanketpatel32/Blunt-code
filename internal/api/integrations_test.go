@@ -393,6 +393,25 @@ func TestDeleteIntegrationTokenRemovesOnlyVaultEntry(t *testing.T) {
 	}
 }
 
+func TestIntegrationGitConfigEnvDropsRepositoryAndConfigOverrides(t *testing.T) {
+	t.Setenv("GIT_DIR", "injected")
+	t.Setenv("GIT_WORK_TREE", "injected")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "remote.origin.url")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/injected/repo")
+	env := integrationGitConfigEnv()
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "GIT_CONFIG_KEY_") || strings.HasPrefix(key, "GIT_CONFIG_VALUE_") || key == "GIT_DIR" || key == "GIT_WORK_TREE" || key == "GIT_CONFIG_COUNT" {
+			t.Fatalf("unsafe git environment entry survived: %s", key)
+		}
+	}
+	joined := strings.Join(env, "\n")
+	if !strings.Contains(joined, "GIT_TERMINAL_PROMPT=0") || !strings.Contains(joined, "GCM_INTERACTIVE=never") {
+		t.Fatal("non-interactive git overrides missing")
+	}
+}
+
 func TestIntegrationValidationErrorSeparatesRepositoryAccessFromCredentialRejection(t *testing.T) {
 	repository := integrationValidationError(&forge.Error{Host: forge.HostGitHub, Op: "validate repository", StatusCode: http.StatusForbidden})
 	if repository.code != "INTEGRATION_REPOSITORY_INACCESSIBLE" {

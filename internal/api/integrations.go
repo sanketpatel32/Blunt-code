@@ -441,13 +441,25 @@ func integrationValidationError(err error) *integrationRequestError {
 func resolveOriginRemote(ctx context.Context, root string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "config", "--get", "remote.origin.url")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "config", "--local", "--get", "remote.origin.url")
+	cmd.Env = integrationGitConfigEnv()
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("read origin remote: %w", err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+func integrationGitConfigEnv() []string {
+	filtered := make([]string, 0, len(os.Environ())+2)
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == "GIT_DIR" || key == "GIT_WORK_TREE" || key == "GIT_CONFIG" || key == "GIT_CONFIG_COUNT" || strings.HasPrefix(key, "GIT_CONFIG_KEY_") || strings.HasPrefix(key, "GIT_CONFIG_VALUE_") {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return append(filtered, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
 }
 
 func safeIntegrationError(err error, credential auth.Credential) string {
