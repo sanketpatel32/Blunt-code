@@ -679,7 +679,11 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		case scanFormatJSONL:
 			document = reports.JSONL(model)
 		case scanFormatMarkdown:
-			document = []byte(reports.Markdown(model))
+			if summary.diffScan {
+				document = []byte(reports.DiffMarkdown(model))
+			} else {
+				document = []byte(reports.Markdown(model))
+			}
 		default:
 			document = reports.JSON(model)
 		}
@@ -828,6 +832,7 @@ func buildScanReportModel(ctx context.Context, db *database.DB, work core.Worksp
 		Files: files, SkippedFiles: make([]string, skipped),
 		Findings: summary.findings, Metrics: metrics, Runs: summary.runs, Comparison: comparison,
 		Provenance: provenance,
+		Diff:       reports.DiffReportFor(scan, summary.findings),
 	}), nil
 }
 

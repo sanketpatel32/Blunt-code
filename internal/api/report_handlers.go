@@ -104,6 +104,7 @@ func (s *Server) reportModel(ctx context.Context, scan core.Scan, work core.Work
 		StartedAt: startedAtValue(startedAt), FinishedAt: finishedAtValue(scan.FinishedAt), Files: files, SkippedFiles: make([]string, skippedCount), Findings: findings, Metrics: metrics, Runs: runs,
 		Comparison: reports.Comparison{New: comparison.New, Fixed: comparison.Fixed, Persistent: comparison.Persistent, NotEvaluatedAnalyzerIDs: comparison.NotEvaluatedAnalyzerIDs},
 		Provenance: provenance,
+		Diff:       reports.DiffReportFor(scan, findings),
 	}), nil
 }
 
@@ -166,15 +167,6 @@ func (s *Server) reportMarkdown(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "SCAN_NOT_FOUND", "Scan was not found.")
 		return
 	}
-	path, err := s.db.ReportPath(r.Context(), id)
-	if err != nil || path == "" {
-		fail(w, 404, "REPORT_NOT_FOUND", "Markdown report is not available.")
-		return
-	}
-	if _, err := os.Stat(path); err != nil {
-		fail(w, 404, "REPORT_NOT_FOUND", "Markdown report is not available.")
-		return
-	}
 	scan, err := s.db.Scan(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "SCAN_NOT_FOUND", "Scan was not found.")
@@ -187,6 +179,26 @@ func (s *Server) reportMarkdown(w http.ResponseWriter, r *http.Request) {
 	work, err := s.db.Workspace(r.Context(), scan.WorkspaceID)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not load report.")
+		return
+	}
+	if scan.Kind == core.ScanKindDiff {
+		model, err := s.reportModel(r.Context(), scan, work)
+		if err != nil {
+			fail(w, 500, "DATABASE_ERROR", "Could not load report.")
+			return
+		}
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		reportDisposition(w, r, "blunt-code-diff-report.md", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(reports.DiffMarkdown(model)))
+		return
+	}
+	path, err := s.db.ReportPath(r.Context(), id)
+	if err != nil || path == "" {
+		fail(w, 404, "REPORT_NOT_FOUND", "Markdown report is not available.")
+		return
+	}
+	if _, err := os.Stat(path); err != nil {
+		fail(w, 404, "REPORT_NOT_FOUND", "Markdown report is not available.")
 		return
 	}
 	model, err := s.reportModel(r.Context(), scan, work)

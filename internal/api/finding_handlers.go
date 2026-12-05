@@ -237,7 +237,7 @@ func (s *Server) findingsCSV(w http.ResponseWriter, r *http.Request) {
 	for _, f := range findings {
 		if err := writer.Write([]string{
 			csvCell(string(f.Severity)), csvCell(string(f.Category)), csvCell(f.AnalyzerID), csvCell(f.RuleID), csvCell(f.Title), csvCell(f.Message), csvCell(f.RelativePath),
-			csvNumber(f.StartLine), csvNumber(f.StartColumn), csvNumber(f.EndLine), csvCell(f.Status), csvCell(f.Remediation), csvCell(f.DocumentationURL),
+			csvNumber(f.StartLine), csvNumber(f.StartColumn), csvNumber(f.EndLine), csvCell(f.Status), csvCell(f.Remediation), csvCell(f.DocumentationURL), csvCell(f.DiffClass),
 		}); err != nil {
 			s.log.Warn("csv row write failed", "error", err)
 			return

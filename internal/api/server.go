@@ -416,7 +416,7 @@ const csvBOM = "\xef\xbb\xbf"
 
 // findingsCSVHeader is the fixed export column order; findingsCSVHeader and
 // the row writer below must stay in sync.
-var findingsCSVHeader = []string{"severity", "category", "analyzer", "rule_id", "title", "message", "file", "line", "column", "end_line", "status", "remediation", "documentation_url"}
+var findingsCSVHeader = []string{"severity", "category", "analyzer", "rule_id", "title", "message", "file", "line", "column", "end_line", "status", "remediation", "documentation_url", "diff_class"}
 
 type sourcePreviewLine struct {
 	Number int    `json:"number"`

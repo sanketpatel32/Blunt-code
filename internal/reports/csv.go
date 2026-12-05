@@ -10,7 +10,7 @@ import (
 const csvBOM = "\xef\xbb\xbf"
 
 // CSVHeader is the fixed export column order; CSV and the row writer must stay in sync.
-var CSVHeader = []string{"severity", "category", "analyzer", "rule_id", "title", "message", "file", "line", "column", "end_line", "status", "remediation", "documentation_url"}
+var CSVHeader = []string{"severity", "category", "analyzer", "rule_id", "title", "message", "file", "line", "column", "end_line", "status", "remediation", "documentation_url", "diff_class"}
 
 // csvCell neutralizes CSV formula injection and strips hostile control bytes.
 func csvCell(value string) string {
@@ -47,7 +47,7 @@ func CSV(m Model) []byte {
 		status := derivedStatus(f, persistent, appeared)
 		_ = w.Write([]string{
 			csvCell(string(f.Severity)), csvCell(string(f.Category)), csvCell(f.AnalyzerID), csvCell(f.RuleID), csvCell(f.Title), csvCell(f.Message), csvCell(f.RelativePath),
-			csvNumber(f.StartLine), csvNumber(f.StartColumn), csvNumber(f.EndLine), csvCell(status), csvCell(f.Remediation), csvCell(f.DocumentationURL),
+			csvNumber(f.StartLine), csvNumber(f.StartColumn), csvNumber(f.EndLine), csvCell(status), csvCell(f.Remediation), csvCell(f.DocumentationURL), csvCell(f.DiffClass),
 		})
 	}
 	w.Flush()
