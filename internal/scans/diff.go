@@ -426,7 +426,7 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 
 		baseScan: baseScan, baseWork: basePrep.work, baseFiles: basePrep.files, basePolicy: basePolicy, baseDeselect: basePrep.deselect, baseMaterialize: baseMaterialize,
 		headScan: headScan, headWork: headPrep.work, headFiles: headPrep.files, headPolicy: headPolicy, headDeselect: headPrep.deselect, headMaterialize: headMaterialize,
-		hunks: hunks, baseSHA: baseSHA, headSHA: headSHA, prMeta: prMeta,
+		hunks: hunks, baseSHA: baseSHA, headSHA: headSHA, prMeta: prMeta, changes: changes, manifestsChanged: diffManifestsChanged(changes),
 	}, nil
 }
 
