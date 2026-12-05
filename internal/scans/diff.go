@@ -123,6 +123,31 @@ func (s *Service) StartDiff(ctx context.Context, work core.Workspace, req DiffRe
 	return scan, nil
 }
 
+// diffTempRoot returns the scan-owned materialization root inside the
+// application data directory. Service construction places reportsDir at
+// <data>/reports; the diagnostic-log layout already relies on that parent as
+// the data dir. The scan ID is generated internally, but validate it anyway
+// so containment does not depend on that invariant.
+func (s *Service) diffTempRoot(scanID string) (string, error) {
+	if scanID == "" || scanID == "." || scanID == ".." || strings.ContainsAny(scanID, `/\`) {
+		return "", fmt.Errorf("diff scan id %q is unsafe for a temporary path", scanID)
+	}
+	dataDir := filepath.Dir(filepath.Clean(s.reportsDir))
+	diffRoot, err := filepath.Abs(filepath.Join(dataDir, "temp", "diff"))
+	if err != nil {
+		return "", err
+	}
+	root, err := filepath.Abs(filepath.Join(diffRoot, scanID))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(diffRoot, root)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("diff temporary root escapes %s", diffRoot)
+	}
+	return root, nil
+}
+
 func validateDiffRefs(req DiffRequest) error {
 	if req.Repo == "" {
 		return fmt.Errorf("diff repo is required")
@@ -254,8 +279,13 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 	}
 	s.emit(scan.ID, "scan.started", map[string]any{"state": "preparing"})
 
-	tempRoot = filepath.Join(os.TempDir(), "bluntcode-diff-"+scan.ID)
-	prepared, err := s.prepareDiff(ctx, scan, work, req)
+	root, err := s.diffTempRoot(scan.ID)
+	if err != nil {
+		log.Printf("diff scan %s temporary root rejected: %v", scan.ID, err)
+		return
+	}
+	tempRoot = root
+	prepared, err := s.prepareDiff(ctx, scan, work, req, tempRoot)
 	if err != nil {
 		log.Printf("diff scan %s prepare failed: %v", scan.ID, err)
 		return
@@ -402,7 +432,7 @@ type preparedDiff struct {
 	manifestsChanged bool
 }
 
-func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Workspace, req DiffRequest) (*preparedDiff, error) {
+func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Workspace, req DiffRequest, tempRoot string) (*preparedDiff, error) {
 	baseTip, err := gitx.RevParse(ctx, req.Repo, req.Base)
 	if err != nil {
 		return nil, fmt.Errorf("resolve diff base: %w", err)
@@ -430,7 +460,9 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 	if err != nil {
 		return nil, fmt.Errorf("list changed files: %w", err)
 	}
-	tempRoot := filepath.Join(os.TempDir(), "bluntcode-diff-"+scan.ID)
+	if err := os.RemoveAll(tempRoot); err != nil {
+		return nil, fmt.Errorf("reset diff temporary root: %w", err)
+	}
 	baseRoot := filepath.Join(tempRoot, "base")
 	headRoot := filepath.Join(tempRoot, "head")
 	if err := os.MkdirAll(baseRoot, 0o700); err != nil {
