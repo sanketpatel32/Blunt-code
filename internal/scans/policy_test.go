@@ -3,6 +3,7 @@ package scans
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -177,6 +178,40 @@ func TestNilPolicyKeepsHistoricalWalkerResultSelection(t *testing.T) {
 		if !seen[path] {
 			t.Fatalf("nil policy dropped historical walker result %s: %#v", path, findings)
 		}
+	}
+}
+
+func TestPolicyRootOverrideSkipsGitDiscovery(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is unavailable")
+	}
+	repo := t.TempDir()
+	cmd := exec.Command("git", "init", "-q")
+	cmd.Dir = repo
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, output)
+	}
+	materialized := filepath.Join(repo, "materialized")
+	if err := os.MkdirAll(materialized, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(materialized, "main.py"), []byte("x=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := []core.FileEntry{{RelativePath: "main.py", Language: "python", Selected: true}}
+	fixture := newScanFixtureWithRoot(t, repo, &policyCaptureAnalyzer{})
+	ordinary := fixture.service.snapshotWithPolicy(context.Background(), fixture.work, "standard", files, nil, nil, nil, ScanPolicy{})
+	if ordinary == nil || !ordinary.Git.Repository {
+		t.Fatalf("ordinary full-scan git discovery missing: %#v", ordinary)
+	}
+	policy := ScanPolicy{RootOverride: materialized}
+	overrideWork := policyWorkspace(fixture.work, policy)
+	relocated := fixture.service.snapshotWithPolicy(context.Background(), overrideWork, "standard", files, nil, nil, nil, policy)
+	if relocated == nil {
+		t.Fatal("relocated snapshot missing")
+	}
+	if got := relocated.Git; got != (core.ScanGitSnapshot{}) {
+		t.Fatalf("relocated root discovered enclosing git metadata: %#v", got)
 	}
 }
 

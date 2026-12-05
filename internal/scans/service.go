@@ -312,6 +312,10 @@ func (s *Service) snapshotWithPolicy(ctx context.Context, work core.Workspace, p
 	if work.TrustRepoAnalyzerConfig {
 		trustDigest = repoAnalyzerConfigDigest(work.RootPath, repoConfigs)
 	}
+	git := core.ScanGitSnapshot{}
+	if policy.RootOverride == "" {
+		git = gitSnapshot(ctx, work.RootPath)
+	}
 	return &core.ScanSnapshot{
 		WorkspaceID:             work.ID,
 		WorkspaceRoot:           work.RootPath,
@@ -337,7 +341,7 @@ func (s *Service) snapshotWithPolicy(ctx context.Context, work core.Workspace, p
 		DiscoveryPolicyVersion:  discovery.PolicyVersion,
 		FingerprintVersion:      analyzers.FingerprintVersion,
 		Platform:                platformSnapshot(),
-		Git:                     gitSnapshot(ctx, work.RootPath),
+		Git:                     git,
 	}
 }
 
