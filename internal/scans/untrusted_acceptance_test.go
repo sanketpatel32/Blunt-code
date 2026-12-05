@@ -426,11 +426,6 @@ func c6MockSemgrep(args []string) int {
 	}
 	results := make([]map[string]any, 0)
 	for _, file := range c6TrailingFiles(args) {
-		rel, err := filepath.Rel(cwd, file)
-		if err != nil {
-			rel = file
-		}
-		rel = filepath.ToSlash(rel)
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue
