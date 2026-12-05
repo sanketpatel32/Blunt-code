@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"bluntcode/internal/config"
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
 )
@@ -80,13 +79,10 @@ func TestCommandHelpOutputs(t *testing.T) {
 }
 
 func TestCLISubcommandsIntegration(t *testing.T) {
-	tempDir := t.TempDir()
-	origLocal := os.Getenv("LOCALAPPDATA")
-	t.Setenv("LOCALAPPDATA", tempDir)
-	_ = origLocal
+	isolateDataDir(t)
 
 	// Create a dummy workspace folder
-	dummyWork := filepath.Join(tempDir, "test-workspace")
+	dummyWork := filepath.Join(t.TempDir(), "test-workspace")
 	if err := os.MkdirAll(filepath.Join(dummyWork, "src"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -198,8 +194,7 @@ func TestCLISubcommandsIntegration(t *testing.T) {
 }
 
 func TestCleanCommand(t *testing.T) {
-	tempDir := t.TempDir()
-	t.Setenv("LOCALAPPDATA", tempDir)
+	paths := isolateDataDir(t)
 
 	var stdout, stderr bytes.Buffer
 	// Test help flags return 0
@@ -232,15 +227,11 @@ func TestCleanCommand(t *testing.T) {
 	}
 
 	// Test active scan guard on clean
-	paths, err := config.NewPaths(filepath.Join(tempDir, config.AppName))
-	if err != nil {
-		t.Fatal(err)
-	}
 	db, err := database.Open(context.Background(), paths.DBPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, err := db.CreateWorkspace(context.Background(), core.Workspace{Name: "test-clean-ws", RootPath: tempDir})
+	ws, err := db.CreateWorkspace(context.Background(), core.Workspace{Name: "test-clean-ws", RootPath: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,8 +253,7 @@ func TestCleanCommand(t *testing.T) {
 }
 
 func TestToolsUninstallCommand(t *testing.T) {
-	tempDir := t.TempDir()
-	t.Setenv("LOCALAPPDATA", tempDir)
+	paths := isolateDataDir(t)
 
 	var stdout, stderr bytes.Buffer
 	// Test help flags return 0
@@ -316,15 +306,11 @@ func TestToolsUninstallCommand(t *testing.T) {
 	}
 
 	// Test active scan guard on tools uninstall
-	paths, err := config.NewPaths(filepath.Join(tempDir, config.AppName))
-	if err != nil {
-		t.Fatal(err)
-	}
 	db, err := database.Open(context.Background(), paths.DBPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, err := db.CreateWorkspace(context.Background(), core.Workspace{Name: "test-tools-ws", RootPath: tempDir})
+	ws, err := db.CreateWorkspace(context.Background(), core.Workspace{Name: "test-tools-ws", RootPath: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,6 +353,8 @@ func TestCLIDocsToolsAndClean(t *testing.T) {
 }
 
 func TestCleanUnknownFlagAndToolsUnknownID(t *testing.T) {
+	isolateDataDir(t)
+
 	var stdout, stderr bytes.Buffer
 
 	// clean --unknown must exit 2 and print clean help to stderr
