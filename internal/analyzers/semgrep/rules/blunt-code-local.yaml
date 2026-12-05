@@ -5,6 +5,9 @@ rules:
     message: Avoid eval() on data that may be controlled outside this code path.
     metadata:
       category: security
+      remediation: "Call the intended function directly or dispatch through a fixed mapping of allowed operations instead of evaluating a string as code."
+      references:
+        - "https://docs.python.org/3/library/functions.html#eval"
     pattern: eval(...)
   - id: blunt-code.javascript.eval
     languages: [javascript, typescript]
@@ -12,6 +15,9 @@ rules:
     message: Avoid eval() on data that may be controlled outside this code path.
     metadata:
       category: security
+      remediation: "Call the intended function directly or dispatch through a fixed map of allowed handlers; never evaluate dynamically built strings."
+      references:
+        - "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval"
     pattern: eval(...)
   - id: blunt-code.python.exec
     languages: [python]
@@ -19,6 +25,9 @@ rules:
     message: Avoid exec() on dynamically built code since attacker-controlled input turns it into arbitrary code execution. Call the intended functions directly.
     metadata:
       category: security
+      remediation: "Build the call as explicit Python code; if dispatch is required, look up a fixed allowlisted callable and invoke it with validated arguments."
+      references:
+        - "https://docs.python.org/3/library/functions.html#exec"
     pattern: exec(...)
   - id: blunt-code.python.subprocess-shell-true
     languages: [python]
@@ -26,6 +35,9 @@ rules:
     message: Spawning a shell with shell=True lets command strings break out into arbitrary commands. Pass an argument list without shell=True, or strictly validate the command string.
     metadata:
       category: security
+      remediation: "Pass the program and its arguments as a list with the default shell=False; if a shell feature is unavoidable, quote dynamic parts with shlex.quote()."
+      references:
+        - "https://docs.python.org/3/library/subprocess.html#security-considerations"
     pattern-either:
       - pattern: subprocess.run(..., shell=True, ...)
       - pattern: subprocess.call(..., shell=True, ...)
@@ -38,6 +50,9 @@ rules:
     message: os.system() always runs a shell, so interpolated values can inject extra commands. Use subprocess.run() with an argument list.
     metadata:
       category: security
+      remediation: "Use subprocess.run() with an argument list and no shell so values reach the program as data instead of being interpreted by a shell."
+      references:
+        - "https://docs.python.org/3/library/subprocess.html#security-considerations"
     patterns:
       - pattern: os.system(...)
       - pattern-not: "os.system(\"...\")"
@@ -47,6 +62,9 @@ rules:
     message: pickle deserialization executes code embedded in the payload, so untrusted input leads to remote code execution. Use a data-only format such as JSON.
     metadata:
       category: security
+      remediation: "Deserialize untrusted data with a data-only format such as JSON; only unpickle payloads that come from a trusted, authenticated source."
+      references:
+        - "https://docs.python.org/3/library/pickle.html"
     pattern-either:
       - pattern: pickle.loads(...)
       - pattern: pickle.load(...)
@@ -56,6 +74,9 @@ rules:
     message: yaml.load() with a non-safe Loader can construct arbitrary Python objects. Use yaml.safe_load() or pass Loader=yaml.SafeLoader explicitly.
     metadata:
       category: security
+      remediation: "Use yaml.safe_load(), or pass Loader=yaml.SafeLoader explicitly, so only plain data objects are constructed."
+      references:
+        - "https://pyyaml.org/wiki/PyYAMLDocumentation"
     patterns:
       - pattern: yaml.load(...)
       - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
@@ -67,6 +88,9 @@ rules:
     message: Building SQL with f-strings, format, or concatenation enables SQL injection. Use parameterized queries and pass values as query arguments.
     metadata:
       category: security
+      remediation: "Use parameterized queries: write placeholders in the SQL and pass values as a separate argument sequence so input is never parsed as SQL."
+      references:
+        - "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
     pattern-either:
       - pattern: "$CURSOR.execute(f\"...{$VALUE}...\")"
       - pattern: $CURSOR.execute($QUERY.format($ARG, ...))
@@ -78,6 +102,9 @@ rules:
     message: Hardcoded credential in source control. Load the value from an environment variable or secret manager and rotate the exposed credential.
     metadata:
       category: security
+      remediation: "Rotate the exposed credential, remove it from source, and load the replacement from an environment variable or secret manager."
+      references:
+        - "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
     patterns:
       - pattern-either:
           - pattern: "$NAME = \"...\""
@@ -91,6 +118,9 @@ rules:
     message: Running a Flask app with debug=True exposes the Werkzeug debugger, which permits arbitrary code execution when reachable. Disable debug mode for anything others can reach.
     metadata:
       category: security
+      remediation: "Run with debug=False wherever the app is reachable; reserve the debugger for local development and serve production traffic with a production WSGI server."
+      references:
+        - "https://werkzeug.palletsprojects.com/en/stable/debug/"
     pattern: $APP.run(..., debug=True, ...)
   - id: blunt-code.python.tarfile-extractall
     languages: [python]
@@ -98,6 +128,9 @@ rules:
     message: extractall() keeps member paths from the archive, enabling path traversal with crafted tar files. Extract with filter=data on Python 3.12 or later, or validate member paths first.
     metadata:
       category: security
+      remediation: "Extract with filter='data' where available, or validate each member's name and type before extraction so entries cannot escape the target directory."
+      references:
+        - "https://docs.python.org/3/library/tarfile.html#extraction-filters"
     patterns:
       - pattern: $TAR.extractall(...)
       - pattern-not: $TAR.extractall(..., filter=..., ...)
@@ -107,6 +140,9 @@ rules:
     message: verify=False disables TLS certificate validation and allows man-in-the-middle attacks. Keep verification enabled or provide the expected CA bundle.
     metadata:
       category: security
+      remediation: "Keep verification enabled, or pass the CA bundle that signs the service certificate as the verify argument."
+      references:
+        - "https://requests.readthedocs.io/en/latest/user/advanced/#ssl-cert-verification"
     pattern-either:
       - pattern: requests.get(..., verify=False, ...)
       - pattern: requests.post(..., verify=False, ...)
@@ -121,6 +157,9 @@ rules:
     message: MD5 and SHA-1 are broken for security purposes such as signatures or password hashing. Use SHA-256 or stronger, or bcrypt and argon2 for passwords.
     metadata:
       category: security
+      remediation: "Use SHA-256 or stronger for integrity uses; for passwords use a dedicated password-hashing function such as bcrypt or Argon2."
+      references:
+        - "https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html"
     pattern-either:
       - pattern: hashlib.md5(...)
       - pattern: hashlib.sha1(...)
@@ -134,6 +173,9 @@ rules:
     message: child_process.exec() runs its argument through a shell, so interpolated values can inject commands. Use execFile() or spawn() with an argument array, or keep the command literal.
     metadata:
       category: security
+      remediation: "Use execFile() or spawn() with the program and arguments as separate values so no shell interprets them; if exec() is required, keep the command a fixed literal."
+      references:
+        - "https://nodejs.org/api/child_process.html"
     patterns:
       - pattern-either:
           - pattern: child_process.exec($CMD, ...)
@@ -146,6 +188,9 @@ rules:
     message: Feeding environment values into a shell command allows command injection when the variable is attacker-controlled. Pass a fixed argument array to execFile() or spawn() instead.
     metadata:
       category: security
+      remediation: "Pass a fixed argument array to execFile() or spawn() instead of feeding environment values into a shell command."
+      references:
+        - "https://nodejs.org/api/child_process.html"
     pattern-either:
       - pattern: child_process.exec(process.env.$KEY, ...)
       - pattern: child_process.exec(process.env[...], ...)
@@ -158,6 +203,9 @@ rules:
     message: new Function() compiles its argument as code, which equals eval() when the body is dynamic. Declare the function explicitly or dispatch to fixed handlers.
     metadata:
       category: security
+      remediation: "Declare functions directly or dispatch through a fixed map of handlers; never compile dynamically built strings into functions."
+      references:
+        - "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/Function"
     patterns:
       - pattern: new Function(...)
       - pattern-not: "new Function(\"...\")"
@@ -167,6 +215,9 @@ rules:
     message: dangerouslySetInnerHTML with a dynamic value enables cross-site scripting unless the HTML is sanitized first. Render the value as text or sanitize it with DOMPurify.
     metadata:
       category: security
+      remediation: "Render the value as text; if HTML markup is genuinely required, sanitize it with a vetted sanitizer before passing it to dangerouslySetInnerHTML."
+      references:
+        - "https://react.dev/reference/react-dom/components/common"
     patterns:
       - pattern-either:
           - pattern: "<$TAG ... dangerouslySetInnerHTML={{ __html: $VALUE }} ...>...</$TAG>"
@@ -179,6 +230,9 @@ rules:
     message: Building SQL with template literals or concatenation enables SQL injection. Use parameterized queries with placeholders and pass values separately.
     metadata:
       category: security
+      remediation: "Use parameterized queries with placeholders and pass values separately from the SQL text so input is never parsed as SQL."
+      references:
+        - "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
     pattern-either:
       - pattern: "$DB.query(`...${$VALUE}...`)"
       - pattern: $DB.query($LEFT + $RIGHT)
@@ -190,6 +244,9 @@ rules:
     message: Hardcoded credential in source control. Load the value from process.env or a secret manager and rotate the exposed credential.
     metadata:
       category: security
+      remediation: "Rotate the exposed credential, remove it from source, and load the replacement from process.env or a secret manager."
+      references:
+        - "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
     patterns:
       - pattern-either:
           - pattern: "const $NAME = \"...\""
@@ -207,6 +264,9 @@ rules:
     message: os.popen() always runs a shell, so interpolated values can inject extra commands. Use subprocess.run() with an argument list.
     metadata:
       category: security
+      remediation: "Use subprocess.run() with an argument list and no shell so values reach the program as data instead of being interpreted by a shell."
+      references:
+        - "https://docs.python.org/3/library/subprocess.html#security-considerations"
     patterns:
       - pattern: os.popen(...)
       - pattern-not: "os.popen(\"...\")"
@@ -216,6 +276,9 @@ rules:
     message: tempfile.mktemp() has a race between name generation and file creation, which lets another process capture the path. Use tempfile.NamedTemporaryFile() or mkstemp().
     metadata:
       category: security
+      remediation: "Use tempfile.NamedTemporaryFile() or tempfile.mkstemp(), which create the file atomically instead of returning a guessable name."
+      references:
+        - "https://docs.python.org/3/library/tempfile.html#tempfile.mktemp"
     pattern: tempfile.mktemp(...)
   - id: blunt-code.python.random-for-secrets
     languages: [python]
@@ -223,6 +286,9 @@ rules:
     message: The random module is not cryptographically secure. Use the secrets module for tokens, keys, and passwords.
     metadata:
       category: security
+      remediation: "Use the secrets module for tokens, keys, and passwords; it is designed for cryptographic use."
+      references:
+        - "https://docs.python.org/3/library/secrets.html"
     pattern-either:
       - pattern: random.random(...)
       - pattern: random.randint(...)
@@ -234,6 +300,9 @@ rules:
     message: new Function() compiles a string into executable code, so attacker-controlled input becomes arbitrary code execution. Refactor to call functions directly.
     metadata:
       category: security
+      remediation: "Refactor to call functions directly or dispatch through fixed handlers so no string is compiled into executable code."
+      references:
+        - "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/Function"
     pattern: new Function(...)
   - id: blunt-code.javascript.postmessage-star-origin
     languages: [javascript, typescript]
@@ -241,6 +310,9 @@ rules:
     message: postMessage with the "*" target origin leaks the message to any window. Pass the exact origin you expect.
     metadata:
       category: security
+      remediation: "Pass the exact expected target origin instead of '*', and verify event.origin on the receiving side before acting on messages."
+      references:
+        - "https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage"
     pattern-either:
       - pattern: $W.postMessage($DATA, "*")
       - pattern: $W.postMessage($DATA)
@@ -250,6 +322,9 @@ rules:
     message: Using a javascript URL scheme in href executes script when the link is used, enabling cross-site scripting. Link to a real route or handle the action in an event handler.
     metadata:
       category: security
+      remediation: "Link to a real route or handle the action in an event handler; never place javascript: URLs in navigation targets."
+      references:
+        - "https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Schemes/javascript"
     pattern-either:
       - pattern: "<$TAG ... href=\"javascript:...\" ...>...</$TAG>"
       - pattern: "$ELEMENT.href = \"javascript:...\""

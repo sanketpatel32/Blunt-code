@@ -18,6 +18,8 @@ type rule struct {
 	Severity     string
 	Languages    []string
 	Category     string
+	Remediation  string
+	References   []string
 	Pattern      string
 	Patterns     int
 	PatternRegex string
@@ -68,6 +70,21 @@ func validateRulepack(rules []rule) error {
 		if r.Pattern == "" && r.Patterns == 0 && r.PatternRegex == "" {
 			return fmt.Errorf("%s: needs a pattern, patterns, pattern-either, or pattern-regex body", at)
 		}
+		// Guidance metadata is what makes findings actionable in the report:
+		// remediation is the prose Normalize surfaces, and references[0] feeds
+		// the documentation link. Both must be present and the reference must
+		// be an HTTPS primary source rather than a scheme the UI would drop.
+		if strings.TrimSpace(r.Remediation) == "" {
+			return fmt.Errorf("%s: missing metadata remediation prose", at)
+		}
+		if len(r.References) == 0 {
+			return fmt.Errorf("%s: missing metadata references", at)
+		}
+		for _, ref := range r.References {
+			if !strings.HasPrefix(ref, "https://") {
+				return fmt.Errorf("%s: reference %q must be an https URL", at, ref)
+			}
+		}
 	}
 	return nil
 }
@@ -87,7 +104,9 @@ func parseRulepack(src string) ([]rule, error) {
 			Patterns      []any    `yaml:"patterns"`
 			PatternEither []any    `yaml:"pattern-either"`
 			Metadata      struct {
-				Category string `yaml:"category"`
+				Category    string   `yaml:"category"`
+				Remediation string   `yaml:"remediation"`
+				References  []string `yaml:"references"`
 			} `yaml:"metadata"`
 		} `yaml:"rules"`
 	}
@@ -105,6 +124,8 @@ func parseRulepack(src string) ([]rule, error) {
 			Severity:     r.Severity,
 			Languages:    r.Languages,
 			Category:     r.Metadata.Category,
+			Remediation:  r.Metadata.Remediation,
+			References:   r.Metadata.References,
 			Pattern:      r.Pattern,
 			Patterns:     len(r.Patterns) + len(r.PatternEither),
 			PatternRegex: r.PatternRegex,
@@ -239,7 +260,7 @@ func TestParseRulepackParsesPackConstructs(t *testing.T) {
 }
 
 func TestValidateRulepackRejectsMalformedRules(t *testing.T) {
-	valid := rule{ID: "blunt-code.python.x", Message: "message", Severity: "ERROR", Languages: []string{"python"}, Pattern: "eval(...)"}
+	valid := rule{ID: "blunt-code.python.x", Message: "message", Severity: "ERROR", Languages: []string{"python"}, Remediation: "Do the safe thing.", References: []string{"https://example.com/docs"}, Pattern: "eval(...)"}
 	mutate := func(f func(*rule)) []rule {
 		r := valid
 		f(&r)
@@ -259,6 +280,10 @@ func TestValidateRulepackRejectsMalformedRules(t *testing.T) {
 		{"unknown language", mutate(func(r *rule) { r.Languages = []string{"go"} }), "language"},
 		{"unknown category", mutate(func(r *rule) { r.Category = "style" }), "category"},
 		{"no pattern body", mutate(func(r *rule) { r.Pattern = "" }), "pattern"},
+		{"missing remediation", mutate(func(r *rule) { r.Remediation = "" }), "remediation"},
+		{"missing references", mutate(func(r *rule) { r.References = nil }), "references"},
+		{"non-https reference", mutate(func(r *rule) { r.References = []string{"http://example.com/x"} }), "https"},
+		{"javascript reference", mutate(func(r *rule) { r.References = []string{"javascript:alert(1)"} }), "https"},
 		{"duplicate ids", []rule{valid, valid}, "duplicate"},
 	}
 	for _, tc := range cases {
