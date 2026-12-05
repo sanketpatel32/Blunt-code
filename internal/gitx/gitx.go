@@ -1,0 +1,267 @@
+// Package gitx provides bounded local git operations for diff inputs.
+package gitx
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"bluntcode/internal/process"
+	"bluntcode/internal/redact"
+)
+
+// EmptyTree is git's well-known empty tree object. An unborn HEAD resolves to it.
+const EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// Special source names accepted by ChangedFiles and Materialize. Any other
+// source passed to Materialize must be a full hexadecimal object ID.
+const (
+	SourceIndex    = "index"
+	SourceWorktree = "worktree"
+)
+
+const (
+	gitTimeout            = time.Minute
+	defaultGitOutputLimit = 64 << 20
+)
+
+type diagnosticError struct {
+	message string
+	cause   error
+}
+
+func (e *diagnosticError) Error() string { return e.message }
+
+func (e *diagnosticError) Is(target error) bool { return errors.Is(e.cause, target) }
+
+func (e *diagnosticError) As(target any) bool { return errors.As(e.cause, target) }
+
+func redactDiagnostic(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := err.(*diagnosticError); ok {
+		return err
+	}
+	return &diagnosticError{message: redact.Credentials(err.Error()), cause: err}
+}
+
+func gitArgs(repo string, args ...string) []string {
+	argv := make([]string, 0, len(args)+7)
+	if repo != "" {
+		argv = append(argv, "-C", repo)
+	}
+	argv = append(argv, "-c", "core.quotepath=false")
+	return append(argv, args...)
+}
+
+func runGit(ctx context.Context, repo string, outputLimit int, args ...string) (process.Result, error) {
+	return runGitInDir(ctx, repo, "", outputLimit, args...)
+}
+
+func runGitInDir(ctx context.Context, repo, dir string, outputLimit int, args ...string) (process.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return process.Result{}, fmt.Errorf("git %s: %w", commandLabel(args), err)
+	}
+	if outputLimit <= 0 {
+		outputLimit = defaultGitOutputLimit
+	}
+	timeoutCtx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	result, err := process.Run(timeoutCtx, process.Request{
+		Command:     "git",
+		Args:        gitArgs(repo, args...),
+		Dir:         dir,
+		Env:         gitEnv(),
+		OutputLimit: outputLimit,
+	})
+	if err != nil {
+		return result, fmt.Errorf("git %s: %w", commandLabel(args), err)
+	}
+	return result, nil
+}
+
+func runGitChecked(ctx context.Context, repo string, outputLimit int, args ...string) ([]byte, error) {
+	result, err := runGit(ctx, repo, outputLimit, args...)
+	if err != nil {
+		return nil, err
+	}
+	if result.ExitCode != 0 {
+		return nil, gitExitError(args, result)
+	}
+	if result.Truncated {
+		return nil, fmt.Errorf("git %s: output exceeded %d bytes", commandLabel(args), outputLimit)
+	}
+	return result.Stdout, nil
+}
+
+func gitExitError(args []string, result process.Result) error {
+	detail := ""
+	if !result.Truncated {
+		detail = strings.TrimSpace(string(result.Stderr))
+		if detail == "" {
+			detail = strings.TrimSpace(string(result.Stdout))
+		}
+	}
+	if detail == "" {
+		detail = fmt.Sprintf("exit code %d", result.ExitCode)
+		if result.Truncated {
+			detail += " (captured output exceeded its limit; raw output omitted)"
+		}
+	}
+	return fmt.Errorf("git %s: %s", commandLabel(args), redact.Credentials(detail))
+}
+
+func commandLabel(args []string) string {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-c" {
+			i++
+			continue
+		}
+		return args[i]
+	}
+	return ""
+}
+
+func gitEnv() []string {
+	env := os.Environ()
+	// Repository location is explicit in every gitx call. A hook or caller's
+	// relative GIT_DIR would otherwise redirect or break every command, while
+	// GIT_INDEX_FILE must survive so SourceIndex really is the committing index.
+	env = removeEnv(env, "GIT_DIR")
+	env = removeEnv(env, "GIT_WORK_TREE")
+	env = upsertEnv(env, "GIT_TERMINAL_PROMPT", "0")
+	return upsertEnv(env, "GCM_INTERACTIVE", "never")
+}
+
+func removeEnv(env []string, keys ...string) []string {
+	out := env[:0]
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		drop := false
+		for _, key := range keys {
+			if strings.EqualFold(name, key) {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+func upsertEnv(env []string, key, value string) []string {
+	prefix := key + "="
+	for i, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.EqualFold(name, key) {
+			env[i] = prefix + value
+			return env
+		}
+	}
+	return append(env, prefix+value)
+}
+
+func validateRev(name, rev string) error {
+	if strings.TrimSpace(rev) == "" {
+		return fmt.Errorf("%s is required", name)
+	}
+	if strings.HasPrefix(rev, "-") {
+		return fmt.Errorf("%s must not begin with '-'", name)
+	}
+	return nil
+}
+
+// RevParse resolves rev to a full commit object ID. HEAD on an unborn branch
+// resolves to EmptyTree so initial commits can use it as their base.
+func RevParse(ctx context.Context, repo, rev string) (string, error) {
+	oid, err := revParse(ctx, repo, rev)
+	return oid, redactDiagnostic(err)
+}
+
+func revParse(ctx context.Context, repo, rev string) (string, error) {
+	if err := validateRev("revision", rev); err != nil {
+		return "", err
+	}
+	out, err := runGitChecked(ctx, repo, 1<<20, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
+	if err == nil {
+		return strings.TrimSpace(string(out)), nil
+	}
+	if (rev == "HEAD" || rev == "@") && unbornHEAD(ctx, repo) {
+		return EmptyTree, nil
+	}
+	return "", err
+}
+
+func unbornHEAD(ctx context.Context, repo string) bool {
+	branchOut, err := runGitChecked(ctx, repo, 1<<20, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return false
+	}
+	branch := strings.TrimSpace(string(branchOut))
+	if branch == "" {
+		return false
+	}
+	result, err := runGit(ctx, repo, 1<<20, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil && result.ExitCode == 1
+}
+
+// MergeBase returns the best common ancestor of two revisions. The special
+// index and worktree heads use HEAD, because neither is a commit.
+func MergeBase(ctx context.Context, repo, base, head string) (string, error) {
+	oid, err := mergeBase(ctx, repo, base, head)
+	return oid, redactDiagnostic(err)
+}
+
+func mergeBase(ctx context.Context, repo, base, head string) (string, error) {
+	if err := validateRev("base", base); err != nil {
+		return "", err
+	}
+	if head == SourceIndex || head == SourceWorktree {
+		head = "HEAD"
+	}
+	if err := validateRev("head", head); err != nil {
+		return "", err
+	}
+	out, err := runGitChecked(ctx, repo, 1<<20, "merge-base", "--", base, head)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// DeleteRefs deletes refs best-effort and returns their joined errors.
+func DeleteRefs(ctx context.Context, repo string, refs ...string) error {
+	return redactDiagnostic(deleteRefs(ctx, repo, refs...))
+}
+
+func deleteRefs(ctx context.Context, repo string, refs ...string) error {
+	var errs []error
+	for _, ref := range refs {
+		if !strings.HasPrefix(ref, "refs/") {
+			errs = append(errs, fmt.Errorf("ref %q must start with refs/", ref))
+			continue
+		}
+		if _, err := runGitChecked(ctx, repo, 1<<20, "update-ref", "-d", "--", ref); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func fullObjectID(oid string) bool {
+	if len(oid) != 40 && len(oid) != 64 {
+		return false
+	}
+	for _, c := range oid {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
+}
