@@ -78,6 +78,24 @@ func workspaceTreeFiles(root string) []string {
 // the discovery dependency inputs, and workspace walkers cover the tree they
 // traverse. Target analyzers evaluate a URL rather than paths.
 func candidateEvaluatedPaths(adapter analyzers.Analyzer, scan core.Scan, work core.Workspace, routing scanRouting, adapterFiles []string) []string {
+	return candidateEvaluatedPathsWithInventory(adapter, scan, work, routing, adapterFiles, &coverageInputInventory{root: work.RootPath})
+}
+
+type coverageInputInventory struct {
+	root       string
+	treeLoaded bool
+	tree       []string
+}
+
+func (i *coverageInputInventory) treeFiles() []string {
+	if !i.treeLoaded {
+		i.tree = workspaceTreeFiles(i.root)
+		i.treeLoaded = true
+	}
+	return i.tree
+}
+
+func candidateEvaluatedPathsWithInventory(adapter analyzers.Analyzer, scan core.Scan, work core.Workspace, routing scanRouting, adapterFiles []string, inventory *coverageInputInventory) []string {
 	if analyzers.RequiresTarget(adapter.ID()) {
 		return nil
 	}
@@ -89,7 +107,7 @@ func candidateEvaluatedPaths(adapter analyzers.Analyzer, scan core.Scan, work co
 		return licenseInputPaths(work.RootPath, adapterFiles)
 	}
 	if walksWorkspaceTree(adapter.ID()) {
-		return workspaceTreeFiles(work.RootPath)
+		return append([]string(nil), inventory.treeFiles()...)
 	}
 	// A mixed-input analyzer that was eligible only because dependency inputs
 	// exist (the executor's explicit fallback) evaluated those inputs even
@@ -138,6 +156,16 @@ var licenseManifestNames = map[string]bool{
 	"package.json": true, "pyproject.toml": true, "cargo.toml": true, "composer.json": true,
 }
 
+// licenseRootProbeNames mirrors the adapter's root-only probe list. Other
+// license-like root files (NOTICE, for example) still count when they are in
+// the routed selection, but they are not probed after exclusion.
+var licenseRootProbeNames = map[string]bool{
+	"license": true, "license.md": true, "license.txt": true, "license.rst": true,
+	"licence": true, "licence.md": true, "licence.txt": true,
+	"copying": true, "copying.md": true, "copying.txt": true, "copying.lesser": true,
+	"license-mit": true, "license.apache-2.0": true, "license.gpl-2.0": true, "license.gpl-3.0": true,
+}
+
 // licenseInputPaths mirrors the license adapter's real inputs: exact
 // license probes at the workspace root (read even when discovery did not
 // select them) plus license-like files and dependency manifests from the
@@ -150,7 +178,7 @@ func licenseInputPaths(root string, routed []string) []string {
 			if entry.IsDir() || !entry.Type().IsRegular() {
 				continue
 			}
-			if discovery.IsLicenseFileName(strings.ToLower(entry.Name())) {
+			if licenseRootProbeNames[strings.ToLower(entry.Name())] {
 				out = append(out, filepath.Join(root, entry.Name()))
 			}
 		}
