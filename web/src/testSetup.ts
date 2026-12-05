@@ -1,5 +1,6 @@
 import { afterEach } from 'vitest';
 import { installDialogPolyfill } from './testDialogPolyfill';
+import './components/viz/RechartsViz';
 
 installDialogPolyfill();
 

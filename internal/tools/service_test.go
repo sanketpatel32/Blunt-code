@@ -40,7 +40,7 @@ func TestEnsureSemgrepUsesPrivatePinnedUVAndExtractsRules(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(service.Manager.Executable(uv)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(service.Manager.Executable(uv), []byte("managed uv"), 0o600); err != nil {
+	if err := os.WriteFile(service.Manager.Executable(uv), []byte("managed uv"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	semgrepPaths := service.Manager.UvToolPaths(semgrep)
@@ -55,7 +55,7 @@ func TestEnsureSemgrepUsesPrivatePinnedUVAndExtractsRules(t *testing.T) {
 	service.Manager.RunCommand = func(_ context.Context, executable string, args []string, dir string, env []string) error {
 		gotExecutable, gotArgs, gotDir, gotEnv = executable, append([]string(nil), args...), dir, append([]string(nil), env...)
 		paths := service.Manager.UvToolPaths(semgrep)
-		return os.WriteFile(paths.Executable, []byte("managed semgrep"), 0o600)
+		return os.WriteFile(paths.Executable, []byte("managed semgrep"), 0o700)
 	}
 	if err := service.Ensure(context.Background(), "semgrep"); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestEnsureSemgrepRestoresBundledRulesOffline(t *testing.T) {
 	if err := os.MkdirAll(paths.Root, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(paths.Executable, []byte("managed semgrep"), 0o600); err != nil {
+	if err := os.WriteFile(paths.Executable, []byte("managed semgrep"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.Ensure(context.Background(), "semgrep"); err != nil {
@@ -128,7 +128,7 @@ func TestConcurrentEnsureSerializesInstalls(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(service.Manager.Executable(uv)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(service.Manager.Executable(uv), []byte("managed uv"), 0o600); err != nil {
+	if err := os.WriteFile(service.Manager.Executable(uv), []byte("managed uv"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	paths := service.Manager.UvToolPaths(semgrep)
@@ -148,7 +148,7 @@ func TestConcurrentEnsureSerializesInstalls(t *testing.T) {
 		}
 		mu.Unlock()
 		time.Sleep(150 * time.Millisecond) // guarantee overlap when unsynchronized
-		if err := os.WriteFile(paths.Executable, []byte("managed semgrep"), 0o600); err != nil {
+		if err := os.WriteFile(paths.Executable, []byte("managed semgrep"), 0o700); err != nil {
 			return err
 		}
 		return ExtractSemgrepRules(paths.RulesDir)
@@ -188,7 +188,7 @@ func TestUninstallStandardTool(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(ruffPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ruffPath, []byte("fake-ruff"), 0o600); err != nil {
+	if err := os.WriteFile(ruffPath, []byte("fake-ruff"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -231,7 +231,7 @@ func TestUninstallSonarQube(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte("fake-bin"), 0o600); err != nil {
+		if err := os.WriteFile(p, []byte("fake-bin"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -330,7 +330,7 @@ func TestDiskUsageAndCanonicalToolID(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeData := []byte("1234567890")
-	if err := os.WriteFile(ruffPath, fakeData, 0o600); err != nil {
+	if err := os.WriteFile(ruffPath, fakeData, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -402,7 +402,7 @@ func TestInstallEstimatesSumsMissingPinnedDownloadsOnce(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(biomePath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(biomePath, []byte("biome"), 0o600); err != nil {
+	if err := os.WriteFile(biomePath, []byte("biome"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	got := service.InstallEstimates([]string{"ruff", "biome", "semgrep", "iac-checkov"})

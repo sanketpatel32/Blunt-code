@@ -810,14 +810,14 @@ describe('HomePage risk board — feed regressions', () => {
     expect(rows[0].querySelector('.state-tag.state-danger')?.textContent).toBe('Interrupted');
   });
 
-  it('shows no findings count for scans that never finished', async () => {
+  it('shows a dash instead of a findings count for scans that never finished', async () => {
     const unfinished = scanItem({ id: 'scan-1', state: 'cancelled', total_findings: undefined, critical_count: 0, high_count: 0, medium_count: 0, low_count: 0 });
     const clean = scanItem({ id: 'scan-2', total_findings: 0, critical_count: 0, high_count: 0, medium_count: 0, low_count: 0 });
     const host = await render(homeFetchMock({ scans: [unfinished, clean], total: 2, summary }));
 
     const rows = host.querySelectorAll('.feed-list .feed-row');
-    // Unfinished rows carry the state pill alone — a bare "—" reads like lost data.
-    expect(rows[0].querySelector('.feed-findings-text')).toBeNull();
+    // Unfinished rows keep the column aligned with a dash rather than inventing a count.
+    expect(rows[0].querySelector('.feed-findings-text')?.textContent).toBe('—');
     expect(rows[1].querySelector('.feed-findings-text')?.textContent).toBe('0 findings'); // a completed 0 stays 0
   });
 
@@ -872,7 +872,8 @@ describe('HomePage quick actions', () => {
     // …and it names its target: the riskiest workspace, not the mildest.
     await act(async () => { runScan!.click(); });
     const dialog = document.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Run standard scan on Risky Core?');
+    expect(document.getElementById(dialog?.getAttribute('aria-labelledby') ?? '')?.textContent).toBe('Run standard scan?');
+    expect(document.getElementById(dialog?.getAttribute('aria-describedby') ?? '')?.textContent).toContain('on Risky Core');
   });
 
   it('starts a scan on the most recently scanned workspace after confirming it by name', async () => {
@@ -896,7 +897,8 @@ describe('HomePage quick actions', () => {
     // dialog accepts (one misclick cannot start a minutes-long job).
     await act(async () => { runScan!.click(); });
     const dialog = document.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Run standard scan on Second Project?');
+    expect(document.getElementById(dialog?.getAttribute('aria-labelledby') ?? '')?.textContent).toBe('Run standard scan?');
+    expect(document.getElementById(dialog?.getAttribute('aria-describedby') ?? '')?.textContent).toContain('on Second Project');
     expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/workspaces/ws-2/scans', expect.objectContaining({ method: 'POST' }));
     const confirm = [...dialog!.querySelectorAll('button')].find((button) => button.textContent === 'Run standard scan');
     expect(confirm).toBeInstanceOf(HTMLElement);

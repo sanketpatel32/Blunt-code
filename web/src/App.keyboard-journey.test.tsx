@@ -124,7 +124,8 @@ describe('keyboard journey through the core flow', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     // The click opened the confirmation dialog; nothing has been posted yet.
     const confirmDialog = document.querySelector('[role="dialog"]');
-    expect(confirmDialog?.textContent).toContain('Run standard scan on Journey?');
+    expect(document.getElementById(confirmDialog?.getAttribute('aria-labelledby') ?? '')?.textContent).toBe('Run standard scan?');
+    expect(document.getElementById(confirmDialog?.getAttribute('aria-describedby') ?? '')?.textContent).toContain('on Journey');
     expect(fetchMock.mock.calls.filter(([input, init]) => input.endsWith('/workspaces/ws-1/scans') && init?.method === 'POST')).toHaveLength(0);
     const confirmScan = [...confirmDialog!.querySelectorAll('button')].find((button) => button.textContent === 'Run standard scan')!;
     expect(confirmScan).toBeInstanceOf(HTMLElement);

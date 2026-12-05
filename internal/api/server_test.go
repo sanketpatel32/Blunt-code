@@ -1643,9 +1643,21 @@ func TestOpenFolderMapsEachKindToConfiguredPath(t *testing.T) {
 	s.openFolder = func(dir string) error { opened = append(opened, dir); return nil }
 	for _, kind := range []string{"data", "reports", "logs", "tools"} {
 		response := postOpenFolder(t, s, `{"kind":"`+kind+`"}`)
+		if runtime.GOOS != "windows" {
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "UNSUPPORTED_PLATFORM") {
+				t.Fatalf("%s: got %d %q", kind, response.Code, response.Body.String())
+			}
+			continue
+		}
 		if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
 			t.Fatalf("%s: got %d %q", kind, response.Code, response.Body.String())
 		}
+	}
+	if runtime.GOOS != "windows" {
+		if len(opened) != 0 {
+			t.Fatalf("unsupported platforms must not reach the launcher: %#v", opened)
+		}
+		return
 	}
 	want := []string{s.paths.DataDir, s.paths.ReportsDir, s.paths.LogsDir, s.paths.ToolsDir}
 	if len(opened) != len(want) {
@@ -1662,11 +1674,15 @@ func TestOpenFolderRejectsUnknownKind(t *testing.T) {
 	s := testServer(t)
 	launched := false
 	s.openFolder = func(dir string) error { launched = true; return nil }
+	wantCode := "INVALID_FOLDER_KIND"
+	if runtime.GOOS != "windows" {
+		wantCode = "UNSUPPORTED_PLATFORM"
+	}
 	// The raw-path attempt matters most: DisallowUnknownFields must reject any
 	// smuggled path key so only the server-side enum can pick a target.
 	for _, body := range []string{`{"kind":"secrets"}`, `{"kind":""}`, `{}`, ``, `{"kind":"data","path":"C:\\Windows"}`} {
 		response := postOpenFolder(t, s, body)
-		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "INVALID_FOLDER_KIND") {
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), wantCode) {
 			t.Fatalf("body %q: got %d %s", body, response.Code, response.Body.String())
 		}
 	}
@@ -1679,10 +1695,14 @@ func TestOpenFolderRequiresExistingDirectory(t *testing.T) {
 	s := testServer(t)
 	launched := false
 	s.openFolder = func(dir string) error { launched = true; return nil }
+	wantStatus, wantCode := http.StatusConflict, "FOLDER_NOT_FOUND"
+	if runtime.GOOS != "windows" {
+		wantStatus, wantCode = http.StatusBadRequest, "UNSUPPORTED_PLATFORM"
+	}
 	// The reports folder is the natural missing case on a fresh install: the
 	// scan service creates it only after the first report is written.
 	response := postOpenFolder(t, s, `{"kind":"reports"}`)
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "FOLDER_NOT_FOUND") {
+	if response.Code != wantStatus || !strings.Contains(response.Body.String(), wantCode) {
 		t.Fatalf("got %d %s", response.Code, response.Body.String())
 	}
 	if launched {
@@ -1692,10 +1712,22 @@ func TestOpenFolderRequiresExistingDirectory(t *testing.T) {
 
 func TestOpenFolderReportsLauncherFailure(t *testing.T) {
 	s := testServer(t)
-	s.openFolder = func(dir string) error { return errors.New("explorer exploded") }
+	launched := false
+	s.openFolder = func(dir string) error { launched = true; return errors.New("explorer exploded") }
+	wantStatus, wantCode := http.StatusInternalServerError, "FOLDER_OPEN_FAILED"
+	if runtime.GOOS != "windows" {
+		wantStatus, wantCode = http.StatusBadRequest, "UNSUPPORTED_PLATFORM"
+	}
 	response := postOpenFolder(t, s, `{"kind":"logs"}`)
-	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), "FOLDER_OPEN_FAILED") || !strings.Contains(response.Body.String(), "Windows Explorer could not open this folder.") {
+	if response.Code != wantStatus || !strings.Contains(response.Body.String(), wantCode) {
 		t.Fatalf("got %d %s", response.Code, response.Body.String())
+	}
+	if runtime.GOOS == "windows" {
+		if !launched || !strings.Contains(response.Body.String(), "Windows Explorer could not open this folder.") {
+			t.Fatalf("launcher failure was not exercised: launched=%v body=%s", launched, response.Body.String())
+		}
+	} else if launched {
+		t.Fatal("unsupported platforms must never reach the launcher")
 	}
 }
 
