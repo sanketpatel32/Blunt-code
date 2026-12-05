@@ -62,6 +62,7 @@ type queuedScan struct {
 	work     core.Workspace
 	files    []core.FileEntry
 	opts     ScanOptions
+	policy   ScanPolicy
 	deselect func(string) bool
 	ctx      context.Context
 }
@@ -116,6 +117,10 @@ type discoveryExtras struct {
 }
 
 func (s *Service) start(ctx context.Context, work core.Workspace, profile string, files []core.FileEntry, excludes []string, opts ScanOptions, extras discoveryExtras) (core.Scan, error) {
+	return s.startWithPolicy(ctx, work, profile, files, excludes, opts, extras, ScanPolicy{})
+}
+
+func (s *Service) startWithPolicy(ctx context.Context, work core.Workspace, profile string, files []core.FileEntry, excludes []string, opts ScanOptions, extras discoveryExtras, policy ScanPolicy) (core.Scan, error) {
 	if profile == "" {
 		profile = "standard"
 	}
@@ -137,7 +142,8 @@ func (s *Service) start(ctx context.Context, work core.Workspace, profile string
 		s.runs.Add(1)
 	}
 	s.mu.Unlock()
-	snapshot := s.snapshot(ctx, work, profile, files, excludes, extras.skipCounts, extras.dependencyInputs)
+	work = policyWorkspace(work, policy)
+	snapshot := s.snapshotWithPolicy(ctx, work, profile, files, excludes, extras.skipCounts, extras.dependencyInputs, policy)
 	if profile == analyzers.ProfilePentest && opts.TargetURL != "" {
 		snapshot.TargetURL = opts.TargetURL
 		// The DAST probe is expected coverage only when a target was named;
@@ -149,7 +155,7 @@ func (s *Service) start(ctx context.Context, work core.Workspace, profile string
 		}
 		sort.Strings(snapshot.EnabledAnalyzers)
 	}
-	scan, err := s.db.CreateScanWithFiles(ctx, core.Scan{WorkspaceID: work.ID, Profile: profile, State: "queued", CandidateFileCount: len(files), SelectedFileCount: snapshot.SelectedFileCount, Snapshot: snapshot}, files)
+	scan, err := s.db.CreateScanWithFiles(ctx, core.Scan{WorkspaceID: work.ID, Kind: policy.kindOrFull(), Profile: profile, State: "queued", CandidateFileCount: len(files), SelectedFileCount: snapshot.SelectedFileCount, Snapshot: snapshot}, files)
 	if err != nil {
 		if !atCapacity {
 			s.mu.Lock()
@@ -159,11 +165,11 @@ func (s *Service) start(ctx context.Context, work core.Workspace, profile string
 		}
 		return core.Scan{}, err
 	}
-	deselect := s.selectionDeselected(ctx, work.ID)
+	deselect := s.selectionDeselectedWithPolicy(ctx, work.ID, policy)
 	runCtx, cancel := context.WithCancel(context.Background())
 	if atCapacity {
 		s.mu.Lock()
-		entry := queuedScan{scan: scan, work: work, files: files, opts: opts, deselect: deselect, ctx: runCtx}
+		entry := queuedScan{scan: scan, work: work, files: files, opts: opts, policy: policy, deselect: deselect, ctx: runCtx}
 		s.queue = append(s.queue, entry)
 		// Cancel and Shutdown find queued scans through cancels[] like any
 		// other: the wrapper cancels the stored ctx and drops the entry.
@@ -188,7 +194,7 @@ func (s *Service) start(ctx context.Context, work core.Workspace, profile string
 	if closing {
 		cancel()
 	}
-	go s.run(runCtx, scan, work, files, opts, deselect)
+	go s.run(runCtx, scan, work, files, opts, policy, deselect)
 	return scan, nil
 }
 
@@ -241,7 +247,7 @@ func (s *Service) drainQueue() {
 		// run keeps entry.ctx: the cancels wrapper still in place cancels the
 		// context run actually uses, so a Cancel landing between pop and launch
 		// cannot be lost to a discarded context.
-		go s.run(entry.ctx, entry.scan, entry.work, entry.files, entry.opts, entry.deselect)
+		go s.run(entry.ctx, entry.scan, entry.work, entry.files, entry.opts, entry.policy, entry.deselect)
 		return
 	}
 }
@@ -250,6 +256,13 @@ func (s *Service) drainQueue() {
 // dependencyInputs come from the discovery walk (start's caller passes them;
 // direct start callers without a discovery result keep them nil).
 func (s *Service) snapshot(ctx context.Context, work core.Workspace, profile string, files []core.FileEntry, excludes []string, skipCounts map[string]int, dependencyInputs []string) *core.ScanSnapshot {
+	return s.snapshotWithPolicy(ctx, work, profile, files, excludes, skipCounts, dependencyInputs, ScanPolicy{})
+}
+
+// snapshotWithPolicy is snapshot with C2 policy overlays. The zero policy
+// path is byte-for-byte the historical behavior; RootOverride has already
+// been applied to the in-memory workspace by the caller.
+func (s *Service) snapshotWithPolicy(ctx context.Context, work core.Workspace, profile string, files []core.FileEntry, excludes []string, skipCounts map[string]int, dependencyInputs []string, policy ScanPolicy) *core.ScanSnapshot {
 	languages := map[string]int{}
 	selectedFiles := make([]string, 0, len(files))
 	for _, file := range files {
@@ -271,12 +284,13 @@ func (s *Service) snapshot(ctx context.Context, work core.Workspace, profile str
 	}
 	analyzerIDs := make([]string, 0)
 	analyzerVersions := map[string]string{}
+	excludedAnalyzers := policy.excludedAnalyzerIDs()
 	for _, adapter := range s.registry.All() {
 		// The snapshot's enabled set is the expected coverage for THIS scan:
 		// profile-gated analyzers are recorded as expected only when the tier
 		// includes them, so a later audit can compare expected against
 		// succeeded analyzers instead of against the whole registry.
-		if analyzers.ProfileAllows(profile, adapter.ID()) && !analyzers.RequiresTarget(adapter.ID()) {
+		if analyzers.ProfileAllows(profile, adapter.ID()) && !analyzers.RequiresTarget(adapter.ID()) && !excludedAnalyzers[adapter.ID()] {
 			analyzerIDs = append(analyzerIDs, adapter.ID())
 		}
 		analyzerVersions[adapter.ID()] = adapter.Check(ctx, analyzers.ToolEnvironment{ToolsDir: s.toolsDir}).Version
@@ -288,6 +302,9 @@ func (s *Service) snapshot(ctx context.Context, work core.Workspace, profile str
 	work.TrustRepoAnalyzerConfig = false
 	if current, err := s.db.Workspace(ctx, work.ID); err == nil {
 		work.TrustRepoAnalyzerConfig = current.TrustRepoAnalyzerConfig
+	}
+	if policy.ForceUntrusted {
+		work.TrustRepoAnalyzerConfig = false
 	}
 	repoConfigs := repoAnalyzerConfigs(work.RootPath, files)
 	trustDigest := ""
@@ -314,6 +331,7 @@ func (s *Service) snapshot(ctx context.Context, work core.Workspace, profile str
 		DependencyDigest:        dependencyDigest(dependencyInputs),
 		ConfigDigest:            configDigest(rules, excludes, overrides, work.TrustRepoAnalyzerConfig, trustDigest),
 		TrustRepoAnalyzerConfig: work.TrustRepoAnalyzerConfig,
+		Untrusted:               policy.ForceUntrusted,
 		RepoAnalyzerConfigs:     repoConfigs,
 		DiscoveryPolicyVersion:  discovery.PolicyVersion,
 		FingerprintVersion:      analyzers.FingerprintVersion,
@@ -422,7 +440,7 @@ func scrubEventValue(value any) any {
 		return value
 	}
 }
-func (s *Service) run(ctx context.Context, scan core.Scan, work core.Workspace, files []core.FileEntry, opts ScanOptions, deselect func(string) bool) {
+func (s *Service) run(ctx context.Context, scan core.Scan, work core.Workspace, files []core.FileEntry, opts ScanOptions, policy ScanPolicy, deselect func(string) bool) {
 	defer s.runs.Done()
 	defer func() {
 		s.mu.Lock()
@@ -457,7 +475,7 @@ func (s *Service) run(ctx context.Context, scan core.Scan, work core.Workspace, 
 	// (lockfiles are smart-skipped as artifacts). Only a workspace with
 	// neither source files nor dependency inputs is truly unscannable -
 	// unless the scan names a DAST target, which needs no files at all.
-	if len(absoluteFiles) == 0 && len(scanDependencyInputs(scan)) == 0 && scanTargetURL(scan) == "" {
+	if len(absoluteFiles) == 0 && len(scanDependencyInputs(scan)) == 0 && scanTargetURL(scan) == "" && !policy.AllowEmpty {
 		s.failScan(scan.ID, "No supported source files were selected.")
 		return
 	}
@@ -488,26 +506,22 @@ func (s *Service) run(ctx context.Context, scan core.Scan, work core.Workspace, 
 			routing = scanRouting{files: incremental.changedByLanguage, full: filesByLanguage, incremental: true, anyChange: incremental.changedCount > 0}
 		}
 	}
-	// Analyzers run with at most jobs runs in flight. Callers that do not set
-	// ScanOptions.Jobs get DefaultAnalyzerJobs; an explicit jobs=1 preserves
-	// the original one-at-a-time model. Both drivers share the same
-	// per-analyzer pipeline in executeAnalyzer, so events, persistence, and
-	// error summaries are identical either way.
-	counters := newScanCounters()
-	jobs := opts.Jobs
-	if jobs < 1 {
-		jobs = DefaultAnalyzerJobs
-	}
-	if jobs > 1 {
-		// A recovered worker panic fails the scan exactly like the run-level
-		// recover below does for sequential scans.
-		if panicValue := s.runAnalyzersBounded(ctx, scan, work, languages, routing, counters, jobs, deselect); panicValue != "" {
-			s.failScan(scan.ID, fmt.Sprintf("Internal scan error: %v", panicValue))
-			return
-		}
-	} else if !s.runAnalyzersSequential(ctx, scan, work, languages, routing, counters, deselect) {
+	// The analyzer phase itself lives in executePolicy. The full-scan
+	// lifecycle passes its prepared routing in and keeps ownership of hashing,
+	// reports, completion, retention, and terminal events.
+	execution := s.executePolicy(ctx, scan, policy, policyExecutionConfig{work: work, files: files, languages: languages, routing: routing, jobs: opts.Jobs, deselect: deselect})
+	if execution.err != nil {
+		s.failScan(scan.ID, scrubCredentialText(execution.err.Error()))
 		return
 	}
+	if execution.panicValue != "" {
+		s.failScan(scan.ID, fmt.Sprintf("Internal scan error: %v", execution.panicValue))
+		return
+	}
+	if execution.cancelled {
+		return
+	}
+	counters := execution.counters
 	// Copy the previous scan's findings for unchanged files into this scan
 	// before totals, the report, and the comparison are computed, so an
 	// incremental scan is indistinguishable from a full one downstream. The

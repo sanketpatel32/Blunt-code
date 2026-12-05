@@ -68,6 +68,7 @@ type scanCounters struct {
 	warned       atomic.Int64
 	mu           sync.Mutex
 	succeededIDs map[string]bool
+	unevaluated  map[string][]string
 }
 
 // NotInstalledDetail is the analyzer error recorded when a tool is missing and
@@ -75,7 +76,7 @@ type scanCounters struct {
 const NotInstalledDetail = "Not installed on this computer. Set it up from Tools."
 
 func newScanCounters() *scanCounters {
-	return &scanCounters{succeededIDs: map[string]bool{}}
+	return &scanCounters{succeededIDs: map[string]bool{}, unevaluated: map[string][]string{}}
 }
 
 func (c *scanCounters) markSucceeded(analyzerID string) {
@@ -85,6 +86,24 @@ func (c *scanCounters) markSucceeded(analyzerID string) {
 	c.mu.Unlock()
 }
 func (c *scanCounters) markFailed() { c.failed.Add(1) }
+
+// recordUnevaluated stores the analyzer inputs whose output was lost to a
+// degraded parse batch. executePolicy subtracts them from evaluated coverage;
+// the scan-level warning count continues to describe the degradation.
+func (c *scanCounters) recordUnevaluated(analyzerID string, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	c.mu.Lock()
+	c.unevaluated[analyzerID] = append(c.unevaluated[analyzerID], paths...)
+	c.mu.Unlock()
+}
+
+func (c *scanCounters) unevaluatedPaths(analyzerID string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.unevaluated[analyzerID]...)
+}
 
 // markWarned records a run that completed with degraded coverage (unparseable
 // output batches). The scan must end completed_with_warnings — zero findings
@@ -258,7 +277,7 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 		s.emit(scan.ID, "analyzer.failed", map[string]any{"analyzer_id": adapter.ID(), "error": errorText})
 		return analyzerFailed
 	}
-	plan, err := adapter.Plan(ctx, analyzers.ScanRequest{WorkspaceID: work.ID, ScanID: scan.ID, WorkspaceRoot: work.RootPath, Files: adapterFiles, Languages: languages, Profile: scan.Profile, DependencyInputs: scanDependencyInputs(scan), TrustRepoConfig: scan.Snapshot != nil && scan.Snapshot.TrustRepoAnalyzerConfig, TargetURL: targetURL})
+	plan, err := adapter.Plan(ctx, analyzers.ScanRequest{WorkspaceID: work.ID, ScanID: scan.ID, WorkspaceRoot: work.RootPath, Files: adapterFiles, Languages: languages, Profile: scan.Profile, DependencyInputs: scanDependencyInputs(scan), TrustRepoConfig: scan.Snapshot != nil && scan.Snapshot.TrustRepoAnalyzerConfig, Untrusted: scan.Snapshot != nil && scan.Snapshot.Untrusted, TargetURL: targetURL})
 	if err != nil {
 		errorText := scrubCredentialText(err.Error())
 		s.recordFailedRun(scan.ID, database.AnalyzerRunInput{AnalyzerID: adapter.ID(), Version: status.Version, State: "failed", StartedAt: started, FinishedAt: time.Now(), Error: errorText})
@@ -312,6 +331,7 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 				counters.markSucceeded(adapter.ID())
 				if len(result.Warnings) > 0 {
 					counters.markWarned()
+					counters.recordUnevaluated(adapter.ID(), batchParseFailureFiles(plan, result.Warnings))
 				}
 				event := map[string]any{"analyzer_id": adapter.ID(), "findings": len(findings), "severities": severityCounts(findings)}
 				if len(result.Warnings) > 0 {
@@ -335,8 +355,8 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 // observed between runs or right after a run stops the whole scan. It returns
 // false when the scan was cancelled; the scan is already marked cancelled, so
 // the caller must stop without writing a report.
-func (s *Service) runAnalyzersSequential(ctx context.Context, scan core.Scan, work core.Workspace, languages []analyzers.Language, routing scanRouting, counters *scanCounters, deselect func(string) bool) bool {
-	for _, adapter := range s.registry.All() {
+func (s *Service) runAnalyzersSequential(ctx context.Context, scan core.Scan, work core.Workspace, languages []analyzers.Language, routing scanRouting, adapters []analyzers.Analyzer, counters *scanCounters, deselect func(string) bool) bool {
+	for _, adapter := range adapters {
 		if ctx.Err() != nil {
 			s.finishCancelled(scan.ID)
 			return false
@@ -355,14 +375,14 @@ func (s *Service) runAnalyzersSequential(ctx context.Context, scan core.Scan, wo
 // contexts and skip persisting their results. The return value is the message
 // of a recovered adapter panic (empty when none panicked): the caller fails
 // the scan with it, mirroring what run()'s recover does for sequential scans.
-func (s *Service) runAnalyzersBounded(ctx context.Context, scan core.Scan, work core.Workspace, languages []analyzers.Language, routing scanRouting, counters *scanCounters, jobs int, deselect func(string) bool) string {
+func (s *Service) runAnalyzersBounded(ctx context.Context, scan core.Scan, work core.Workspace, languages []analyzers.Language, routing scanRouting, adapters []analyzers.Analyzer, counters *scanCounters, jobs int, deselect func(string) bool) string {
 	sem := make(chan struct{}, jobs)
 	var wg sync.WaitGroup
 	// Every panic is recorded with its analyzer id — a shared atomic.Value
 	// silently kept only the LAST panic when two adapters crashed.
 	var panicsMu sync.Mutex
 	var panics []string
-	for _, adapter := range s.registry.All() {
+	for _, adapter := range adapters {
 		adapter := adapter
 		wg.Add(1)
 		go func() {
@@ -390,6 +410,123 @@ func (s *Service) runAnalyzersBounded(ctx context.Context, scan core.Scan, work 
 	panicsMu.Lock()
 	defer panicsMu.Unlock()
 	return strings.Join(panics, "; ")
+}
+
+// policyExecutionConfig carries the already prepared routing of the full-scan
+// lifecycle into executePolicy. Policy callers may omit it; executePolicy
+// then reconstructs a non-incremental, default-jobs routing from the scan's
+// immutable manifest.
+type policyExecutionConfig struct {
+	work      core.Workspace
+	files     []core.FileEntry
+	languages []analyzers.Language
+	routing   scanRouting
+	jobs      int
+	deselect  func(string) bool
+}
+
+type policyExecution struct {
+	counters   *scanCounters
+	panicValue string
+	cancelled  bool
+	coverage   []AnalyzerCoverage
+	err        error
+}
+
+func policyAnalyzerList(all []analyzers.Analyzer, policy ScanPolicy) []analyzers.Analyzer {
+	excluded := policy.excludedAnalyzerIDs()
+	out := make([]analyzers.Analyzer, 0, len(all))
+	for _, adapter := range all {
+		if !excluded[adapter.ID()] {
+			out = append(out, adapter)
+		}
+	}
+	return out
+}
+
+// executePolicy is the synchronous analyzer phase of a scan. It persists
+// analyzer runs/results and returns their coverage, but deliberately performs
+// none of the full-scan completion stages: no report, no CompleteScan, no file
+// hashes, no pruning, and no completion event.
+func (s *Service) executePolicy(ctx context.Context, scan core.Scan, policy ScanPolicy, configs ...policyExecutionConfig) policyExecution {
+	cfg := policyExecutionConfig{}
+	if len(configs) > 0 {
+		cfg = configs[0]
+	} else {
+		work, err := s.db.Workspace(ctx, scan.WorkspaceID)
+		if err != nil {
+			return policyExecution{err: err}
+		}
+		cfg.work = policyWorkspace(work, policy)
+		cfg.files, err = s.db.ScanFiles(ctx, scan.ID)
+		if err != nil {
+			return policyExecution{err: err}
+		}
+		var absoluteFiles []string
+		var filesByLanguage map[analyzers.Language][]string
+		cfg.languages, absoluteFiles, filesByLanguage = scanInputs(cfg.work.RootPath, cfg.files)
+		if len(absoluteFiles) == 0 && len(scanDependencyInputs(scan)) == 0 && scanTargetURL(scan) == "" && !policy.AllowEmpty {
+			return policyExecution{err: fmt.Errorf("no supported source files were selected")}
+		}
+		cfg.routing = fullRouting(filesByLanguage)
+		cfg.deselect = s.selectionDeselectedWithPolicy(ctx, scan.WorkspaceID, policy)
+	}
+	jobs := cfg.jobs
+	if jobs < 1 {
+		jobs = DefaultAnalyzerJobs
+	}
+	adapters := policyAnalyzerList(s.registry.All(), policy)
+	counters := newScanCounters()
+	execution := policyExecution{counters: counters}
+	if jobs > 1 {
+		execution.panicValue = s.runAnalyzersBounded(ctx, scan, cfg.work, cfg.languages, cfg.routing, adapters, counters, jobs, cfg.deselect)
+	} else {
+		execution.cancelled = !s.runAnalyzersSequential(ctx, scan, cfg.work, cfg.languages, cfg.routing, adapters, counters, cfg.deselect)
+	}
+	execution.coverage = s.policyCoverage(ctx, scan, cfg.work, cfg.routing, adapters, counters)
+	return execution
+}
+
+func (s *Service) policyCoverage(ctx context.Context, scan core.Scan, work core.Workspace, routing scanRouting, adapters []analyzers.Analyzer, counters *scanCounters) []AnalyzerCoverage {
+	runs, err := s.db.AnalyzerRuns(ctx, scan.ID)
+	if err != nil {
+		runs = nil
+	}
+	byID := map[string]int{}
+	for i := range runs {
+		byID[runs[i].AnalyzerID] = i
+	}
+	out := make([]AnalyzerCoverage, 0, len(adapters))
+	for _, adapter := range adapters {
+		adapterFiles := filesForLanguages(routing.forAnalyzer(adapter.ID()), adapter.SupportedLanguages()...)
+		applicable := false
+		if !analyzers.ProfileAllows(scan.Profile, adapter.ID()) {
+			// Profile-gated analyzers are outside this scan's expected
+			// coverage, not unrouted-on-input coverage.
+			applicable = false
+		} else if analyzers.RequiresTarget(adapter.ID()) {
+			applicable = scanTargetURL(scan) != ""
+		} else {
+			applicable = len(adapterFiles) > 0 || (analyzers.TakesDependencyInputs(adapter.ID()) && len(scanDependencyInputs(scan)) > 0)
+		}
+		coverage := AnalyzerCoverage{AnalyzerID: adapter.ID(), Applicable: applicable, Outcome: "skipped"}
+		if applicable {
+			coverage.Outcome = "failed"
+			if index, ok := byID[adapter.ID()]; ok {
+				coverage.Outcome = runs[index].State
+				if runs[index].State == "succeeded" && runs[index].WarningCount > 0 {
+					coverage.Outcome = "warned"
+				}
+			}
+			if coverage.Outcome == "succeeded" || coverage.Outcome == "warned" {
+				paths := candidateEvaluatedPaths(adapter, scan, work, routing, adapterFiles)
+				paths = refineEvaluatedPaths(adapter.ID(), paths, counters.unevaluatedPaths(adapter.ID()))
+				coverage.EvaluatedPaths = relativeEvaluatedPaths(work.RootPath, paths)
+			}
+		}
+		out = append(out, coverage)
+	}
+	return out
 }
 
 // recordFailedRun persists a failed analyzer run. The run is counted as failed
