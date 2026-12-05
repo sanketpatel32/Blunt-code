@@ -93,6 +93,9 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 	if req.Profile != analyzers.ProfileDeep && req.Profile != analyzers.ProfilePentest {
 		return analyzers.AnalyzerPlan{}, fmt.Errorf("trivy does not apply")
 	}
+	if req.Untrusted {
+		return analyzers.AnalyzerPlan{}, fmt.Errorf("%s", analyzers.UntrustedTrivyNotChecked)
+	}
 	// The orchestrator already narrows req.Files by SupportedLanguages, but
 	// the adapter filters again (the ruff convention) so no caller can start
 	// a whole-workspace trivy sweep over a selection it does not belong to.

@@ -291,7 +291,11 @@ func (s *Service) snapshotWithPolicy(ctx context.Context, work core.Workspace, p
 		// profile-gated analyzers are recorded as expected only when the tier
 		// includes them, so a later audit can compare expected against
 		// succeeded analyzers instead of against the whole registry.
-		if analyzers.ProfileAllows(profile, adapter.ID()) && !analyzers.RequiresTarget(adapter.ID()) && !excludedAnalyzers[adapter.ID()] {
+		_, untrustedExcluded := analyzers.UntrustedExclusion(adapter.ID())
+		if untrustedExcluded {
+			untrustedExcluded = policy.ForceUntrusted
+		}
+		if analyzers.ProfileAllows(profile, adapter.ID()) && !analyzers.RequiresTarget(adapter.ID()) && !excludedAnalyzers[adapter.ID()] && !untrustedExcluded {
 			analyzerIDs = append(analyzerIDs, adapter.ID())
 		}
 		analyzerVersions[adapter.ID()] = adapter.Check(ctx, analyzers.ToolEnvironment{ToolsDir: s.toolsDir}).Version

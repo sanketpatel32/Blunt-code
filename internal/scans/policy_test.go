@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -435,5 +436,38 @@ func TestPolicyCoverageDistinguishesUnroutedAndEvaluated(t *testing.T) {
 	jsCoverage, ok := byID["biome"]
 	if !ok || jsCoverage.Applicable || jsCoverage.Outcome != "skipped" || len(jsCoverage.EvaluatedPaths) != 0 {
 		t.Fatalf("unrouted biome coverage = %#v present=%v", jsCoverage, ok)
+	}
+}
+
+func TestForceUntrustedExcludesTrivyAndSurfacesIaCNotChecked(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "main.tf"), []byte("resource \"aws_s3_bucket\" \"fixture\" {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	adapter := &policyCaptureAnalyzer{id: "container-trivy", langs: []analyzers.Language{analyzers.LanguageTerraform}}
+	fixture := newScanFixtureWithRoot(t, root, adapter)
+	policy := ScanPolicy{ForceUntrusted: true}
+	scan, _, _, _, err := fixture.service.preparePolicyScan(context.Background(), fixture.work, "deep", nil, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(scan.Snapshot.EnabledAnalyzers, adapter.ID()) {
+		t.Fatalf("untrusted snapshot still expects trivy: %v", scan.Snapshot.EnabledAnalyzers)
+	}
+	execution := fixture.service.executePolicy(context.Background(), scan, policy)
+	if execution.err != nil {
+		t.Fatal(execution.err)
+	}
+	if len(adapter.requests()) != 0 {
+		t.Fatal("untrusted trivy adapter was planned or executed")
+	}
+	var coverage *AnalyzerCoverage
+	for i := range execution.coverage {
+		if execution.coverage[i].AnalyzerID == adapter.ID() {
+			coverage = &execution.coverage[i]
+		}
+	}
+	if coverage == nil || !coverage.Applicable || coverage.Outcome != "skipped" || !coverage.Excluded || !strings.Contains(coverage.Detail, "IaC not checked in untrusted mode") {
+		t.Fatalf("untrusted trivy coverage = %#v", coverage)
 	}
 }
