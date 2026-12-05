@@ -180,12 +180,28 @@ pr: { profile: quick, block_on: critical, comment: off }
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved := ResolvePRScan(cfg, ScanOverrides{}, WorkspaceSettings{Profile: analyzers.ProfileDeep})
+	resolved, err := ResolvePRScan(cfg, ScanOverrides{}, WorkspaceSettings{Profile: analyzers.ProfileDeep})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if resolved.Profile != analyzers.ProfileQuick || resolved.Comment != CommentOff || !resolved.Gate.FailOn.Matches(analyzers.SeverityCritical) {
 		t.Fatalf("pr settings = %+v", resolved)
 	}
-	defaults := ResolvePRScan(nil, ScanOverrides{}, WorkspaceSettings{})
+	defaults, err := ResolvePRScan(nil, ScanOverrides{}, WorkspaceSettings{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if defaults.Profile != analyzers.ProfileStandard || defaults.Comment != CommentSummary || !defaults.Gate.FailOn.Matches(analyzers.SeverityHigh) {
 		t.Fatalf("pr defaults = %+v", defaults)
+	}
+	if _, err := ResolvePRScan(nil, ScanOverrides{Profile: analyzers.ProfilePentest, ProfileSet: true}, WorkspaceSettings{}); err == nil {
+		t.Fatal("explicit pentest PR profile accepted")
+	}
+	inherited, _, err := Parse([]byte("version: 1\nprofile: pentest\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolvePRScan(inherited, ScanOverrides{}, WorkspaceSettings{}); err == nil {
+		t.Fatal("inherited pentest PR profile accepted")
 	}
 }

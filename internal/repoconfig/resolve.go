@@ -1,6 +1,7 @@
 package repoconfig
 
 import (
+	"fmt"
 	"path/filepath"
 
 	"bluntcode/internal/analyzers"
@@ -89,7 +90,7 @@ type PRScanSettings struct {
 // ResolvePRScan resolves the PR-specific profile and block rule. The general
 // profile and gate.fail_on keys are the fallback layer; pr.profile and
 // pr.block_on narrow them for PR scans, then an explicit request input wins.
-func ResolvePRScan(cfg *Config, overrides ScanOverrides, workspace WorkspaceSettings) PRScanSettings {
+func ResolvePRScan(cfg *Config, overrides ScanOverrides, workspace WorkspaceSettings) (PRScanSettings, error) {
 	profile := ""
 	profileSet := false
 	if cfg != nil && cfg.PR.ProfileSet {
@@ -114,7 +115,15 @@ func ResolvePRScan(cfg *Config, overrides ScanOverrides, workspace WorkspaceSett
 	if !overrides.Gate.FailOn.Empty() {
 		settings.Gate.FailOn = overrides.Gate.FailOn
 	}
-	return settings
+	if overrides.ProfileSet {
+		if _, err := analyzers.ParseProfile(overrides.Profile); err != nil {
+			return PRScanSettings{}, err
+		}
+	}
+	if settings.Profile == analyzers.ProfilePentest {
+		return PRScanSettings{}, fmt.Errorf("pentest is refused for PR scans")
+	}
+	return settings, nil
 }
 
 func resolveProfile(cfg *Config, specificProfile string, specificSet bool, overrides ScanOverrides, workspace WorkspaceSettings) string {
