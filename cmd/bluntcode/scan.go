@@ -117,13 +117,11 @@ type scanConfig struct {
 	diff string
 	head string
 	// gate is the CI fail-gate assembled from --fail-on and --max-findings;
-	// the zero value keeps the historical gate-free exit codes. The Set flags
-	// preserve whether each piece was explicit so repo config can fill only
-	// the pieces the user did not type.
-	gate           scans.GateConfig
-	failOnSet      bool
-	maxFindingsSet bool
-	baselineSet    bool
+	// the zero value keeps the historical gate-free exit codes. Valid gate
+	// inputs are never zero, so resolution can tell omission from input while
+	// still layering the two pieces independently.
+	gate        scans.GateConfig
+	baselineSet bool
 }
 
 // parseScanFlags parses and validates the scan command line. Parse and
@@ -290,14 +288,12 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 			return usageError(specErr.Error())
 		}
 		cfg.gate.FailOn = spec
-		cfg.failOnSet = true
 	}
 	if explicit["max-findings"] {
 		if *maxFindings <= 0 {
 			return usageError("max-findings must be a positive integer")
 		}
 		cfg.gate.MaxFindings = *maxFindings
-		cfg.maxFindingsSet = true
 	}
 	if explicit["jobs"] && cfg.jobs <= 0 {
 		return usageError("jobs must be a positive integer")

@@ -42,7 +42,7 @@ func TestApplyScanRepoConfigWiresPrecedenceAndWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	explicit := scanConfig{profile: analyzers.ProfileStandard, profileSet: true, baseline: `typed.sarif`, baselineSet: true, gate: scans.GateConfig{FailOn: failOn}, failOnSet: true}
+	explicit := scanConfig{profile: analyzers.ProfileStandard, profileSet: true, baseline: `typed.sarif`, baselineSet: true, gate: scans.GateConfig{FailOn: failOn}}
 	cfg, err = applyScanRepoConfig(explicit, root, analyzers.ProfileDeep, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("apply explicit: %v", err)
