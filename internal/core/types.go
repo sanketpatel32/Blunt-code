@@ -82,6 +82,7 @@ type Scan struct {
 	BaseScanID         string      `json:"base_scan_id,omitempty"`
 	DiffKey            string      `json:"diff_key,omitempty"`
 	HeadSHA            string      `json:"head_sha,omitempty"`
+	HeadSource         string      `json:"head_source,omitempty"`
 	BaseSHA            string      `json:"base_sha,omitempty"`
 	DiffSource         string      `json:"diff_source,omitempty"`
 	DiffVerdict        string      `json:"diff_verdict,omitempty"`
