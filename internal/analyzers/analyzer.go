@@ -263,6 +263,18 @@ const (
 	ProfilePentest  = "pentest"
 )
 
+// ParseProfile validates one explicitly supplied scan tier. Empty is not an
+// explicit profile: orchestration layers apply their own default first, while
+// ProfileAllows keeps its historical empty-means-standard rule.
+func ParseProfile(profile string) (string, error) {
+	switch profile {
+	case ProfileQuick, ProfileStandard, ProfileDeep, ProfilePentest:
+		return profile, nil
+	default:
+		return "", fmt.Errorf("profile must be quick, standard, deep, or pentest")
+	}
+}
+
 type ScanRequest struct {
 	WorkspaceRoot string
 	Files         []string // absolute selected paths; adapter must never shell-concatenate them
