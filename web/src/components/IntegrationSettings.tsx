@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { KeyRound } from 'lucide-react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import type { IntegrationHost, IntegrationStatus } from '../types';
 import type { Notice } from '../lib/notice';
 import { message } from '../lib/notice';
@@ -82,6 +82,7 @@ function IntegrationCard({ meta, view, workspaceID, notify, onChanged }: {
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState<'add' | 'test' | 'remove' | null>(null);
   const [formError, setFormError] = useState('');
+  const [formErrorField, setFormErrorField] = useState('');
   const [actionMessage, setActionMessage] = useState('');
   const tokenID = `${meta.host}-token`;
   const emailID = `${meta.host}-email`;
@@ -92,6 +93,7 @@ function IntegrationCard({ meta, view, workspaceID, notify, onChanged }: {
     event.preventDefault();
     setBusy('add');
     setFormError('');
+    setFormErrorField('');
     setActionMessage('');
     try {
       await api.saveIntegrationToken(meta.host, {
@@ -109,6 +111,7 @@ function IntegrationCard({ meta, view, workspaceID, notify, onChanged }: {
       onChanged();
     } catch (error) {
       setFormError(message(error));
+      setFormErrorField(error instanceof ApiError ? error.field ?? (error.code.includes('CREDENTIAL') ? 'token' : '') : '');
     } finally {
       setBusy(null);
     }
@@ -175,7 +178,7 @@ function IntegrationCard({ meta, view, workspaceID, notify, onChanged }: {
         </dl>
         {view.message && <p className="integration-message">{view.message}</p>}
         <div className="integration-actions">
-          <Button type="button" variant="outline" size="sm" aria-label={editing ? `Close ${meta.label} token form` : `Add ${meta.label} token`} aria-expanded={editing} aria-controls={`${meta.host}-form`} disabled={busy !== null} onClick={() => { setEditing((open) => !open); setFormError(''); }}>
+          <Button type="button" variant="outline" size="sm" aria-label={editing ? `Close ${meta.label} token form` : `Add ${meta.label} token`} aria-expanded={editing} aria-controls={`${meta.host}-form`} disabled={busy !== null} onClick={() => { setEditing((open) => !open); setFormError(''); setFormErrorField(''); }}>
             {editing ? 'Close' : 'Add'}
           </Button>
           <Button type="button" variant="outline" size="sm" aria-label={`Test ${meta.label} connection`} disabled={busy !== null || !view.connected} onClick={() => void testConnection()}>
@@ -198,7 +201,7 @@ function IntegrationCard({ meta, view, workspaceID, notify, onChanged }: {
                 autoComplete="off"
                 value={token}
                 aria-describedby={formError ? `${tokenHintID} ${errorID}` : tokenHintID}
-                aria-invalid={formError ? true : undefined}
+                aria-invalid={formErrorField === 'token' ? true : undefined}
                 onChange={(event) => setToken(event.target.value)}
               />
             </div>
@@ -211,7 +214,8 @@ function IntegrationCard({ meta, view, workspaceID, notify, onChanged }: {
                   type="email"
                   autoComplete="email"
                   value={email}
-                  aria-describedby={`${emailID}-hint`}
+                  aria-describedby={formErrorField === 'email' ? `${emailID}-hint ${errorID}` : `${emailID}-hint`}
+                  aria-invalid={formErrorField === 'email' ? true : undefined}
                   onChange={(event) => setEmail(event.target.value)}
                 />
               </div>
@@ -219,7 +223,7 @@ function IntegrationCard({ meta, view, workspaceID, notify, onChanged }: {
             {formError && <p className="integration-error" id={errorID} role="alert">{formError}</p>}
             <div className="integration-form-actions">
               <Button type="submit" size="sm" disabled={busy !== null}>{busy === 'add' ? 'Validating…' : 'Save token'}</Button>
-              <Button type="button" variant="ghost" size="sm" disabled={busy !== null} onClick={() => { setEditing(false); setFormError(''); setToken(''); setEmail(''); }}>
+              <Button type="button" variant="ghost" size="sm" disabled={busy !== null} onClick={() => { setEditing(false); setFormError(''); setFormErrorField(''); setToken(''); setEmail(''); }}>
                 Cancel
               </Button>
             </div>

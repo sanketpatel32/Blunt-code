@@ -4,7 +4,7 @@ import type { AnalyzerStatus, ScanPlan, CompareResult, FindingPage, FindingsQuer
 const PREFIX = '/api/v1';
 
 export class ApiError extends Error {
-  constructor(public readonly code: string, message: string, public readonly status?: number, /** Optional machine-readable payload from the error envelope, e.g. the active scan id on 409 SCAN_ALREADY_ACTIVE. */ public readonly details?: Record<string, unknown>) {
+  constructor(public readonly code: string, message: string, public readonly status?: number, /** Optional machine-readable payload from the error envelope, e.g. the active scan id on 409 SCAN_ALREADY_ACTIVE. */ public readonly details?: Record<string, unknown>, /** Optional request field the server associated with a form error. */ public readonly field?: string) {
     super(message);
   }
 }
@@ -32,8 +32,8 @@ async function requestWithStatus<T>(path: string, init?: RequestInit): Promise<{
       headers: { Accept: 'application/json', ...authHeaders(), ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
     });
     if (!response.ok) {
-      const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; details?: Record<string, unknown> } } | null;
-      throw new ApiError(body?.error?.code ?? 'REQUEST_FAILED', body?.error?.message ?? `Request failed (${response.status})`, response.status, body?.error?.details);
+      const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; details?: Record<string, unknown>; field?: string } } | null;
+      throw new ApiError(body?.error?.code ?? 'REQUEST_FAILED', body?.error?.message ?? `Request failed (${response.status})`, response.status, body?.error?.details, body?.error?.field);
     }
     if (response.status === 204) return { data: undefined as T, status: response.status };
     // An empty 200/201/202 body is "no payload", not a JSON parse crash.
