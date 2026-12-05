@@ -10,14 +10,17 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"bluntcode/internal/process"
 )
 
 const (
-	syntheticToken  = "ghp_TESTTOKEN1234567890abcdef"
-	fakeGitEnvVar   = "BLUNTCODE_GITX_FAKE_GIT"
-	fakeGitObjectID = "0123456789abcdef0123456789abcdef01234567"
+	syntheticToken      = "ghp_TESTTOKEN1234567890abcdef"
+	fakeGitEnvVar       = "BLUNTCODE_GITX_FAKE_GIT"
+	fakeGitModeEnvVar   = "BLUNTCODE_GITX_FAKE_GIT_MODE"
+	fakeGitMarkerEnvVar = "BLUNTCODE_GITX_FAKE_GIT_MARKER"
+	fakeGitObjectID     = "0123456789abcdef0123456789abcdef01234567"
 )
 
 func init() {
@@ -40,9 +43,30 @@ func fakeGitMain() {
 		fmt.Printf("100644 blob %s\tsecret.txt\x00", fakeGitObjectID)
 		os.Exit(0)
 	case "cat-file":
-		fmt.Printf("%s blob 4\nabcd\n", fakeGitObjectID)
-		fmt.Fprintf(os.Stderr, "fatal: authentication failed\nAuthorization: Bearer %s\n", syntheticToken)
-		os.Exit(128)
+		switch os.Getenv(fakeGitModeEnvVar) {
+		case "success":
+			fmt.Printf("%s blob 4\nabcd\n", fakeGitObjectID)
+			os.Exit(0)
+		case "malformed-header":
+			fmt.Print("not-a-cat-file-header\n")
+			os.Exit(0)
+		case "truncated-blob":
+			fmt.Printf("%s blob 4\nab", fakeGitObjectID)
+			os.Exit(0)
+		case "early-auth-failure":
+			fmt.Fprintf(os.Stderr, "fatal: authentication failed\nAuthorization: Bearer %s\n", syntheticToken)
+			os.Exit(128)
+		case "hang":
+			if marker := os.Getenv(fakeGitMarkerEnvVar); marker != "" {
+				_ = os.WriteFile(marker, []byte("started\n"), 0o600)
+			}
+			time.Sleep(time.Minute)
+			os.Exit(0)
+		default:
+			fmt.Printf("%s blob 4\nabcd\n", fakeGitObjectID)
+			fmt.Fprintf(os.Stderr, "fatal: authentication failed\nAuthorization: Bearer %s\n", syntheticToken)
+			os.Exit(128)
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "unexpected fake git invocation: %v\n", os.Args[1:])
 		os.Exit(2)
@@ -202,6 +226,132 @@ func TestMaterializeRedactsCatFileProcessDiagnostic(t *testing.T) {
 	}
 	if !strings.Contains(text, "git cat-file") || !strings.Contains(text, "Authorization: Bearer ***") {
 		t.Fatalf("cat-file error lost context or redaction: %q", text)
+	}
+}
+
+func fakeCatFileMaterializeError(t *testing.T) error {
+	t.Helper()
+	source := strings.Repeat("0", 40)
+	_, err := Materialize(context.Background(), t.TempDir(), source, []string{"secret.txt"}, newDest(t), MaterializeOptions{})
+	if err == nil {
+		t.Fatal("Materialize with fake cat-file failure returned nil error")
+	}
+	return err
+}
+
+func assertNotCallerCancellation(t *testing.T, err error) {
+	t.Helper()
+	if errors.Is(err, context.Canceled) {
+		t.Fatalf("error was misclassified as caller cancellation: %v", err)
+	}
+}
+
+func waitForFakeGitMarker(t *testing.T, marker string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("fake cat-file did not write start marker %s", marker)
+}
+
+func TestCatFileFailureClassification(t *testing.T) {
+	installFakeGit(t)
+
+	t.Run("malformed stream keeps protocol error", func(t *testing.T) {
+		t.Setenv(fakeGitModeEnvVar, "malformed-header")
+		err := fakeCatFileMaterializeError(t)
+		assertNotCallerCancellation(t, err)
+		if !strings.Contains(err.Error(), "unexpected cat-file header") {
+			t.Fatalf("error = %q, want malformed cat-file protocol detail", err)
+		}
+	})
+
+	t.Run("truncated blob keeps stream error", func(t *testing.T) {
+		t.Setenv(fakeGitModeEnvVar, "truncated-blob")
+		err := fakeCatFileMaterializeError(t)
+		assertNotCallerCancellation(t, err)
+		if !strings.Contains(err.Error(), "write secret.txt") {
+			t.Fatalf("error = %q, want truncated blob write detail", err)
+		}
+	})
+
+	t.Run("output write failure keeps filesystem error", func(t *testing.T) {
+		t.Setenv(fakeGitModeEnvVar, "success")
+		dest := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dest, "secret.txt"), []byte("already here\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var result MaterializeResult
+		err := writeCatFileBatch(context.Background(), t.TempDir(), dest, []listedEntry{{Mode: "100644", OID: fakeGitObjectID, Path: "secret.txt"}}, &result)
+		if err == nil {
+			t.Fatal("writeCatFileBatch with an existing output returned nil error")
+		}
+		assertNotCallerCancellation(t, err)
+		if !strings.Contains(err.Error(), "create secret.txt") {
+			t.Fatalf("error = %q, want filesystem create detail", err)
+		}
+	})
+
+	t.Run("early process failure uses scrubbed stderr", func(t *testing.T) {
+		t.Setenv(fakeGitModeEnvVar, "early-auth-failure")
+		err := fakeCatFileMaterializeError(t)
+		assertNotCallerCancellation(t, err)
+		text := err.Error()
+		if strings.Contains(text, syntheticToken) {
+			t.Fatalf("synthetic token survived in early cat-file error %q", text)
+		}
+		if strings.Contains(text, "read cat-file header") {
+			t.Fatalf("early process failure was reported as a stream symptom: %q", text)
+		}
+		if !strings.Contains(text, "fatal: authentication failed") || !strings.Contains(text, "Authorization: Bearer ***") {
+			t.Fatalf("early process error lost actionable scrubbed stderr: %q", text)
+		}
+	})
+
+	t.Run("caller cancellation wins", func(t *testing.T) {
+		t.Setenv(fakeGitModeEnvVar, "hang")
+		marker := filepath.Join(t.TempDir(), "cat-file-started")
+		t.Setenv(fakeGitMarkerEnvVar, marker)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		repo := t.TempDir()
+		dest := newDest(t)
+		errCh := make(chan error, 1)
+		go func() {
+			source := strings.Repeat("0", 40)
+			_, err := Materialize(ctx, repo, source, []string{"secret.txt"}, dest, MaterializeOptions{})
+			errCh <- err
+		}()
+		waitForFakeGitMarker(t, marker)
+		cancel()
+		select {
+		case err := <-errCh:
+			if err == nil {
+				t.Fatal("Materialize with a canceled context returned nil error")
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("error = %v, want errors.Is(context.Canceled)", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("canceled cat-file did not finish promptly")
+		}
+	})
+}
+
+func TestCatFileProcessErrorOmitsTruncatedDiagnostic(t *testing.T) {
+	stderr := process.NewCappedBuffer(4)
+	_, _ = stderr.Write([]byte("fatal" + syntheticToken))
+	err := catFileProcessError(errors.New("exit status 128"), stderr)
+	text := err.Error()
+	if strings.Contains(text, syntheticToken) || strings.Contains(text, "fatal") {
+		t.Fatalf("truncated diagnostic leaked raw output: %q", text)
+	}
+	if !strings.Contains(text, "raw output omitted") {
+		t.Fatalf("truncated diagnostic omission notice missing: %q", text)
 	}
 }
 

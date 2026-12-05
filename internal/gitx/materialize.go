@@ -360,14 +360,16 @@ func writeCatFileBatch(ctx context.Context, repo, dest string, entries []listedE
 	if len(entries) == 0 {
 		return nil
 	}
-	timeoutCtx, cancel := context.WithTimeout(ctx, gitTimeout)
-	defer cancel()
+	timeoutCtx, stopTimeout := context.WithTimeout(ctx, gitTimeout)
+	defer stopTimeout()
+	processCtx, stopProcess := context.WithCancel(timeoutCtx)
+	defer stopProcess()
 	var input bytes.Buffer
 	for _, entry := range entries {
 		input.WriteString(entry.OID)
 		input.WriteByte('\n')
 	}
-	cmd := exec.CommandContext(timeoutCtx, "git", gitArgs(repo, "cat-file", "--batch")...)
+	cmd := exec.CommandContext(processCtx, "git", gitArgs(repo, "cat-file", "--batch")...)
 	cmd.Env = gitEnv()
 	cmd.Stdin = &input
 	stderr := process.NewCappedBuffer(1 << 20)
@@ -385,33 +387,48 @@ func writeCatFileBatch(ctx context.Context, repo, dest string, entries []listedE
 	for _, entry := range entries {
 		if err := consumeCatFileEntry(reader, dest, entry, result); err != nil {
 			consumeErr = err
-			cancel()
+			stopProcess()
 			break
 		}
 	}
 	waitErr := cmd.Wait()
-	if consumeErr != nil {
-		if err := timeoutCtx.Err(); err != nil {
-			return fmt.Errorf("git cat-file: %w", err)
-		}
-		return consumeErr
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("git cat-file: %w", err)
 	}
 	if err := timeoutCtx.Err(); err != nil {
 		return fmt.Errorf("git cat-file: %w", err)
 	}
 	if waitErr != nil {
-		message := ""
-		if stderr.Truncated() {
-			message = waitErr.Error() + " (diagnostic output exceeded its capture limit; raw output omitted)"
-		} else {
-			message = strings.TrimSpace(string(stderr.Bytes()))
-			if message == "" {
-				message = waitErr.Error()
-			}
+		processErr := catFileProcessError(waitErr, stderr)
+		if consumeErr == nil || (catFileStreamEndedEarly(consumeErr) && catFileHasDiagnostic(stderr)) {
+			return processErr
 		}
-		return fmt.Errorf("git cat-file: %s", redact.Credentials(message))
+	}
+	if consumeErr != nil {
+		return consumeErr
 	}
 	return nil
+}
+
+func catFileStreamEndedEarly(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+func catFileHasDiagnostic(stderr *process.CappedBuffer) bool {
+	return stderr.Truncated() || strings.TrimSpace(string(stderr.Bytes())) != ""
+}
+
+func catFileProcessError(waitErr error, stderr *process.CappedBuffer) error {
+	message := ""
+	if stderr.Truncated() {
+		message = waitErr.Error() + " (diagnostic output exceeded its capture limit; raw output omitted)"
+	} else {
+		message = strings.TrimSpace(string(stderr.Bytes()))
+		if message == "" {
+			message = waitErr.Error()
+		}
+	}
+	return fmt.Errorf("git cat-file: %s", redact.Credentials(message))
 }
 
 func consumeCatFileEntry(reader *bufio.Reader, dest string, entry listedEntry, result *MaterializeResult) error {
