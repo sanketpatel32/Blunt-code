@@ -1,0 +1,769 @@
+package scans
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"bluntcode/internal/analyzers"
+	"bluntcode/internal/config"
+	"bluntcode/internal/core"
+	"bluntcode/internal/database"
+	"bluntcode/internal/diffclassify"
+	"bluntcode/internal/discovery"
+	"bluntcode/internal/gitx"
+)
+
+// DiffRequest requests one asynchronous diff scan. Head accepts a revision or
+// gitx.SourceIndex/gitx.SourceWorktree; an empty head means the worktree.
+// IgnoreRules and the scan profile apply identically to both materialized
+// sides. PRMeta is provenance supplied by the caller; diff orchestration never
+// contacts a forge or derives it on its own.
+type DiffRequest struct {
+	Repo         string
+	Base         string
+	Head         string
+	UseMergeBase bool
+	DiffSource   string
+	DiffKey      string
+	Profile      string
+	Untrusted    bool
+	IgnoreRules  []string
+	Prepare      func(context.Context) (*core.PRScanMeta, error)
+	PRMeta       *core.PRScanMeta
+}
+
+// StartDiff accepts a diff scan into the same capacity queue as full scans.
+// Unlike full scans, the public diff row is created before the slot: preparing
+// it would require git materialization, and that work belongs inside the slot.
+func (s *Service) StartDiff(ctx context.Context, work core.Workspace, req DiffRequest) (core.Scan, error) {
+	if req.Repo == "" {
+		return core.Scan{}, fmt.Errorf("diff repo is required")
+	}
+	if req.Base == "" {
+		return core.Scan{}, fmt.Errorf("diff base is required")
+	}
+	if req.Head == "" {
+		req.Head = gitx.SourceWorktree
+	}
+	if req.Profile == "" {
+		req.Profile = analyzers.ProfileStandard
+	}
+	if req.DiffSource == "" {
+		if req.PRMeta != nil || req.Prepare != nil {
+			req.DiffSource = "pr"
+		} else {
+			req.DiffSource = "local"
+		}
+	}
+	if req.DiffKey == "" {
+		req.DiffKey = req.DiffSource + ":" + req.Base + "..." + req.Head
+	}
+
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return core.Scan{}, ErrShuttingDown
+	}
+	atCapacity := s.active >= MaxConcurrentScans
+	if atCapacity && len(s.queue) >= MaxScanQueue {
+		s.mu.Unlock()
+		return core.Scan{}, ErrTooManyScans
+	}
+	if !atCapacity {
+		s.active++
+		s.runs.Add(1)
+	}
+	s.mu.Unlock()
+
+	scan, err := s.db.CreateScan(ctx, core.Scan{WorkspaceID: work.ID, Kind: core.ScanKindDiff, Profile: req.Profile, State: "queued", DiffKey: req.DiffKey})
+	if err != nil {
+		if !atCapacity {
+			s.mu.Lock()
+			s.active--
+			s.mu.Unlock()
+			s.runs.Done()
+		}
+		return core.Scan{}, err
+	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	reqCopy := req
+	if atCapacity {
+		s.mu.Lock()
+		s.queue = append(s.queue, queuedScan{scan: scan, work: work, diff: &reqCopy, ctx: runCtx})
+		s.cancels[scan.ID] = func() { cancel(); s.dequeue(scan.ID) }
+		closing := s.closing
+		s.mu.Unlock()
+		if closing {
+			cancel()
+		}
+		s.drainQueue()
+		return scan, nil
+	}
+	s.mu.Lock()
+	s.cancels[scan.ID] = cancel
+	closing := s.closing
+	s.mu.Unlock()
+	if closing {
+		cancel()
+	}
+	go s.runDiff(runCtx, scan, work, reqCopy)
+	return scan, nil
+}
+
+type diffSidePrepared struct {
+	root        string
+	scan        core.Scan
+	files       []core.FileEntry
+	deselect    func(string) bool
+	policy      ScanPolicy
+	materialize gitx.MaterializeResult
+}
+
+// runDiff owns the one reserved scan slot for the entire base+head scan. The
+// public diff scan's completion event is deliberately last: database classes,
+// metadata, base finalization, and the diff row's terminal state all land
+// first.
+func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspace, req DiffRequest) {
+	defer func() { s.runs.Done() }()
+	defer func() {
+		s.mu.Lock()
+		s.active--
+		delete(s.cancels, scan.ID)
+		s.mu.Unlock()
+		s.drainQueue()
+	}()
+
+	tempRoot := ""
+	baseScanID := ""
+	completed := false
+	defer func() {
+		if tempRoot != "" {
+			if err := os.RemoveAll(tempRoot); err != nil {
+				log.Printf("diff scan %s: could not remove temporary root %s: %v", scan.ID, tempRoot, err)
+			}
+		}
+	}()
+	defer func() {
+		panicValue := recover()
+		if completed {
+			return
+		}
+		state, summary := "failed", "Diff scan failed."
+		if panicValue != nil {
+			summary = fmt.Sprintf("Diff scan failed: internal panic (%v)", panicValue)
+			log.Printf("diff scan %s panic: %v", scan.ID, panicValue)
+		} else if ctx.Err() != nil {
+			state, summary = "cancelled", "Cancelled by user."
+		}
+		s.finishDiffAbnormal(scan.ID, baseScanID, state, summary)
+	}()
+
+	if ctx.Err() != nil {
+		return
+	}
+	if err := s.setState(scan.ID, "preparing", ""); err != nil {
+		return
+	}
+	s.emit(scan.ID, "scan.started", map[string]any{"state": "preparing"})
+
+	tempRoot = filepath.Join(os.TempDir(), "bluntcode-diff-"+scan.ID)
+	prepared, err := s.prepareDiff(ctx, scan, work, req)
+	if err != nil {
+		log.Printf("diff scan %s prepare failed: %v", scan.ID, err)
+		return
+	}
+	baseScanID = prepared.base.scan.ID
+	if ctx.Err() != nil {
+		return
+	}
+
+	if err := s.setState(baseScanID, "running", ""); err != nil {
+		return
+	}
+	if err := s.setState(scan.ID, "running", ""); err != nil {
+		return
+	}
+	baseExecution := s.executePolicy(ctx, prepared.baseScan, prepared.basePolicy)
+	if baseExecution.cancelled || baseExecution.panicValue != "" || baseExecution.err != nil {
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	headExecution := s.executePolicy(ctx, prepared.headScan, prepared.headPolicy)
+	if headExecution.cancelled || headExecution.panicValue != "" || headExecution.err != nil {
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+
+	if err := s.saveDiffSuppressionFindings(ctx, prepared); err != nil {
+		log.Printf("diff scan %s suppression policy failed: %v", scan.ID, err)
+		return
+	}
+	baseFindings, err := s.db.Findings(ctx, prepared.base.scan.ID)
+	if err != nil {
+		return
+	}
+	headFindings, err := s.db.Findings(ctx, scan.ID)
+	if err != nil {
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+
+	coverage := diffclassify.Coverage{
+		Base: diffCoverage(baseExecution, prepared.baseMaterialize),
+		Head: diffCoverage(headExecution, prepared.headMaterialize),
+	}
+	reader := newDiffLineReader(prepared.base.root, prepared.head.root)
+	evidence := diffclassify.NewLineEvidence(prepared.hunks, reader.read)
+	classified := diffclassify.Classify(headFindings, baseFindings, diffChangeMap(prepared.changes), evidence, coverage, prepared.manifestsChanged)
+	introduced := make([]analyzers.Finding, 0)
+	for i, item := range classified.Head {
+		if item.Class == diffclassify.DiffClassIntroduced && i < len(headFindings) {
+			introduced = append(introduced, headFindings[i])
+		}
+	}
+	gate := EvaluateGate(introduced, diffGateConfig())
+	verdict := classified.Verdict(gate.Failed)
+
+	summaryJSON, err := diffSummaryJSON(classified, coverage, prepared, verdict)
+	if err != nil {
+		return
+	}
+	if err := s.db.PersistDiffResult(ctx, database.DiffScanResultInput{
+		ScanID:          scan.ID,
+		BaseScanID:      prepared.base.scan.ID,
+		HeadSHA:         prepared.headSHA,
+		BaseSHA:         prepared.baseSHA,
+		DiffSource:      req.DiffSource,
+		DiffVerdict:     string(verdict),
+		DiffSummaryJSON: summaryJSON,
+		PRMeta:          prepared.prMeta,
+		Head:            diffClassUpdates(classified.Head, headFindings),
+		Base:            diffClassUpdates(classified.Base, baseFindings),
+	}); err != nil {
+		log.Printf("diff scan %s persist result failed: %v", scan.ID, err)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+
+	baseState := diffExecutionState(baseExecution)
+	diffState := combinedDiffExecutionState(baseExecution, headExecution)
+	if err := s.db.CompleteScan(context.Background(), prepared.base.scan.ID, baseState, ""); err != nil {
+		if fallbackErr := s.db.FinalizeDiffScanIfActive(context.Background(), prepared.base.scan.ID, "failed", err.Error()); fallbackErr != nil {
+			log.Printf("diff base scan %s finalization failed: %v", prepared.base.scan.ID, fallbackErr)
+		}
+	}
+	if err := s.db.CompleteScan(context.Background(), scan.ID, diffState, ""); err != nil {
+		if fallbackErr := s.db.FinalizeDiffScanIfActive(context.Background(), scan.ID, "failed", err.Error()); fallbackErr != nil {
+			log.Printf("diff scan %s finalization failed: %v", scan.ID, fallbackErr)
+		}
+	}
+	if keep := config.MaxScansPerWorkspace(); keep > 0 {
+		if err := s.pruneOldScans(scan.WorkspaceID, keep); err != nil {
+			log.Printf("diff scan %s retention failed: %v", scan.ID, err)
+		}
+	}
+	s.emit(scan.ID, "scan.completed", map[string]any{"state": diffState, "diff_verdict": string(verdict)})
+	completed = true
+}
+
+func (s *Service) finishDiffAbnormal(scanID, baseScanID, state, summary string) {
+	if baseScanID != "" {
+		if err := s.db.FinalizeDiffScanIfActive(context.Background(), baseScanID, state, summary); err != nil {
+			log.Printf("diff base scan %s abnormal finalization failed: %v", baseScanID, err)
+		}
+	}
+	if err := s.db.FinalizeDiffScanIfActive(context.Background(), scanID, state, summary); err != nil {
+		log.Printf("diff scan %s abnormal finalization failed: %v", scanID, err)
+	}
+	eventType := "scan.completed"
+	if state == "cancelled" {
+		eventType = "scan.cancelled"
+	}
+	s.emit(scanID, eventType, map[string]any{"state": state})
+}
+
+type preparedDiff struct {
+	tempRoot         string
+	base             diffSidePrepared
+	head             diffSidePrepared
+	baseScan         core.Scan
+	baseWork         core.Workspace
+	baseFiles        []core.FileEntry
+	basePolicy       ScanPolicy
+	baseDeselect     func(string) bool
+	baseMaterialize  gitx.MaterializeResult
+	headScan         core.Scan
+	headWork         core.Workspace
+	headFiles        []core.FileEntry
+	headPolicy       ScanPolicy
+	headDeselect     func(string) bool
+	headMaterialize  gitx.MaterializeResult
+	hunks            []gitx.FileHunks
+	baseSHA          string
+	headSHA          string
+	prMeta           *core.PRScanMeta
+	changes          []gitx.FileChange
+	manifestsChanged bool
+}
+
+func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Workspace, req DiffRequest) (*preparedDiff, error) {
+	baseTip, err := gitx.RevParse(ctx, req.Repo, req.Base)
+	if err != nil {
+		return nil, fmt.Errorf("resolve diff base: %w", err)
+	}
+	headSHA := ""
+	headSource := req.Head
+	if headSource != gitx.SourceIndex && headSource != gitx.SourceWorktree {
+		headSHA, err = gitx.RevParse(ctx, req.Repo, headSource)
+		if err != nil {
+			return nil, fmt.Errorf("resolve diff head: %w", err)
+		}
+		headSource = headSHA
+	}
+	baseSHA := baseTip
+	if req.UseMergeBase {
+		mergeBase, mergeErr := gitx.MergeBase(ctx, req.Repo, baseTip, headSource)
+		if mergeErr == nil && mergeBase != "" {
+			baseSHA = mergeBase
+		} else {
+			baseSHA = gitx.EmptyTree
+		}
+	}
+
+	changes, err := gitx.ChangedFiles(ctx, req.Repo, baseSHA, headSource)
+	if err != nil {
+		return nil, fmt.Errorf("list changed files: %w", err)
+	}
+	tempRoot := filepath.Join(os.TempDir(), "bluntcode-diff-"+scan.ID)
+	baseRoot := filepath.Join(tempRoot, "base")
+	headRoot := filepath.Join(tempRoot, "head")
+	if err := os.MkdirAll(baseRoot, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(headRoot, 0o700); err != nil {
+		return nil, err
+	}
+
+	basePaths, headPaths := changedMaterializePaths(changes)
+	if req.Profile == analyzers.ProfileDeep {
+		baseInputs, headInputs := unchangedDependencyInputs(ctx, req.Repo, baseSHA, headSource, changes)
+		basePaths = appendUniquePaths(basePaths, baseInputs)
+		headPaths = appendUniquePaths(headPaths, headInputs)
+	}
+	baseMaterialize, err := gitx.Materialize(ctx, req.Repo, baseSHA, basePaths, baseRoot, gitx.MaterializeOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("materialize diff base: %w", err)
+	}
+	headMaterialize, err := gitx.Materialize(ctx, req.Repo, headSource, headPaths, headRoot, gitx.MaterializeOptions{Untrusted: req.Untrusted})
+	if err != nil {
+		return nil, fmt.Errorf("materialize diff head: %w", err)
+	}
+	hunks, err := materializedHunks(ctx, baseRoot, headRoot, changes, baseMaterialize, headMaterialize)
+	if err != nil {
+		return nil, fmt.Errorf("compute diff hunks: %w", err)
+	}
+
+	excludes, err := s.workspaceExcludePatterns(ctx, work.ID)
+	if err != nil {
+		return nil, err
+	}
+	makePolicy := func(root, kind string) ScanPolicy {
+		return ScanPolicy{Kind: kind, ForceUntrusted: req.Untrusted, RootOverride: root, IgnoreRules: req.IgnoreRules, AllowEmpty: true, ExcludeAnalyzers: []string{"license-scan", "sonarqube", "dast-probe"}}
+	}
+	basePolicy := makePolicy(baseRoot, core.ScanKindDiffBase)
+	headPolicy := makePolicy(headRoot, core.ScanKindDiff)
+	basePrep, err := s.preparePolicyInputs(ctx, work, req.Profile, excludes, basePolicy)
+	if err != nil {
+		return nil, fmt.Errorf("prepare diff base input: %w", err)
+	}
+	headPrep, err := s.preparePolicyInputs(ctx, work, req.Profile, excludes, headPolicy)
+	if err != nil {
+		return nil, fmt.Errorf("prepare diff head input: %w", err)
+	}
+	if err := s.db.UpdateScanPreparation(ctx, scan.ID, req.Profile, headPrep.candidateCount, headPrep.snapshot.SelectedFileCount, headPrep.snapshot, headPrep.files); err != nil {
+		return nil, err
+	}
+	headScan, err := s.db.Scan(ctx, scan.ID)
+	if err != nil {
+		return nil, err
+	}
+	prMeta := req.PRMeta
+	if req.Prepare != nil {
+		preparedMeta, err := req.Prepare(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("prepare diff metadata: %w", err)
+		}
+		if preparedMeta != nil {
+			prMeta = preparedMeta
+		}
+	}
+
+	baseScan, err := s.db.CreateScanWithFiles(ctx, core.Scan{WorkspaceID: work.ID, Kind: core.ScanKindDiffBase, Profile: req.Profile, State: "queued", CandidateFileCount: basePrep.candidateCount, SelectedFileCount: basePrep.snapshot.SelectedFileCount, Snapshot: basePrep.snapshot}, basePrep.files)
+	if err != nil {
+		return nil, err
+	}
+
+	return &preparedDiff{
+		tempRoot: tempRoot,
+		base:     diffSidePrepared{root: baseRoot, scan: baseScan, files: basePrep.files, deselect: basePrep.deselect, policy: basePolicy, materialize: baseMaterialize},
+		head:     diffSidePrepared{root: headRoot, scan: headScan, files: headPrep.files, deselect: headPrep.deselect, policy: headPolicy, materialize: headMaterialize},
+
+		baseScan: baseScan, baseWork: basePrep.work, baseFiles: basePrep.files, basePolicy: basePolicy, baseDeselect: basePrep.deselect, baseMaterialize: baseMaterialize,
+		headScan: headScan, headWork: headPrep.work, headFiles: headPrep.files, headPolicy: headPolicy, headDeselect: headPrep.deselect, headMaterialize: headMaterialize,
+		hunks: hunks, baseSHA: baseSHA, headSHA: headSHA, prMeta: prMeta,
+	}, nil
+}
+
+func (s *Service) workspaceExcludePatterns(ctx context.Context, workspaceID string) ([]string, error) {
+	rules, err := s.db.Rules(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	patterns := make([]string, 0)
+	for _, rule := range rules {
+		if rule.RuleType == "exclude" && rule.Enabled {
+			patterns = append(patterns, rule.Pattern)
+		}
+	}
+	return patterns, nil
+}
+
+func changedMaterializePaths(changes []gitx.FileChange) (basePaths, headPaths []string) {
+	baseSeen := map[string]bool{}
+	headSeen := map[string]bool{}
+	for _, change := range changes {
+		if change.BasePath != "" && !baseSeen[change.BasePath] {
+			baseSeen[change.BasePath] = true
+			basePaths = append(basePaths, change.BasePath)
+		}
+		if change.HeadPath != "" && !headSeen[change.HeadPath] {
+			headSeen[change.HeadPath] = true
+			headPaths = append(headPaths, change.HeadPath)
+		}
+	}
+	return basePaths, headPaths
+}
+
+func unchangedDependencyInputs(ctx context.Context, repo, baseSHA, headSource string, changes []gitx.FileChange) (baseInputs, headInputs []string) {
+	dirs := map[string]bool{}
+	alreadyBase := map[string]bool{}
+	alreadyHead := map[string]bool{}
+	for _, change := range changes {
+		for _, relPath := range []string{change.BasePath, change.HeadPath} {
+			if relPath == "" || !discovery.IsDependencyInput(path.Base(relPath)) {
+				continue
+			}
+			dirs[path.Dir(relPath)] = true
+		}
+		if change.BasePath != "" {
+			alreadyBase[change.BasePath] = true
+		}
+		if change.HeadPath != "" {
+			alreadyHead[change.HeadPath] = true
+		}
+	}
+	if len(dirs) == 0 {
+		return nil, nil
+	}
+	scoped := func(all []string, already map[string]bool) []string {
+		out := make([]string, 0)
+		for _, relPath := range all {
+			if already[relPath] || !discovery.IsDependencyInput(path.Base(relPath)) || !dirs[path.Dir(relPath)] {
+				continue
+			}
+			out = append(out, relPath)
+		}
+		return out
+	}
+	if all, err := gitx.ListFiles(ctx, repo, baseSHA); err == nil {
+		baseInputs = scoped(all, alreadyBase)
+	}
+	if all, err := gitx.ListFiles(ctx, repo, headSource); err == nil {
+		headInputs = scoped(all, alreadyHead)
+	}
+	return baseInputs, headInputs
+}
+
+func appendUniquePaths(paths, additions []string) []string {
+	seen := make(map[string]bool, len(paths)+len(additions))
+	for _, relPath := range paths {
+		seen[relPath] = true
+	}
+	for _, relPath := range additions {
+		if !seen[relPath] {
+			seen[relPath] = true
+			paths = append(paths, relPath)
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+func materializedHunks(ctx context.Context, baseRoot, headRoot string, changes []gitx.FileChange, baseResult, headResult gitx.MaterializeResult) ([]gitx.FileHunks, error) {
+	baseWritten := writtenPathSet(baseResult)
+	headWritten := writtenPathSet(headResult)
+	pairs := make([]gitx.FilePair, 0, len(changes))
+	preHunks := make([]gitx.FileHunks, 0)
+	for _, change := range changes {
+		pair := gitx.FilePair{BasePath: change.BasePath, HeadPath: change.HeadPath}
+		baseOK := pair.BasePath == "" || baseWritten[pair.BasePath]
+		headOK := pair.HeadPath == "" || headWritten[pair.HeadPath]
+		if !baseOK || !headOK {
+			preHunks = append(preHunks, gitx.FileHunks{BasePath: change.BasePath, HeadPath: change.HeadPath, FullyTouched: true})
+			continue
+		}
+		pairs = append(pairs, pair)
+	}
+	gitHunks, err := gitx.Hunks(ctx, baseRoot, headRoot, pairs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]gitx.FileHunks, 0, len(gitHunks)+len(preHunks))
+	for _, hunk := range gitHunks {
+		out = append(out, hunk)
+	}
+	out = append(out, preHunks...)
+	return out, nil
+}
+
+func writtenPathSet(result gitx.MaterializeResult) map[string]bool {
+	out := make(map[string]bool, len(result.Written))
+	for _, relPath := range result.Written {
+		out[relPath] = true
+	}
+	return out
+}
+
+func diffCoverage(execution policyExecution, materialized gitx.MaterializeResult) diffclassify.SideCoverage {
+	coverage := diffclassify.SideCoverage{Analyzers: make([]diffclassify.AnalyzerCoverage, 0, len(execution.coverage))}
+	for _, item := range execution.coverage {
+		coverage.Analyzers = append(coverage.Analyzers, diffclassify.AnalyzerCoverage{
+			AnalyzerID:       item.AnalyzerID,
+			Applicable:       item.Applicable && !item.Excluded,
+			Outcome:          item.Outcome,
+			EvaluatedPaths:   append([]string(nil), item.EvaluatedPaths...),
+			UnevaluatedPaths: append([]string(nil), item.UnevaluatedPaths...),
+		})
+	}
+	for _, item := range materialized.Uncovered {
+		coverage.Uncovered = append(coverage.Uncovered, item)
+	}
+	return coverage
+}
+
+type diffLineReader struct {
+	baseRoot string
+	headRoot string
+	cache    map[string][]string
+	missing  map[string]bool
+}
+
+func newDiffLineReader(baseRoot, headRoot string) *diffLineReader {
+	return &diffLineReader{baseRoot: baseRoot, headRoot: headRoot, cache: map[string][]string{}, missing: map[string]bool{}}
+}
+
+func (r *diffLineReader) Lines(side, relPath string, maxLines int) []string {
+	if maxLines <= 0 || relPath == "" || filepath.IsAbs(relPath) {
+		return nil
+	}
+	clean := filepath.Clean(filepath.FromSlash(relPath))
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	root := r.headRoot
+	if side == "base" {
+		root = r.baseRoot
+	}
+	key := side + "\x00" + clean
+	if r.missing[key] {
+		return nil
+	}
+	lines, ok := r.cache[key]
+	if !ok {
+		data, err := os.ReadFile(filepath.Join(root, clean))
+		if err != nil {
+			r.missing[key] = true
+			return nil
+		}
+		text := strings.ReplaceAll(string(data), "\r\n", "\n")
+		lines = strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+		r.cache[key] = lines
+	}
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+	}
+	return append([]string(nil), lines...)
+}
+
+func (r *diffLineReader) read(side diffclassify.DiffSide, relPath string, line int) (string, bool) {
+	if line < 1 {
+		return "", false
+	}
+	lines := r.Lines(string(side), relPath, line)
+	if len(lines) < line {
+		return "", false
+	}
+	return lines[line-1], true
+}
+
+func diffChangeMap(changes []gitx.FileChange) map[string]gitx.FileChange {
+	out := make(map[string]gitx.FileChange, len(changes))
+	for _, change := range changes {
+		key := change.HeadPath
+		if key == "" {
+			key = change.BasePath
+		}
+		out[key] = change
+	}
+	return out
+}
+
+func diffManifestsChanged(changes []gitx.FileChange) bool {
+	for _, change := range changes {
+		for _, relPath := range []string{change.BasePath, change.HeadPath} {
+			if relPath != "" && discovery.IsDependencyInput(path.Base(relPath)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func diffClassUpdates(classified []diffclassify.ClassifiedFinding, findings []analyzers.Finding) []database.DiffFindingClassUpdate {
+	out := make([]database.DiffFindingClassUpdate, 0, len(classified))
+	for i, item := range classified {
+		if i >= len(findings) {
+			break
+		}
+		out = append(out, database.DiffFindingClassUpdate{FindingID: findings[i].ID, DiffClass: string(item.Class), MatchedBaseFingerprint: item.MatchedBaseFingerprint})
+	}
+	return out
+}
+
+func diffGateConfig() GateConfig {
+	failOn, err := ParseSeveritySpec("high+")
+	if err != nil {
+		panic(err)
+	}
+	return GateConfig{FailOn: failOn}
+}
+
+func diffExecutionState(execution policyExecution) string {
+	succeeded, failed, warned := 0, 0, 0
+	if execution.counters != nil {
+		succeeded, failed, warned = execution.counters.snapshot()
+	}
+	return diffExecutionStateFromCounts(succeeded, failed, warned)
+}
+
+func diffExecutionStateFromCounts(succeeded, failed, warned int) string {
+	if failed > 0 && succeeded == 0 {
+		return "failed"
+	}
+	if failed > 0 || warned > 0 {
+		return "completed_with_warnings"
+	}
+	return "completed"
+}
+
+func combinedDiffExecutionState(base, head policyExecution) string {
+	baseSucceeded, baseFailed, baseWarned := 0, 0, 0
+	if base.counters != nil {
+		baseSucceeded, baseFailed, baseWarned = base.counters.snapshot()
+	}
+	headSucceeded, headFailed, headWarned := 0, 0, 0
+	if head.counters != nil {
+		headSucceeded, headFailed, headWarned = head.counters.snapshot()
+	}
+	return diffExecutionStateFromCounts(baseSucceeded+headSucceeded, baseFailed+headFailed, baseWarned+headWarned)
+}
+
+func diffSummaryJSON(classified diffclassify.DiffResult, coverage diffclassify.Coverage, prepared *preparedDiff, verdict diffclassify.DiffVerdict) (string, error) {
+	summary := map[string]any{
+		"verdict":    verdict,
+		"counts":     classified.Counts,
+		"coverage":   coverage,
+		"incomplete": classified.Incomplete,
+		"omitted":    map[string]any{"base": prepared.baseMaterialize.Omitted, "head": prepared.headMaterialize.Omitted},
+	}
+	data, err := json.Marshal(summary)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func (s *Service) saveDiffSuppressionFindings(ctx context.Context, prepared *preparedDiff) error {
+	if !prepared.headPolicy.ForceUntrusted {
+		return nil
+	}
+	touchedByPath := make(map[string]map[int]bool)
+	for _, fileHunks := range prepared.hunks {
+		if fileHunks.HeadPath == "" {
+			continue
+		}
+		touched := touchedByPath[fileHunks.HeadPath]
+		if touched == nil {
+			touched = map[int]bool{}
+			touchedByPath[fileHunks.HeadPath] = touched
+		}
+		for _, hunk := range fileHunks.Hunks {
+			startLine := hunk.HeadStart
+			if startLine < 1 {
+				startLine = 1
+			}
+			count := hunk.HeadCount
+			if count == 0 {
+				count = 1
+			}
+			for line := startLine; line < startLine+count; line++ {
+				touched[line] = true
+			}
+		}
+	}
+	paths := make([]string, 0, len(touchedByPath))
+	for relPath := range touchedByPath {
+		paths = append(paths, relPath)
+	}
+	sort.Strings(paths)
+	findings := make([]analyzers.Finding, 0)
+	for _, relPath := range paths {
+		data, err := os.ReadFile(filepath.Join(prepared.head.root, filepath.FromSlash(relPath)))
+		if err != nil {
+			continue
+		}
+		touched := touchedByPath[relPath]
+		if len(touched) == 0 {
+			lineCount := 1
+			for _, b := range data {
+				if b == 10 {
+					lineCount++
+				}
+			}
+			for line := 1; line <= lineCount; line++ {
+				touched[line] = true
+			}
+		}
+		findings = append(findings, analyzers.ScanInlineSuppressions(relPath, data, touched, analyzers.UntrustedInlineSuppressionMarkers)...)
+	}
+	started := time.Now().UTC()
+	run := database.AnalyzerRunInput{AnalyzerID: analyzers.UntrustedPolicyAnalyzerID, Version: "1", State: "succeeded", StartedAt: started, FinishedAt: time.Now().UTC()}
+	_, err := s.db.SaveAnalyzerResult(ctx, prepared.head.scan.ID, run, findings, nil)
+	return err
+}
