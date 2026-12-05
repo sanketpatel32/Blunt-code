@@ -6,25 +6,46 @@ optional local ruleset, and SonarQube provides broader project analysis.
 All are invoked as direct processes with separate arguments. Blunt Code does
 not use a shell, does not modify user code, and records normalized results.
 
+## Managed tool platform matrix
+
+| Analyzer | windows-amd64 | linux-amd64 |
+| :--- | :--- | :--- |
+| Ruff 0.16.0 | Managed zip | Managed tar.gz |
+| Biome 2.5.6 | Managed raw executable | Managed raw binary |
+| Gitleaks 8.30.1 | Managed zip | Managed tar.gz |
+| Semgrep 1.172.0 | Managed uv + wheel | Managed uv + wheel |
+| OSV Scanner 2.5.1 | Managed raw executable | Managed raw binary |
+| Trivy 0.74.0 | Managed zip | Not available yet |
+| Checkov 3.3.16 | Managed uv + wheel | Not available yet |
+| SonarQube 26.8.0.126808 | Managed server, scanner, and Java bundle | Not available yet |
+| Built-in secrets, TODO, license, static pentest, and DAST probe | In-process | In-process |
+
+The uv 0.11.16 support tool is managed on both Windows x64 and Linux x64 for
+the private Semgrep/Checkov Python installations; it is not an analyzer. A
+tool without an entry for the current platform is still registered with an
+empty executable, so its readiness check fails openly and the scan degrades
+to `completed_with_warnings` instead of passing silently.
+
 ## Managed Semgrep
 
 Semgrep 1.172.0 is installed privately under the Blunt Code application data
-directory. Setup first downloads the checksum-pinned official Windows x64 uv
-0.11.16 zip, then downloads the SHA-256-verified Semgrep Windows wheel into
-that private directory. The manifest identifies the wheel as
-`semgrep==1.172.0`. It runs its managed `uv.exe` directly with:
+directory. Setup first downloads the checksum-pinned official uv 0.11.16
+archive for the current platform (Windows x64 zip or Linux x64 tar.gz), then
+downloads the SHA-256-verified Semgrep platform wheel into that private directory. The
+manifest identifies the wheel as `semgrep==1.172.0`. It runs its managed uv
+executable directly with:
 
 ```text
 uv tool install --managed-python <verified-local-semgrep-1.172.0.whl>
 ```
 
 `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, `UV_CACHE_DIR`, and
-`UV_PYTHON_INSTALL_DIR` all point below
-`%LOCALAPPDATA%\BluntCode\tools\semgrep\1.172.0`. No global PATH, user uv
-directory, user Python, or system tool installation is used.
+`UV_PYTHON_INSTALL_DIR` all point below the private
+`tools/semgrep/1.172.0` directory in Blunt Code application data. No global
+PATH, user uv directory, user Python, or system tool installation is used.
 
 Setup also extracts the bundled Blunt Code local rules pack (version 1.0.0) to
-`%LOCALAPPDATA%\BluntCode\tools\semgrep\1.172.0\rules`. Semgrep scans use
+the same private version directory's `rules` subdirectory. Semgrep scans use
 only that directory as `--config`; they never use `auto`, a registry pack, or
 a remote rules URL. A missing local rules pack can be repaired offline when
 the managed executable is already present.
