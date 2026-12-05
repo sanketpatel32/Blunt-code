@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SEVERITY_LABELS, analyzerName, compactDuration, date, elapsed, formatBytes, friendlyFindingTitle, humanizeAnalyzerError, relativeTime, ruleDocsUrl, scanStateDisplay, shortFindingLocation, shortPath } from './format';
+import { SEVERITY_LABELS, analyzerName, compactDuration, date, elapsed, findingFixSuggestion, formatBytes, friendlyFindingTitle, humanizeAnalyzerError, relativeTime, ruleDocsUrl, scanStateDisplay, shortFindingLocation, shortPath } from './format';
 
 const NOW = new Date('2026-08-22T12:00:00Z').getTime();
 
@@ -212,6 +212,33 @@ describe('ruleDocsUrl', () => {
   it('returns nothing without a rule id or for analyzers without a public rules index', () => {
     expect(ruleDocsUrl({ ...base, analyzer_id: 'biome' })).toBeUndefined();
     expect(ruleDocsUrl({ ...base, rule_id: 'F401' })).toBeUndefined();
+  });
+  it('accepts plain http(s) documentation URLs the backend recorded', () => {
+    expect(ruleDocsUrl({ ...base, rule_id: 'F401', documentation_url: 'http://example.com/rule' })).toBe('http://example.com/rule');
+  });
+  it('never passes a non-http(s) stored URL through, falling back to the safe synthesized link instead', () => {
+    const evil = { ...base, analyzer_id: 'semgrep', rule_id: 'python/lang/correctness' };
+    expect(ruleDocsUrl({ ...evil, documentation_url: 'javascript:alert(1)' })).toBe('https://semgrep.dev/r?q=python%2Flang%2Fcorrectness');
+    expect(ruleDocsUrl({ ...evil, documentation_url: 'data:text/html,<script>alert(1)</script>' })).toBe('https://semgrep.dev/r?q=python%2Flang%2Fcorrectness');
+    expect(ruleDocsUrl({ ...evil, documentation_url: 'file:///etc/passwd' })).toBe('https://semgrep.dev/r?q=python%2Flang%2Fcorrectness');
+  });
+  it('treats malformed or credential-carrying stored URLs as absent', () => {
+    expect(ruleDocsUrl({ ...base, rule_id: 'F401', documentation_url: 'javascript:alert(1)' })).toBeUndefined();
+    expect(ruleDocsUrl({ ...base, rule_id: 'F401', documentation_url: 'not a url' })).toBeUndefined();
+    expect(ruleDocsUrl({ ...base, rule_id: 'F401', documentation_url: 'https://user:pass@example.com/rule' })).toBeUndefined();
+  });
+});
+
+describe('findingFixSuggestion', () => {
+  it('returns the replacement text verbatim when metadata carries one', () => {
+    expect(findingFixSuggestion({ metadata: { fix_suggestion: '  yaml.safe_load(data)\n' } })).toBe('  yaml.safe_load(data)\n');
+  });
+  it('reads absent, wrong-typed, or whitespace-only metadata as no suggestion', () => {
+    expect(findingFixSuggestion({})).toBeUndefined();
+    expect(findingFixSuggestion({ metadata: {} })).toBeUndefined();
+    expect(findingFixSuggestion({ metadata: { fix_suggestion: 42 } })).toBeUndefined();
+    expect(findingFixSuggestion({ metadata: { fix_suggestion: ['x'] } })).toBeUndefined();
+    expect(findingFixSuggestion({ metadata: { fix_suggestion: '   ' } })).toBeUndefined();
   });
 });
 

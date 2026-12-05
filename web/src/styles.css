@@ -4419,6 +4419,18 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
   color: var(--color-ink);
   line-height: 1.55;
 }
+.source-pane-context .fix-suggestion { display: flex; flex-direction: column; gap: var(--space-2xs); }
+.source-pane-context .fix-suggestion-label { font-size: var(--text-xs); color: var(--color-ink-soft); }
+.source-pane-context .fix-suggestion pre {
+  margin: 0;
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--rule) solid var(--color-rule-faint);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-muted);
+  overflow-x: auto;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
 .source-pane-context a { color: var(--color-accent-strong); }
 .source-pane-foot {
   display: flex;
