@@ -46,14 +46,15 @@ type integrationDeps struct {
 
 func newIntegrationDeps(dataDir string) integrationDeps {
 	vault := auth.NewFileVault(dataDir)
+	validationHTTP := &http.Client{Timeout: 8 * time.Second}
 	return integrationDeps{
 		resolver: auth.NewChain(vault),
 		vault:    vault,
 		validateRepository: func(ctx context.Context, credential auth.Credential, repo forge.RepoRef) error {
-			return auth.ValidateRepository(ctx, credential, repo, nil)
+			return auth.ValidateRepository(ctx, credential, repo, validationHTTP)
 		},
 		lookupIdentity: func(ctx context.Context, credential auth.Credential) (forge.Identity, error) {
-			return auth.LookupIdentity(ctx, credential, nil)
+			return auth.LookupIdentity(ctx, credential, validationHTTP)
 		},
 		remoteURL: resolveOriginRemote,
 	}
