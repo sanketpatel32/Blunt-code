@@ -79,6 +79,10 @@ func loadIgnorePatterns(path string) (patterns []string, negated int) {
 		}
 		return nil, 0
 	}
+	return ignorePatternsFromData(data, filepath.Base(path))
+}
+
+func ignorePatternsFromData(data []byte, label string) (patterns []string, negated int) {
 	if len(data) > ignoreFileMaxBytes {
 		truncated := data[:ignoreFileMaxBytes]
 		// Drop a trailing partial line so a pattern cut in half by the byte
@@ -89,14 +93,29 @@ func loadIgnorePatterns(path string) (patterns []string, negated int) {
 		} else {
 			truncated = nil
 		}
-		log.Printf("discovery: %s exceeds %d bytes; everything after byte %d was skipped", filepath.Base(path), ignoreFileMaxBytes, len(truncated))
+		log.Printf("discovery: %s exceeds %d bytes; everything after byte %d was skipped", label, ignoreFileMaxBytes, len(truncated))
 		data = truncated
 	}
 	patterns, negated = parseIgnoreFile(data)
 	if negated > 0 {
-		log.Printf("discovery: %s contained %d '!' pattern(s); negation is not supported and they were skipped", filepath.Base(path), negated)
+		log.Printf("discovery: %s contained %d '!' pattern(s); negation is not supported and they were skipped", label, negated)
 	}
 	return patterns, negated
+}
+
+// IgnoreRulesFromContents applies the same root-file parsing and gitignore
+// translation as WorkspaceExcludes to bytes supplied by a caller. It exists
+// for pinned-commit readers, where the files must not be read from disk.
+func IgnoreRulesFromContents(bluntcodeignore, gitignore []byte) []string {
+	bluntPatterns, _ := ignorePatternsFromData(bluntcodeignore, IgnoreFileName)
+	rawGit, _ := ignorePatternsFromData(gitignore, gitIgnoreFileName)
+	gitPatterns := make([]string, 0, len(rawGit))
+	for _, pattern := range rawGit {
+		if pattern = strings.TrimSuffix(pattern, "/"); pattern != "" {
+			gitPatterns = append(gitPatterns, pattern)
+		}
+	}
+	return mergeExcludes(nil, append(bluntPatterns, gitPatterns...))
 }
 
 // gitIgnorePatterns translates the root .gitignore's entries into exclude
