@@ -1,0 +1,143 @@
+package repoconfig
+
+import (
+	"path/filepath"
+
+	"bluntcode/internal/analyzers"
+	"bluntcode/internal/scans"
+)
+
+// ScanOverrides are the scan-shaping inputs explicitly supplied by one entry
+// point (CLI today, diff CLI/API and PR scans later). Gate values are valid
+// only when non-zero, so a zero GateConfig means that piece was omitted.
+type ScanOverrides struct {
+	Profile     string
+	ProfileSet  bool
+	Gate        scans.GateConfig
+	Baseline    string
+	BaselineSet bool
+}
+
+// WorkspaceSettings is the stored workspace layer in the precedence chain.
+type WorkspaceSettings struct {
+	Profile string
+}
+
+// ScanSettings is the effective scan configuration after applying
+// CLI/entry-point input, then repo config, then workspace settings, then
+// defaults. Gate pieces resolve independently: an explicit --fail-on does not
+// hide a configured max_findings, and vice versa.
+type ScanSettings struct {
+	Profile  string
+	Gate     scans.GateConfig
+	Baseline string
+}
+
+// ResolveFullScan resolves the `bluntcode scan` full-scan settings. A
+// repo-configured baseline is a committed file path and is interpreted
+// relative to the repository root; an explicit CLI baseline is left exactly
+// as the user typed it.
+func ResolveFullScan(root string, cfg *Config, overrides ScanOverrides, workspace WorkspaceSettings) ScanSettings {
+	settings := resolveScan(cfg, overrides, workspace)
+	if overrides.BaselineSet {
+		settings.Baseline = overrides.Baseline
+	} else if cfg != nil && cfg.BaselineSet {
+		settings.Baseline = cfg.Baseline
+		if !filepath.IsAbs(settings.Baseline) {
+			settings.Baseline = filepath.Join(root, filepath.FromSlash(settings.Baseline))
+		}
+	}
+	return settings
+}
+
+// ResolveDiffScan resolves the shared local-diff layer for the D4 CLI/API
+// seam. It deliberately returns no baseline: diff scans already separate
+// pre-existing findings through their base, so schema v1's baseline is
+// full-scan-only.
+func ResolveDiffScan(cfg *Config, overrides ScanOverrides, workspace WorkspaceSettings) ScanSettings {
+	return resolveScan(cfg, overrides, workspace)
+}
+
+func resolveScan(cfg *Config, overrides ScanOverrides, workspace WorkspaceSettings) ScanSettings {
+	settings := ScanSettings{Profile: resolveProfile(cfg, "", false, overrides, workspace)}
+	if cfg != nil {
+		if cfg.Gate.FailOnSet {
+			settings.Gate.FailOn = cfg.Gate.FailOn
+		}
+		if cfg.Gate.MaxFindingsSet {
+			settings.Gate.MaxFindings = cfg.Gate.MaxFindings
+		}
+	}
+	if !overrides.Gate.FailOn.Empty() {
+		settings.Gate.FailOn = overrides.Gate.FailOn
+	}
+	if overrides.Gate.MaxFindings > 0 {
+		settings.Gate.MaxFindings = overrides.Gate.MaxFindings
+	}
+	return settings
+}
+
+// PRScanSettings is the effective pull-request scan configuration. Comment
+// is exposed here but enforced by the later comment/UI consumers: "off"
+// hides the action; nothing posts automatically in either mode.
+type PRScanSettings struct {
+	Profile string
+	Gate    scans.GateConfig
+	Comment string
+}
+
+// ResolvePRScan resolves the PR-specific profile and block rule. The general
+// profile and gate.fail_on keys are the fallback layer; pr.profile and
+// pr.block_on narrow them for PR scans, then an explicit request input wins.
+func ResolvePRScan(cfg *Config, overrides ScanOverrides, workspace WorkspaceSettings) PRScanSettings {
+	profile := ""
+	profileSet := false
+	if cfg != nil && cfg.PR.ProfileSet {
+		profile, profileSet = cfg.PR.Profile, true
+	}
+	settings := PRScanSettings{
+		Profile: resolveProfile(cfg, profile, profileSet, overrides, workspace),
+		Gate:    scans.GateConfig{FailOn: mustSeveritySpec("high+")},
+		Comment: CommentSummary,
+	}
+	if cfg != nil {
+		if cfg.Gate.FailOnSet {
+			settings.Gate.FailOn = cfg.Gate.FailOn
+		}
+		if cfg.PR.BlockOnSet {
+			settings.Gate.FailOn = cfg.PR.BlockOn
+		}
+		if cfg.PR.CommentSet {
+			settings.Comment = cfg.PR.Comment
+		}
+	}
+	if !overrides.Gate.FailOn.Empty() {
+		settings.Gate.FailOn = overrides.Gate.FailOn
+	}
+	return settings
+}
+
+func resolveProfile(cfg *Config, specificProfile string, specificSet bool, overrides ScanOverrides, workspace WorkspaceSettings) string {
+	profile := analyzers.ProfileStandard
+	if _, err := analyzers.ParseProfile(workspace.Profile); err == nil {
+		profile = workspace.Profile
+	}
+	if cfg != nil && cfg.ProfileSet {
+		profile = cfg.Profile
+	}
+	if specificSet {
+		profile = specificProfile
+	}
+	if overrides.ProfileSet {
+		profile = overrides.Profile
+	}
+	return profile
+}
+
+func mustSeveritySpec(raw string) scans.SeveritySpec {
+	spec, err := scans.ParseSeveritySpec(raw)
+	if err != nil {
+		panic(err)
+	}
+	return spec
+}
