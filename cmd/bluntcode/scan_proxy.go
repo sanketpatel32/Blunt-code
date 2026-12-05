@@ -334,11 +334,12 @@ func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, inter
 	startPath := "api/v1/workspaces/" + work.ID + "/scans"
 	if cfg.diff != "" {
 		scanBody = `{"base":` + jsonString(cfg.diff) + `,"head":` + jsonString(cfg.head) + `,"merge_base":true,"profile":` + jsonString(cfg.profile)
-		if !cfg.gate.FailOn.Empty() {
-			scanBody += `,"fail_on":` + jsonString(cfg.gate.FailOn.Label)
+		gate := cliDiffGate(cfg)
+		if !gate.FailOn.Empty() {
+			scanBody += `,"fail_on":` + jsonString(gate.FailOn.Label)
 		}
-		if cfg.gate.MaxFindings > 0 {
-			scanBody += fmt.Sprintf(`,"max_findings":%d`, cfg.gate.MaxFindings)
+		if gate.MaxFindings > 0 {
+			scanBody += fmt.Sprintf(`,"max_findings":%d`, gate.MaxFindings)
 		}
 		scanBody += `}`
 		startPath = "api/v1/workspaces/" + work.ID + "/diff-scans"
