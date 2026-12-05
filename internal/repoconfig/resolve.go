@@ -145,8 +145,8 @@ func resolveProfile(cfg *Config, specificProfile string, specificSet bool, overr
 
 // looksLikeScanID preserves compatibility with the pre-existing --baseline
 // scan-reference form while still resolving ordinary committed paths relative
-// to the repository. A real file path wins when it contains a slash or dot;
-// only the exact UUID shape stays a scan reference.
+// to the repository. Only the exact UUID shape stays a scan reference; other
+// values remain path candidates.
 func looksLikeScanID(value string) bool {
 	if len(value) != 36 {
 		return false
