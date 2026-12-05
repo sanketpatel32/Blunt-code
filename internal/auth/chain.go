@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/mail"
 	"os"
 	"os/exec"
 	"runtime"
@@ -68,20 +70,27 @@ type CommandResult struct {
 
 type CommandRunner func(context.Context, CommandRequest) (CommandResult, error)
 
+// CredentialValidator proves that a candidate credential can read the caller's
+// linked repository. The GCM ambiguity validator also performs the bounded
+// pull-request read required before a Bitbucket helper credential is trusted.
+type CredentialValidator func(ctx context.Context, credential Credential, repo forge.RepoRef) error
+
 // Chain resolves one credential for one host. Every dependency is injectable
 // so acceptance tests use fakes and never read real credentials, invoke real
-// helpers, or inspect vault contents.
+// helpers, inspect vault contents, or make external authenticated calls.
 type Chain struct {
-	LookupEnv      func(string) string
-	Vault          Vault
-	VaultAvailable bool
-	Runner         CommandRunner
-	GHTimeout      time.Duration
-	GCMTimeout     time.Duration
+	LookupEnv           func(string) string
+	Vault               Vault
+	VaultAvailable      bool
+	Runner              CommandRunner
+	HTTPClient          *http.Client
+	CredentialValidator CredentialValidator
+	GHTimeout           time.Duration
+	GCMTimeout          time.Duration
 }
 
 func NewChain(vault Vault) *Chain {
-	return &Chain{
+	chain := &Chain{
 		LookupEnv:      os.Getenv,
 		Vault:          vault,
 		VaultAvailable: runtime.GOOS == "windows",
@@ -89,6 +98,10 @@ func NewChain(vault Vault) *Chain {
 		GHTimeout:      defaultGHTimeout,
 		GCMTimeout:     defaultGCMTimeout,
 	}
+	chain.CredentialValidator = func(ctx context.Context, credential Credential, repo forge.RepoRef) error {
+		return ValidateRepositoryAndPRRead(ctx, credential, repo, chain.HTTPClient)
+	}
+	return chain
 }
 
 func (c *Chain) lookupEnv() func(string) string {
@@ -120,9 +133,29 @@ func (c *Chain) gcmTimeout() time.Duration {
 }
 
 // Resolve walks the exact provider order for the host and stops at the first
-// usable credential. Helper failures are soft: they are recorded in redacted
-// form and resolution continues down the chain.
+// usable credential. It has no linked repository, so an ambiguous Bitbucket
+// GCM credential is explicitly skipped rather than claimed. Helper failures
+// are soft: they are recorded in redacted form and resolution continues down
+// the chain.
 func (c *Chain) Resolve(ctx context.Context, host forge.Host) (Resolution, error) {
+	return c.resolve(ctx, host, nil)
+}
+
+// ResolveForRepository is the repo-aware form required for ambiguous helper
+// credentials. Bitbucket GCM is selected only after the credential shape is
+// proven against this exact linked repository and one bounded pull-request
+// read. Higher-priority env and vault hits keep their existing behavior.
+func (c *Chain) ResolveForRepository(ctx context.Context, host forge.Host, repo forge.RepoRef) (Resolution, error) {
+	if host != forge.HostGitHub && host != forge.HostBitbucket {
+		return Resolution{}, fmt.Errorf("unsupported forge host %q", host)
+	}
+	if !strings.EqualFold(string(repo.Host), string(host)) {
+		return Resolution{}, fmt.Errorf("repository host %q does not match credential host %q", repo.Host, host)
+	}
+	return c.resolve(ctx, host, &repo)
+}
+
+func (c *Chain) resolve(ctx context.Context, host forge.Host, repo *forge.RepoRef) (Resolution, error) {
 	if host != forge.HostGitHub && host != forge.HostBitbucket {
 		return Resolution{}, fmt.Errorf("unsupported forge host %q", host)
 	}
@@ -175,13 +208,19 @@ func (c *Chain) Resolve(ctx context.Context, host forge.Host) (Resolution, error
 	}
 
 	if host == forge.HostBitbucket {
-		// The roadmap requires proof that a GCM-returned Bitbucket credential
-		// works on the REST API before this row joins the default chain. GCM may
-		// return either an OAuth access token (Bearer REST auth) or a Bitbucket
-		// user API token (Basic email/token REST auth), and the credential-fill
-		// output does not identify which one it returned. Until a live check
-		// proves the exact shape and scopes, the safe fallback is to skip it.
-		add(SourceGCM, OutcomeSkipped, "Bitbucket GCM is disabled because REST capability is unconfirmed")
+		if repo == nil {
+			add(SourceGCM, OutcomeSkipped, "Bitbucket GCM requires a linked repository for credential validation")
+		} else {
+			credential, detail, ok = c.resolveBitbucketGCM(ctx, *repo)
+			if ok {
+				return hit(credential)
+			}
+			if detail != "" {
+				add(SourceGCM, OutcomeError, detail)
+			} else {
+				add(SourceGCM, OutcomeMiss, "")
+			}
+		}
 	} else {
 		credential, detail, ok = c.resolveGCM(ctx, host)
 		if ok {
@@ -288,6 +327,21 @@ func (c *Chain) resolveGitHubCLI(ctx context.Context) (Credential, string, bool)
 }
 
 func (c *Chain) resolveGCM(ctx context.Context, host forge.Host) (Credential, string, bool) {
+	_, password, detail, ok := c.fillGCM(ctx, host)
+	if !ok {
+		return Credential{}, detail, false
+	}
+	credential := Credential{Host: host, Kind: KindGitHubToken, Token: password, Source: SourceGCM}
+	if err := credential.Validate(); err != nil {
+		return Credential{}, "git credential fill returned an unusable credential", false
+	}
+	return credential, "", true
+}
+
+// fillGCM performs the only credential-helper read shared by GitHub and
+// Bitbucket. It uses the user's normal git configuration, supplies the query
+// on stdin, disables prompts, and keeps both output and execution bounded.
+func (c *Chain) fillGCM(ctx context.Context, host forge.Host) (username, password, detail string, ok bool) {
 	ctx, cancel := context.WithTimeout(ctx, c.gcmTimeout())
 	defer cancel()
 	input := []byte("protocol=https\nhost=" + string(host) + "\n\n")
@@ -299,22 +353,96 @@ func (c *Chain) resolveGCM(ctx context.Context, host forge.Host) (Credential, st
 	})
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return Credential{}, "", false
+			return "", "", "", false
 		}
-		return Credential{}, commandFailureDetail("git credential fill failed", result, err), false
+		return "", "", commandFailureDetail("git credential fill failed", result, err), false
 	}
 	if result.ExitCode != 0 || result.Truncated {
-		return Credential{}, commandFailureDetail("git credential fill failed", result, nil), false
+		return "", "", commandFailureDetail("git credential fill failed", result, nil), false
 	}
-	_, password := parseCredentialFill(result.Stdout)
-	if host != forge.HostGitHub {
-		return Credential{}, "git credential fill did not produce a supported credential", false
+	username, password = parseCredentialFill(result.Stdout)
+	return username, password, "", true
+}
+
+// resolveBitbucketGCM disambiguates GCM's intentionally opaque Bitbucket
+// credential by proof, not by username shape. The verified OAuth/access-token
+// shape is tried first as Bearer. A documented Basic user-API-token candidate
+// is possible only when the helper supplied an actual email address. A
+// candidate is selected only after the linked repository and bounded PR read
+// both succeed; otherwise resolution falls through to anonymous.
+func (c *Chain) resolveBitbucketGCM(ctx context.Context, repo forge.RepoRef) (Credential, string, bool) {
+	username, password, detail, ok := c.fillGCM(ctx, forge.HostBitbucket)
+	if !ok {
+		return Credential{}, detail, false
 	}
-	credential := Credential{Host: host, Kind: KindGitHubToken, Token: password, Source: SourceGCM}
-	if err := credential.Validate(); err != nil {
-		return Credential{}, "git credential fill returned an unusable credential", false
+	candidates := bitbucketGCMCandidates(username, password)
+	if len(candidates) == 0 {
+		return Credential{}, "git credential fill did not return a supported Bitbucket credential", false
 	}
-	return credential, "", true
+	if c == nil || c.CredentialValidator == nil {
+		return Credential{}, "Bitbucket GCM credential validation is not configured", false
+	}
+
+	failures := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		validateCtx, cancel := context.WithTimeout(ctx, c.gcmTimeout())
+		err := c.CredentialValidator(validateCtx, candidate, repo)
+		cancel()
+		if err == nil {
+			return candidate, "", true
+		}
+		label := "Bearer"
+		if candidate.Kind == KindBitbucketUserToken {
+			label = "Basic"
+		}
+		failures = append(failures, label+": "+err.Error())
+	}
+	detail = "Bitbucket GCM credential failed linked repository/pull-request validation"
+	if len(failures) > 0 {
+		detail += " (" + strings.Join(failures, "; ") + ")"
+	}
+	return Credential{}, sanitizeDetail(detail, bitbucketGCMSecrets(username, password)...), false
+}
+
+func bitbucketGCMCandidates(username, password string) []Credential {
+	candidates := make([]Credential, 0, 2)
+	bearer := Credential{Host: forge.HostBitbucket, Kind: KindBitbucketAccessToken, Token: password, Source: SourceGCM}
+	if err := bearer.Validate(); err == nil {
+		candidates = append(candidates, bearer)
+	}
+	if isEmailAddress(username) {
+		basic := Credential{Host: forge.HostBitbucket, Kind: KindBitbucketUserToken, Email: username, Token: password, Source: SourceGCM}
+		if err := basic.Validate(); err == nil {
+			candidates = append(candidates, basic)
+		}
+	}
+	return candidates
+}
+
+func isEmailAddress(value string) bool {
+	address, err := mail.ParseAddress(value)
+	return err == nil && address.Address == value
+}
+
+// bitbucketGCMSecrets covers every wire form a helper or validator error may
+// repeat: the verified Bearer form, the documented static git usernames, and
+// the ordinary username/password pairing GCM itself returns for git.
+func bitbucketGCMSecrets(username, password string) []string {
+	var secrets []string
+	if username != "" {
+		secrets = append(secrets, username)
+	}
+	if password == "" {
+		return secrets
+	}
+	secrets = append(secrets, password)
+	secrets = append(secrets, secretForms(password)...)
+	if username != "" {
+		pair := username + ":" + password
+		encoded := base64.StdEncoding.EncodeToString([]byte(pair))
+		secrets = append(secrets, pair, encoded, "Basic "+encoded, "Authorization: Basic "+encoded)
+	}
+	return secrets
 }
 
 func parseCredentialFill(stdout []byte) (username, password string) {

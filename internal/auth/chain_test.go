@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"reflect"
 	"strings"
@@ -102,6 +103,15 @@ func resolveForTest(t *testing.T, chain *Chain, host forge.Host) Resolution {
 	resolution, err := chain.Resolve(context.Background(), host)
 	if err != nil {
 		t.Fatalf("Resolve() = %v", err)
+	}
+	return resolution
+}
+
+func resolveRepoForTest(t *testing.T, chain *Chain, host forge.Host, repo forge.RepoRef) Resolution {
+	t.Helper()
+	resolution, err := chain.ResolveForRepository(context.Background(), host, repo)
+	if err != nil {
+		t.Fatalf("ResolveForRepository() = %v", err)
 	}
 	return resolution
 }
@@ -220,31 +230,50 @@ func TestResolveChainOrderGitHub(t *testing.T) {
 }
 
 func TestResolveChainOrderBitbucket(t *testing.T) {
+	linkedRepo := forge.RepoRef{Host: forge.HostBitbucket, Owner: "acme", Repo: "api"}
 	t.Run("user API token pair before access token", func(t *testing.T) {
 		runner := &fakeRunner{}
-		resolution := resolveForTest(t, testChain(map[string]string{
+		resolution := resolveRepoForTest(t, testChain(map[string]string{
 			"BITBUCKET_EMAIL":        "dev@example.test",
 			"BITBUCKET_API_TOKEN":    "bb-user-token",
 			"BITBUCKET_ACCESS_TOKEN": "bb-access-token",
-		}, emptyVault(), runner), forge.HostBitbucket)
+		}, emptyVault(), runner), forge.HostBitbucket, linkedRepo)
 		if resolution.Credential.Kind != KindBitbucketUserToken || resolution.Credential.Token != "bb-user-token" {
 			t.Fatalf("credential = %#v", resolution.Credential)
 		}
 		if len(runner.calls) != 0 {
-			t.Fatalf("unexpected helper calls: %#v", runner.calls)
+			t.Fatalf("unexpected helper calls before env resolution: %#v", runner.calls)
 		}
 	})
 
 	t.Run("access token env", func(t *testing.T) {
-		resolution := resolveForTest(t, testChain(map[string]string{
+		runner := &fakeRunner{}
+		resolution := resolveRepoForTest(t, testChain(map[string]string{
 			"BITBUCKET_ACCESS_TOKEN": "bb-access-token",
-		}, emptyVault(), &fakeRunner{}), forge.HostBitbucket)
+		}, emptyVault(), runner), forge.HostBitbucket, linkedRepo)
 		if resolution.Credential.Kind != KindBitbucketAccessToken || resolution.Credential.Source != SourceEnvironment {
 			t.Fatalf("credential = %#v", resolution.Credential)
 		}
+		if len(runner.calls) != 0 {
+			t.Fatalf("unexpected helper calls before env resolution: %#v", runner.calls)
+		}
 	})
 
-	t.Run("bitbucket GCM fallback stays out of default chain", func(t *testing.T) {
+	t.Run("vault before GCM helper", func(t *testing.T) {
+		runner := &fakeRunner{}
+		vault := &memoryVault{credentials: map[forge.Host]Credential{
+			forge.HostBitbucket: {Kind: KindBitbucketAccessToken, Token: "vault-bitbucket-token"},
+		}}
+		resolution := resolveRepoForTest(t, testChain(map[string]string{}, vault, runner), forge.HostBitbucket, linkedRepo)
+		if resolution.Credential.Source != SourceVault || resolution.Credential.Token != "vault-bitbucket-token" {
+			t.Fatalf("credential = %#v", resolution.Credential)
+		}
+		if len(runner.calls) != 0 {
+			t.Fatalf("unexpected helper calls before vault resolution: %#v", runner.calls)
+		}
+	})
+
+	t.Run("bitbucket GCM is explicit fallback without a linked repo", func(t *testing.T) {
 		runner := &fakeRunner{handler: func(req CommandRequest) (CommandResult, error) {
 			return CommandResult{Stdout: []byte("username=bb\npassword=must-not-be-read\n")}, nil
 		}}
@@ -253,17 +282,176 @@ func TestResolveChainOrderBitbucket(t *testing.T) {
 			t.Fatalf("credential = %#v, want anonymous", resolution.Credential)
 		}
 		if len(runner.calls) != 0 {
-			t.Fatalf("bitbucket GCM must not be invoked while unverified: %#v", runner.calls)
+			t.Fatalf("bitbucket GCM must not be invoked without a linked repository: %#v", runner.calls)
 		}
 		wantSources := []Source{SourceEnvironment, SourceVault, SourceGitHubCLI, SourceGCM, SourceAnonymous}
 		if got := attemptSources(resolution); !reflect.DeepEqual(got, wantSources) {
 			t.Fatalf("attempt sources = %v, want %v", got, wantSources)
 		}
 		gcmAttempt := resolution.Attempts[3]
-		if gcmAttempt.Outcome != OutcomeSkipped || !strings.Contains(gcmAttempt.Detail, "REST capability is unconfirmed") {
+		if gcmAttempt.Outcome != OutcomeSkipped || !strings.Contains(gcmAttempt.Detail, "requires a linked repository") {
 			t.Fatalf("GCM fallback attempt = %#v", gcmAttempt)
 		}
 	})
+}
+
+func TestResolveBitbucketGCMValidatedBearerWireFormats(t *testing.T) {
+	runner := &fakeRunner{handler: func(req CommandRequest) (CommandResult, error) {
+		return CommandResult{Stdout: []byte("username=bitbucket-user\npassword=bitbucket-gcm-token\n")}, nil
+	}}
+	chain := testChain(map[string]string{}, emptyVault(), runner)
+	repo := forge.RepoRef{Host: forge.HostBitbucket, Owner: "acme", Repo: "api"}
+	type validation struct {
+		credential  Credential
+		repo        forge.RepoRef
+		hasDeadline bool
+	}
+	var validations []validation
+	chain.CredentialValidator = func(ctx context.Context, credential Credential, gotRepo forge.RepoRef) error {
+		_, hasDeadline := ctx.Deadline()
+		validations = append(validations, validation{credential: credential, repo: gotRepo, hasDeadline: hasDeadline})
+		return nil
+	}
+
+	resolution := resolveRepoForTest(t, chain, forge.HostBitbucket, repo)
+	if resolution.Credential.Source != SourceGCM || resolution.Credential.Kind != KindBitbucketAccessToken || resolution.Credential.Token != "bitbucket-gcm-token" {
+		t.Fatalf("credential = %#v, want validated GCM Bearer/access-token credential", resolution.Credential)
+	}
+	if len(validations) != 1 {
+		t.Fatalf("validation calls = %d, want one Bearer validation", len(validations))
+	}
+	if validations[0].credential.Kind != KindBitbucketAccessToken || validations[0].repo != repo || !validations[0].hasDeadline {
+		t.Fatalf("validation = %#v, want bounded Bearer validation against linked repo", validations[0])
+	}
+	if len(runner.calls) != 1 || runner.calls[0].name != "git" {
+		t.Fatalf("helper calls = %#v, want only git credential fill", runner.calls)
+	}
+	gcm := runner.calls[0]
+	if gcm.stdin != "protocol=https\nhost=bitbucket.org\n\n" {
+		t.Fatalf("git credential stdin = %q", gcm.stdin)
+	}
+	if !gcm.hasDeadline || !containsEnv(gcm.env, "GIT_TERMINAL_PROMPT=0") || !containsEnv(gcm.env, "GCM_INTERACTIVE=never") {
+		t.Fatalf("git credential invocation is not bounded/noninteractive: %#v", gcm)
+	}
+	for _, assignment := range gcm.env {
+		if strings.HasPrefix(assignment, "GIT_CONFIG") {
+			t.Fatalf("git config must remain the user's normal config, got env override %q", assignment)
+		}
+	}
+
+	rest := resolution.Credential.ForgeCredential()
+	if rest.Kind != forge.CredentialBearer || rest.Token != "bitbucket-gcm-token" || rest.Username != "" {
+		t.Fatalf("REST credential = %#v, want Bearer token without username", rest)
+	}
+	pair := "x-token-auth:bitbucket-gcm-token"
+	wantGit := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pair))
+	if got := resolution.Credential.GitAuthHeader(); got != wantGit {
+		t.Fatalf("GitAuthHeader() = %q, want %q", got, wantGit)
+	}
+}
+
+func TestResolveBitbucketGCMFallsBackToDocumentedBasicWhenEmailExists(t *testing.T) {
+	runner := &fakeRunner{handler: func(req CommandRequest) (CommandResult, error) {
+		return CommandResult{Stdout: []byte("username=dev@example.test\npassword=bitbucket-user-api-token\n")}, nil
+	}}
+	chain := testChain(map[string]string{}, emptyVault(), runner)
+	repo := forge.RepoRef{Host: forge.HostBitbucket, Owner: "acme", Repo: "api"}
+	var kinds []Kind
+	chain.CredentialValidator = func(ctx context.Context, credential Credential, gotRepo forge.RepoRef) error {
+		kinds = append(kinds, credential.Kind)
+		if credential.Kind == KindBitbucketAccessToken {
+			return errors.New("bearer validation failed")
+		}
+		if gotRepo != repo {
+			return errors.New("wrong repository")
+		}
+		return nil
+	}
+
+	resolution := resolveRepoForTest(t, chain, forge.HostBitbucket, repo)
+	if resolution.Credential.Source != SourceGCM || resolution.Credential.Kind != KindBitbucketUserToken || resolution.Credential.Email != "dev@example.test" {
+		t.Fatalf("credential = %#v, want validated GCM Basic user API token", resolution.Credential)
+	}
+	if !reflect.DeepEqual(kinds, []Kind{KindBitbucketAccessToken, KindBitbucketUserToken}) {
+		t.Fatalf("validation kind order = %v, want Bearer then Basic", kinds)
+	}
+	rest := resolution.Credential.ForgeCredential()
+	if rest.Kind != forge.CredentialBasic || rest.Username != "dev@example.test" || rest.Token != "bitbucket-user-api-token" {
+		t.Fatalf("REST credential = %#v, want Basic email/token", rest)
+	}
+	pair := "x-bitbucket-api-token-auth:bitbucket-user-api-token"
+	wantGit := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pair))
+	if got := resolution.Credential.GitAuthHeader(); got != wantGit {
+		t.Fatalf("GitAuthHeader() = %q, want %q", got, wantGit)
+	}
+}
+
+func TestResolveBitbucketGCMInvalidOrInsufficientFallsBackWithRedaction(t *testing.T) {
+	repo := forge.RepoRef{Host: forge.HostBitbucket, Owner: "acme", Repo: "api"}
+
+	t.Run("bearer insufficient and username too ambiguous for Basic", func(t *testing.T) {
+		token := "plain-bitbucket-gcm-token"
+		username := "bitbucket-account-name"
+		runner := &fakeRunner{handler: func(req CommandRequest) (CommandResult, error) {
+			return CommandResult{Stdout: []byte("username=" + username + "\npassword=" + token + "\n")}, nil
+		}}
+		chain := testChain(map[string]string{}, emptyVault(), runner)
+		chain.CredentialValidator = func(ctx context.Context, credential Credential, gotRepo forge.RepoRef) error {
+			return errors.New("validation failed for " + token + " belonging to " + username)
+		}
+		resolution := resolveRepoForTest(t, chain, forge.HostBitbucket, repo)
+		if resolution.Credential.Kind != KindAnonymous {
+			t.Fatalf("credential = %#v, want anonymous fallback", resolution.Credential)
+		}
+		if len(runner.calls) != 1 {
+			t.Fatalf("helper calls = %#v, want one git credential fill", runner.calls)
+		}
+		gcmAttempt := resolution.Attempts[3]
+		if gcmAttempt.Outcome != OutcomeError || !strings.Contains(gcmAttempt.Detail, "failed linked repository/pull-request validation") {
+			t.Fatalf("GCM attempt = %#v", gcmAttempt)
+		}
+		if strings.Contains(gcmAttempt.Detail, token) || strings.Contains(gcmAttempt.Detail, username) {
+			t.Fatalf("unredacted GCM material in detail %q", gcmAttempt.Detail)
+		}
+		if !strings.Contains(gcmAttempt.Detail, "***") {
+			t.Fatalf("expected redaction mask in detail %q", gcmAttempt.Detail)
+		}
+	})
+
+	t.Run("unsupported helper shape is not validated", func(t *testing.T) {
+		runner := &fakeRunner{handler: func(req CommandRequest) (CommandResult, error) {
+			return CommandResult{Stdout: []byte("username=not-an-email\npassword=whitespace token\n")}, nil
+		}}
+		chain := testChain(map[string]string{}, emptyVault(), runner)
+		called := false
+		chain.CredentialValidator = func(ctx context.Context, credential Credential, gotRepo forge.RepoRef) error {
+			called = true
+			return nil
+		}
+		resolution := resolveRepoForTest(t, chain, forge.HostBitbucket, repo)
+		if resolution.Credential.Kind != KindAnonymous {
+			t.Fatalf("credential = %#v, want anonymous fallback", resolution.Credential)
+		}
+		if called {
+			t.Fatal("unsupported helper shape reached repo validation")
+		}
+		gcmAttempt := resolution.Attempts[3]
+		if gcmAttempt.Outcome != OutcomeError || !strings.Contains(gcmAttempt.Detail, "supported Bitbucket credential") {
+			t.Fatalf("GCM attempt = %#v", gcmAttempt)
+		}
+	})
+}
+
+func TestResolveForRepositoryRejectsHostMismatchBeforeHelpers(t *testing.T) {
+	runner := &fakeRunner{}
+	chain := testChain(map[string]string{}, emptyVault(), runner)
+	_, err := chain.ResolveForRepository(context.Background(), forge.HostBitbucket, forge.RepoRef{Host: forge.HostGitHub, Owner: "acme", Repo: "api"})
+	if err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("ResolveForRepository() = %v, want host mismatch", err)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("helper calls after host mismatch: %#v", runner.calls)
+	}
 }
 
 func TestVaultProviderSkippedWhenPlatformUnavailable(t *testing.T) {
