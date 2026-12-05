@@ -29,6 +29,7 @@ type proxyFake struct {
 	conflict         bool
 	kind             string
 	profile          string
+	defaultProfile   string
 	state            string
 	completeAfterGet int
 	findings         []analyzers.Finding
@@ -46,8 +47,11 @@ func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces":
 		var input map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&input)
+		f.mu.Lock()
+		defaultProfile := f.defaultProfile
+		f.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]string{"id": "work-1", "name": "Demo", "root_path": input["root_path"]})
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": "work-1", "name": "Demo", "root_path": input["root_path"], "default_profile": defaultProfile})
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces/work-1/diff-scans":
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
@@ -419,5 +423,77 @@ func TestProxiedDiffUsageErrorExitsTwo(t *testing.T) {
 	}
 	if fake.scanPostCount() != 0 {
 		t.Fatalf("usage error reached scan creation")
+	}
+}
+
+func parseProxyDiffConfig(t *testing.T, root string, extraArgs ...string) scanConfig {
+	t.Helper()
+	args := []string{root, "--diff", "main", "--head", "HEAD", "--quiet"}
+	args = append(args, extraArgs...)
+	cfg, err := parseScanFlags(args, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("parseScanFlags: %v", err)
+	}
+	return cfg
+}
+
+// TestProxiedDiffScanResolvesRepoConfig pins the same effective policy the
+// direct CLI uses before the request crosses the existing API envelope.
+func TestProxiedDiffScanResolvesRepoConfig(t *testing.T) {
+	cases := []struct {
+		name        string
+		extraArgs   []string
+		wantProfile string
+		wantMax     string
+	}{
+		{"repo config beats workspace and default", nil, "deep", `"max_findings":50`},
+		{"cli profile and max pieces win independently", []string{"--profile", "quick", "--max-findings", "3"}, "quick", `"max_findings":3`},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeScanRepoConfig(t, root, "version: 1\nprofile: deep\nbaseline: .bluntcode/missing.sarif\ngate: { fail_on: critical, max_findings: 50 }\nunknown_proxy_key: true\n")
+			fake := &proxyFake{kind: "diff", profile: "standard", defaultProfile: "pentest", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+			pointProxyAt(t, newProxyFakeServer(t, fake))
+			cfg := parseProxyDiffConfig(t, root, item.extraArgs...)
+			var stdout, stderr bytes.Buffer
+			code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+			if !handled || code != 0 {
+				t.Fatalf("run=(%d,%v), want proxy success; stdout=%q stderr=%q", code, handled, stdout.String(), stderr.String())
+			}
+			if fake.scanPostCount() != 1 {
+				t.Fatalf("diff scan posts=%d, want 1", fake.scanPostCount())
+			}
+			fake.mu.Lock()
+			body := fake.scanPosts[0]
+			fake.mu.Unlock()
+			for _, want := range []string{`"profile":"` + item.wantProfile + `"`, `"fail_on":"critical+"`, item.wantMax} {
+				if !strings.Contains(body, want) {
+					t.Fatalf("diff scan request missing %s: %s", want, body)
+				}
+			}
+			if !strings.Contains(stderr.String(), "unknown_proxy_key") {
+				t.Fatalf("unknown-key warning missing: %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestProxiedDiffScanRepoSchemaErrorExitsTwo(t *testing.T) {
+	root := t.TempDir()
+	writeScanRepoConfig(t, root, "version: 1\ngate: { max_findings: 0 }\n")
+	fake := &proxyFake{kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	cfg := parseProxyDiffConfig(t, root)
+	var stdout, stderr bytes.Buffer
+	code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+	if !handled || code != 2 {
+		t.Fatalf("run=(%d,%v), want schema exit 2; stderr=%q", code, handled, stderr.String())
+	}
+	if fake.scanPostCount() != 0 {
+		t.Fatalf("schema error reached diff scan creation")
+	}
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "positive integer") || !strings.Contains(stderr.String(), "usage: bluntcode scan") {
+		t.Fatalf("schema error output stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }

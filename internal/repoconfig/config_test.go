@@ -170,6 +170,20 @@ func TestResolveGatePiecesIndependently(t *testing.T) {
 	}
 }
 
+func TestResolveDiffScanWorkspaceFallbackAndEmptyFailOnOverride(t *testing.T) {
+	cfg, _, err := Parse([]byte("version: 1\ngate: { fail_on: high+, max_findings: 50 }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := ResolveDiffScan(cfg, ScanOverrides{FailOnSet: true}, WorkspaceSettings{Profile: analyzers.ProfileDeep})
+	if resolved.Profile != analyzers.ProfileDeep {
+		t.Fatalf("workspace profile fallback = %q, want deep", resolved.Profile)
+	}
+	if !resolved.Gate.FailOn.Empty() || resolved.Gate.MaxFindings != 50 {
+		t.Fatalf("explicit empty fail-on must clear only the severity piece: %+v", resolved.Gate)
+	}
+}
+
 func TestResolvePRScanExposesCommentAndSpecificSettings(t *testing.T) {
 	cfg, _, err := Parse([]byte(`
 version: 1

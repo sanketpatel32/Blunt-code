@@ -86,3 +86,90 @@ func TestRunScanCommandRepoConfigErrorsExitTwo(t *testing.T) {
 		})
 	}
 }
+
+func useTestScanCore(t *testing.T, app *appCore) {
+	t.Helper()
+	previous := openScanCore
+	openScanCore = func() (*appCore, func(), error) { return app, func() {}, nil }
+	t.Cleanup(func() { openScanCore = previous })
+}
+
+func writeScanRepoConfig(t *testing.T, root, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, ".bluntcode.yml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDirectDiffScanCommandResolvesRepoConfig runs the normal CLI entry point
+// with a hermetic scan core. The baseline key deliberately names a missing
+// file: reaching the diff scan proves schema v1 keeps baselines full-scan-only.
+func TestDirectDiffScanCommandResolvesRepoConfig(t *testing.T) {
+	cases := []struct {
+		name        string
+		head        string
+		extraArgs   []string
+		configGate  string
+		wantCode    int
+		wantWarning bool
+	}{
+		{"repo severity gate replaces diff default", "print('head')\n# BC_HIGH\n", nil, "fail_on: critical, max_findings: 50", 0, true},
+		{"cli max finding piece stays independent", "print('head')\n# BC_HIGH\n# BC_HIGH\n", []string{"--max-findings", "1"}, "fail_on: critical, max_findings: 50", 1, true},
+		{"explicit empty fail-on keeps legacy form and clears repo piece", "print('head')\n# BC_HIGH\n", []string{"--fail-on", ""}, "fail_on: high+, max_findings: 50", 0, true},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			repo, baseSHA, headSHA := cliDiffRepo(t, "print('base')\n", item.head)
+			writeScanRepoConfig(t, repo, "version: 1\nprofile: deep\nbaseline: .bluntcode/missing.sarif\ngate: { "+item.configGate+" }\nunknown_diff_key: true\n")
+			app, _ := cliDiffCore(t, repo, &cliDiffAnalyzer{})
+			useTestScanCore(t, app)
+			args := []string{repo, "--diff", baseSHA, "--head", headSHA, "--quiet"}
+			args = append(args, item.extraArgs...)
+			var stdout, stderr bytes.Buffer
+			code := runScanCommand(args, &stdout, &stderr)
+			if code != item.wantCode {
+				t.Fatalf("exit=%d, want %d; stdout=%q stderr=%q", code, item.wantCode, stdout.String(), stderr.String())
+			}
+			if !strings.Contains(stdout.String(), "(deep profile)") {
+				t.Fatalf("repo profile missing from normal output: %q", stdout.String())
+			}
+			if strings.Contains(stderr.String(), "baseline") {
+				t.Fatalf("diff scan unexpectedly resolved baseline: %q", stderr.String())
+			}
+			if got := strings.Contains(stderr.String(), "unknown_diff_key"); got != item.wantWarning {
+				t.Fatalf("unknown-key warning presence=%v, want %v; stderr=%q", got, item.wantWarning, stderr.String())
+			}
+		})
+	}
+}
+
+func TestDirectDiffScanCommandRepoSchemaErrorExitsTwo(t *testing.T) {
+	root := t.TempDir()
+	writeScanRepoConfig(t, root, "version: 1\nprofile: thorough\n")
+	app, _ := cliDiffCore(t, root, &cliDiffAnalyzer{})
+	useTestScanCore(t, app)
+	var stdout, stderr bytes.Buffer
+	code := runScanCommand([]string{root, "--diff", "main", "--quiet"}, &stdout, &stderr)
+	if code != 2 {
+		t.Fatalf("exit=%d, want 2; stderr=%q", code, stderr.String())
+	}
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "profile must be") || !strings.Contains(stderr.String(), "usage: bluntcode scan") {
+		t.Fatalf("schema error output stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}
+
+func TestApplyScanRepoConfigMissingFilePreservesLegacyInputs(t *testing.T) {
+	root := t.TempDir()
+	failOn, err := scans.ParseSeveritySpec("low")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := scanConfig{profile: analyzers.ProfileDeep, gate: scans.GateConfig{FailOn: failOn, MaxFindings: 3}, baseline: `typed.sarif`, baselineSet: true}
+	out, err := applyScanRepoConfig(in, root, analyzers.ProfileQuick, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.profile != in.profile || out.gate != in.gate || out.baseline != in.baseline || out.baselineSet != in.baselineSet {
+		t.Fatalf("missing repo config changed scan input: in=%+v out=%+v", in, out)
+	}
+}
