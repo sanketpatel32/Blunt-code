@@ -24,8 +24,12 @@ import (
 // DiffRequest requests one asynchronous diff scan. Head accepts a revision or
 // gitx.SourceIndex/gitx.SourceWorktree; an empty head means the worktree.
 // IgnoreRules and the scan profile apply identically to both materialized
-// sides. PRMeta is provenance supplied by the caller; diff orchestration never
-// contacts a forge or derives it on its own.
+// sides. PRMeta is provenance supplied by the caller or Prepare; diff
+// orchestration never contacts a forge or derives it on its own. Prepare runs
+// inside the scan queue slot before any other diff preparation. It may fill
+// Repo, Base, Head, IgnoreRules and Profile when they are unset, and owns the
+// final PRMeta value; it may not replace values the request already supplied
+// or mutate the request-owned lifecycle fields.
 type DiffRequest struct {
 	Repo         string
 	Base         string
@@ -36,7 +40,7 @@ type DiffRequest struct {
 	Profile      string
 	Untrusted    bool
 	IgnoreRules  []string
-	Prepare      func(context.Context) (*core.PRScanMeta, error)
+	Prepare      func(ctx context.Context, scanID string, req *DiffRequest) error
 	PRMeta       *core.PRScanMeta
 }
 
@@ -44,18 +48,6 @@ type DiffRequest struct {
 // Unlike full scans, the public diff row is created before the slot: preparing
 // it would require git materialization, and that work belongs inside the slot.
 func (s *Service) StartDiff(ctx context.Context, work core.Workspace, req DiffRequest) (core.Scan, error) {
-	if req.Repo == "" {
-		return core.Scan{}, fmt.Errorf("diff repo is required")
-	}
-	if req.Base == "" {
-		return core.Scan{}, fmt.Errorf("diff base is required")
-	}
-	if req.Head == "" {
-		req.Head = gitx.SourceWorktree
-	}
-	if req.Profile == "" {
-		req.Profile = analyzers.ProfileStandard
-	}
 	if req.DiffSource == "" {
 		if req.PRMeta != nil || req.Prepare != nil {
 			req.DiffSource = "pr"
@@ -63,8 +55,21 @@ func (s *Service) StartDiff(ctx context.Context, work core.Workspace, req DiffRe
 			req.DiffSource = "local"
 		}
 	}
-	if req.DiffKey == "" {
-		req.DiffKey = req.DiffSource + ":" + req.Base + "..." + req.Head
+	switch req.DiffSource {
+	case "pr", "local", "hook":
+	default:
+		return core.Scan{}, fmt.Errorf("diff source must be pr, local, or hook")
+	}
+	// Pull-request preparation is deliberately lazy: the forge fetch is slot-
+	// local work and may supply the refs. Explicit local and hook requests keep
+	// the synchronous validation contract because there is no forge callback
+	// that can legitimately invent their inputs.
+	lazyPrepare := req.Prepare != nil && req.DiffSource == "pr"
+	if !lazyPrepare {
+		if err := validateDiffRefs(req); err != nil {
+			return core.Scan{}, err
+		}
+		applyDiffRequestDefaults(&req)
 	}
 
 	s.mu.Lock()
@@ -118,6 +123,67 @@ func (s *Service) StartDiff(ctx context.Context, work core.Workspace, req DiffRe
 	return scan, nil
 }
 
+func validateDiffRefs(req DiffRequest) error {
+	if req.Repo == "" {
+		return fmt.Errorf("diff repo is required")
+	}
+	if req.Base == "" {
+		return fmt.Errorf("diff base is required")
+	}
+	return nil
+}
+
+func applyDiffRequestDefaults(req *DiffRequest) {
+	if req.Head == "" {
+		req.Head = gitx.SourceWorktree
+	}
+	if req.Profile == "" {
+		req.Profile = analyzers.ProfileStandard
+	}
+	if req.DiffKey == "" {
+		req.DiffKey = req.DiffSource + ":" + req.Base + "..." + req.Head
+	}
+}
+
+// prepareDiffRequest is the first slot-local preparation step. The callback
+// receives the durable scan ID and mutates req in place, but explicit request
+// inputs and lifecycle ownership win over callback mutations.
+func (s *Service) prepareDiffRequest(ctx context.Context, scanID string, req *DiffRequest) error {
+	if req.Prepare != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		original := *req
+		if err := req.Prepare(ctx, scanID, req); err != nil {
+			return fmt.Errorf("prepare diff scan: %w", err)
+		}
+		if original.Repo != "" {
+			req.Repo = original.Repo
+		}
+		if original.Base != "" {
+			req.Base = original.Base
+		}
+		if original.Head != "" {
+			req.Head = original.Head
+		}
+		if original.IgnoreRules != nil {
+			req.IgnoreRules = original.IgnoreRules
+		}
+		if original.Profile != "" {
+			req.Profile = original.Profile
+		}
+		req.UseMergeBase = original.UseMergeBase
+		req.DiffSource = original.DiffSource
+		req.DiffKey = original.DiffKey
+		req.Untrusted = original.Untrusted
+	}
+	if err := validateDiffRefs(*req); err != nil {
+		return err
+	}
+	applyDiffRequestDefaults(req)
+	return nil
+}
+
 type diffSidePrepared struct {
 	root        string
 	scan        core.Scan
@@ -168,6 +234,20 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 
 	if ctx.Err() != nil {
 		return
+	}
+	if err := s.prepareDiffRequest(ctx, scan.ID, &req); err != nil {
+		log.Printf("diff scan %s prepare callback failed: %v", scan.ID, err)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if scan.DiffKey == "" && req.DiffKey != "" {
+		if err := s.db.UpdateDiffScanKey(context.Background(), scan.ID, req.DiffKey); err != nil {
+			log.Printf("diff scan %s could not persist derived diff key: %v", scan.ID, err)
+			return
+		}
+		scan.DiffKey = req.DiffKey
 	}
 	if err := s.setState(scan.ID, "preparing", ""); err != nil {
 		return
@@ -404,15 +484,6 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 		return nil, err
 	}
 	prMeta := req.PRMeta
-	if req.Prepare != nil {
-		preparedMeta, err := req.Prepare(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("prepare diff metadata: %w", err)
-		}
-		if preparedMeta != nil {
-			prMeta = preparedMeta
-		}
-	}
 
 	baseScan, err := s.db.CreateScanWithFiles(ctx, core.Scan{WorkspaceID: work.ID, Kind: core.ScanKindDiffBase, Profile: req.Profile, State: "queued", CandidateFileCount: basePrep.candidateCount, SelectedFileCount: basePrep.snapshot.SelectedFileCount, Snapshot: basePrep.snapshot}, basePrep.files)
 	if err != nil {
