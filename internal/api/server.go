@@ -42,6 +42,10 @@ type Server struct {
 	openFolder func(dir string) error
 	cache      *workspaceCaches
 	token      string
+	// diffPRRepo is the P4-owned resolver for app-owned PR content stores.
+	// It stays nil in D4, so PR previews report source_unavailable rather
+	// than reading the registered workspace root.
+	diffPRRepo scans.PRPreviewRepoResolver
 	// wsLocks serializes per-workspace check-and-act sequences (active-scan
 	// probe then delete, active-scan probe then start) that are otherwise a
 	// read-then-act race on the scans table.
@@ -132,6 +136,13 @@ func StaticGuard(next http.Handler) http.Handler { return securityMiddleware(nex
 // SetShutdown connects the local stop action to the host application's
 // graceful shutdown lifecycle. It is deliberately supplied by cmd, not HTTP.
 func (s *Server) SetShutdown(fn func()) { s.shutdown = fn }
+
+// SetDiffPreviewRepoResolver installs the P4 app-owned PR store resolver.
+// It is configuration, not scan input: callers never supply repository paths
+// through preview or diff-scan HTTP requests.
+func (s *Server) SetDiffPreviewRepoResolver(fn scans.PRPreviewRepoResolver) {
+	s.diffPRRepo = fn
+}
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.health)
 	s.mux.HandleFunc("GET /api/v1/session", s.session)
