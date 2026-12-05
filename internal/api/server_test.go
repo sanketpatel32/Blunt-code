@@ -1058,10 +1058,14 @@ func TestRecentScansListsAcrossWorkspacesNewestFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := completedScan(t, s, alpha.ID, "completed", finding("ruff", "A1", "src/a1.py", "old issue", analyzers.SeverityHigh, analyzers.CategoryCorrectness))
-	second := completedScan(t, s, beta.ID, "completed", finding("ruff", "B1", "src/b1.py", "beta issue", analyzers.SeverityLow, analyzers.CategoryCorrectness))
+	base := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	first := trendScan(t, s, alpha.ID, "completed", base, finding("ruff", "A1", "src/a1.py", "old issue", analyzers.SeverityHigh, analyzers.CategoryCorrectness))
+	second := trendScan(t, s, beta.ID, "completed", base.Add(time.Minute), finding("ruff", "B1", "src/b1.py", "beta issue", analyzers.SeverityLow, analyzers.CategoryCorrectness))
 	third, err := s.db.CreateScan(ctx, core.Scan{WorkspaceID: alpha.ID, State: "running"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.SQL.ExecContext(ctx, `UPDATE scans SET started_at=? WHERE id=?`, base.Add(2*time.Minute).UTC().Format(time.RFC3339Nano), third.ID); err != nil {
 		t.Fatal(err)
 	}
 
