@@ -298,6 +298,10 @@ func runRemoteScan(cfg scanConfig, stdout, stderr io.Writer) (int, bool) {
 // injected, keeping signal-driven Ctrl+C behavior testable without sending a
 // real signal to the test process. A nil channel uses os/signal as usual.
 func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, interrupts <-chan os.Signal) (int, bool) {
+	if unsupported := remoteUnsupported(cfg); len(unsupported) > 0 {
+		fmt.Fprintf(stderr, "bluntcode scan: the app is already running and holds the data directory; remote scans cannot honor %s — close the app or drop those flags\n", strings.Join(unsupported, ", "))
+		return 3, true
+	}
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	defer rootCancel()
 	client, ok := remoteClientFor(rootCtx)

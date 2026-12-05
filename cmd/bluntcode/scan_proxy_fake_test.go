@@ -442,17 +442,24 @@ func parseProxyDiffConfig(t *testing.T, root string, extraArgs ...string) scanCo
 func TestProxiedDiffScanResolvesRepoConfig(t *testing.T) {
 	cases := []struct {
 		name        string
+		repoProfile bool
 		extraArgs   []string
 		wantProfile string
 		wantMax     string
 	}{
-		{"repo config beats workspace and default", nil, "deep", `"max_findings":50`},
-		{"cli profile and max pieces win independently", []string{"--profile", "quick", "--max-findings", "3"}, "quick", `"max_findings":3`},
+		{"repo config beats workspace and default", true, nil, "deep", `"max_findings":50`},
+		{"workspace fills an omitted repo profile", false, nil, "pentest", `"max_findings":50`},
+		{"cli profile and max pieces win independently", true, []string{"--profile", "quick", "--max-findings", "3"}, "quick", `"max_findings":3`},
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeScanRepoConfig(t, root, "version: 1\nprofile: deep\nbaseline: .bluntcode/missing.sarif\ngate: { fail_on: critical, max_findings: 50 }\nunknown_proxy_key: true\n")
+			config := "version: 1\n"
+			if item.repoProfile {
+				config += "profile: deep\n"
+			}
+			config += "baseline: .bluntcode/missing.sarif\ngate: { fail_on: critical, max_findings: 50 }\nunknown_proxy_key: true\n"
+			writeScanRepoConfig(t, root, config)
 			fake := &proxyFake{kind: "diff", profile: "standard", defaultProfile: "pentest", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
 			pointProxyAt(t, newProxyFakeServer(t, fake))
 			cfg := parseProxyDiffConfig(t, root, item.extraArgs...)
