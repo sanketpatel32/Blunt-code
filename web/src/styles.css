@@ -2190,6 +2190,40 @@ dialog.modal-dialog.code-preview-dialog { width: min(58rem, calc(100% - 2 * var(
 .setting-control select:focus-visible { outline: var(--rule-focus) solid var(--color-focus); outline-offset: 2px; }
 .danger-setting h3 { color: var(--color-danger-text); }
 
+/* Integration host cards keep secret entry local to one explicit form. The
+   two-card grid collapses before labels or controls become narrow enough to
+   wrap one word per line. */
+.integration-scope { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, 20rem); align-items: end; gap: var(--space-lg); padding: var(--space-md) 0; border-bottom: var(--rule) solid var(--color-rule-faint); }
+.integration-scope h3 { margin: 0 0 var(--space-2xs); font-size: var(--text-sm); font-weight: 600; }
+.integration-scope p { max-width: 40rem; margin: 0; color: var(--color-ink-soft); font-size: var(--text-sm); line-height: 1.5; }
+.integration-scope-control { display: grid; gap: var(--space-2xs); }
+.integration-scope-control label { color: var(--color-ink-faint); font: 600 var(--text-xs) var(--font-body); }
+.integration-scope-control select { min-height: 2.5rem; padding: 0 var(--space-sm); border: var(--rule) solid var(--color-field-edge); border-radius: var(--radius-button); background: var(--color-surface); color: var(--color-ink); font: 600 var(--text-sm) var(--font-body); }
+.integration-scope-control select:focus-visible { outline: var(--rule-focus) solid var(--color-focus); outline-offset: 2px; }
+.integration-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); margin: var(--space-md) 0 var(--space-lg); }
+.integration-card-header { flex-direction: row; align-items: flex-start; justify-content: space-between; gap: var(--space-md); }
+.integration-state { display: grid; gap: var(--space-sm); margin: 0; }
+.integration-state div { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: var(--space-sm); }
+.integration-state dt { color: var(--color-ink-faint); font: 600 var(--text-xs) var(--font-mono); }
+.integration-state dd { margin: 0; color: var(--color-ink); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.integration-message { margin: var(--space-md) 0 0; color: var(--color-ink-soft); font-size: var(--text-sm); line-height: 1.5; }
+.integration-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-md); }
+.integration-live { min-height: 1.25rem; margin-top: var(--space-sm); color: var(--color-ink-soft); font-size: var(--text-sm); }
+.integration-live:empty { min-height: 0; }
+.integration-form { display: grid; gap: var(--space-md); margin-top: var(--space-md); padding-top: var(--space-md); border-top: var(--rule) solid var(--color-rule-faint); }
+.integration-field { display: grid; gap: var(--space-2xs); }
+.integration-field label { color: var(--color-ink); font: 600 var(--text-sm) var(--font-body); }
+.integration-hint { margin: 0; color: var(--color-ink-soft); font-size: var(--text-xs); line-height: 1.45; }
+.integration-error { margin: var(--space-2xs) 0 0; color: var(--color-danger-text); font-size: var(--text-sm); line-height: 1.45; }
+.integration-form-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+@media (max-width: 56rem) {
+  .integration-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 40rem) {
+  .integration-scope { grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .integration-state div { grid-template-columns: minmax(0, 1fr); gap: var(--space-3xs); }
+}
+
 /* ── About ─────────────────────────────────────────────────────── */
 .about-card { max-width: none; width: 100%; padding: var(--space-xl); }
 .about-card h2 { margin-top: 0; font-family: var(--font-display); font-weight: 600; display: flex; align-items: center; gap: var(--space-sm); }
