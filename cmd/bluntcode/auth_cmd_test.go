@@ -158,6 +158,30 @@ func TestAuthStatusShowsSourceAndKindNeverToken(t *testing.T) {
 	}
 }
 
+func TestAuthStatusBitbucketDoesNotProbeGCMWithoutRepo(t *testing.T) {
+	calls := 0
+	runner := func(ctx context.Context, req auth.CommandRequest) (auth.CommandResult, error) {
+		calls++
+		return auth.CommandResult{ExitCode: 1}, nil
+	}
+	chain := &auth.Chain{
+		LookupEnv:      func(string) string { return "" },
+		Vault:          newCLIMemoryVault(),
+		VaultAvailable: true,
+		Runner:         runner,
+	}
+	code, stdout, stderr := runAuthForTest([]string{"status", "bitbucket"}, "", authDeps{vault: newCLIMemoryVault(), chain: chain})
+	if code != 0 {
+		t.Fatalf("status exit = %d stderr %q", code, stderr)
+	}
+	if calls != 0 {
+		t.Fatalf("status probed helpers without a linked repository: %d calls", calls)
+	}
+	if !strings.Contains(stdout, "anonymous") || !strings.Contains(stdout, "not claimed here") {
+		t.Fatalf("status output is not explicit about unvalidated GCM fallback:\n%s", stdout)
+	}
+}
+
 func TestAuthStatusScrubsHelperFailuresAcrossAllOutput(t *testing.T) {
 	ghToken := "status-gh-failure-token"
 	gcmToken := "status-gcm-failure-token"
