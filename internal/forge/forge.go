@@ -54,6 +54,13 @@ type Forge interface {
 	Identity(ctx context.Context) (Identity, error)                             // may return ErrNoIdentity
 }
 
+// RepositoryValidator is deliberately separate from identity: a credential
+// can read a linked repository even when it exposes no user identity (for
+// example a Bitbucket access token).
+type RepositoryValidator interface {
+	ValidateRepository(ctx context.Context, repo RepoRef) error
+}
+
 // PR is the host-neutral subset of pull request metadata needed for scanning,
 // staleness checks, and inbox display.
 type PR struct {

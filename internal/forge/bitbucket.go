@@ -102,6 +102,28 @@ func (c *bitbucketClient) BranchTip(ctx context.Context, repo RepoRef, branch st
 	return raw.Target.Hash, nil
 }
 
+// ValidateRepository performs the repository access check required before a
+// credential is trusted for PR work. It does not call /2.0/user: identity is
+// optional and is unavailable for access tokens by design.
+func (c *bitbucketClient) ValidateRepository(ctx context.Context, repo RepoRef) error {
+	path, err := c.repoPath(repo)
+	if err != nil {
+		return err
+	}
+	var raw struct {
+		FullName string `json:"full_name"`
+	}
+	_, err = c.api.getJSON(ctx, "validate repository", c.api.apiURL(path), &raw)
+	if err != nil {
+		return err
+	}
+	owner, name, err := splitFullRepoName(raw.FullName)
+	if err != nil || !strings.EqualFold(owner, repo.Owner) || !strings.EqualFold(name, repo.Repo) {
+		return c.api.protocolError("validate repository", "response repository does not match the requested repository")
+	}
+	return nil
+}
+
 func (c *bitbucketClient) Identity(ctx context.Context) (Identity, error) {
 	if c.api.credential.Kind != CredentialBasic {
 		return Identity{}, &Error{Host: HostBitbucket, Op: "identity", Err: ErrNoIdentity, Message: "access tokens and anonymous access do not expose a user identity"}
