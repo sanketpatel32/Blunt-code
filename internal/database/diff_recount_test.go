@@ -48,7 +48,7 @@ func TestRecountDiffScansSuppressesExistingOnly(t *testing.T) {
 	if err := db.SQL.QueryRowContext(ctx, `SELECT id,fingerprint FROM findings WHERE scan_id=? AND rule_id='FIXED'`, base.ID).Scan(&fixedID, &fixedFP); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.PersistDiffResult(ctx, DiffScanResultInput{ScanID: head.ID, BaseScanID: base.ID, DiffVerdict: "block", Head: []DiffFindingClassUpdate{{FindingID: introID, DiffClass: "introduced"}, {FindingID: existingID, DiffClass: "existing"}}, Base: []DiffFindingClassUpdate{{FindingID: fixedID, DiffClass: "fixed"}}}); err != nil {
+	if err := db.PersistDiffResult(ctx, DiffScanResultInput{ScanID: head.ID, BaseScanID: base.ID, DiffVerdict: "block", Head: []DiffFindingClassUpdate{{FindingID: introID, DiffClass: "introduced"}, {FindingID: existingID, DiffClass: "existing", MatchedBaseFingerprint: "basefp"}}, Base: []DiffFindingClassUpdate{{FindingID: fixedID, DiffClass: "fixed"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.CompleteScan(ctx, head.ID, "completed", ""); err != nil {
@@ -57,7 +57,7 @@ func TestRecountDiffScansSuppressesExistingOnly(t *testing.T) {
 	if err := db.CompleteScan(ctx, base.ID, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	for _, fp := range []string{introFP, existingFP, fixedFP} {
+	for _, fp := range []string{introFP, "basefp", fixedFP} {
 		if _, err := db.AddSuppression(ctx, work.ID, fp, "test"); err != nil {
 			t.Fatal(err)
 		}
