@@ -620,6 +620,29 @@ func TestClassifyAddedAndUnchangedUnmatchedTiers(t *testing.T) {
 	requireHeadClass(t, result, 1, DiffClassRelated)
 }
 
+func TestNormalizeDiffPathIsOSIndependent(t *testing.T) {
+	for input, want := range map[string]string{
+		".":               "",
+		"./src//a.py":     "src/a.py",
+		`src\a.py`:        "src/a.py",
+		"src/../src/a.py": "src/a.py",
+	} {
+		if got := normalizeDiffPath(input); got != want {
+			t.Errorf("normalizeDiffPath(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestLineEvidenceNormalizesLineTerminatorsOnly(t *testing.T) {
+	evidence := NewLineEvidence(nil, func(DiffSide, string, int) (string, bool) {
+		return "  content\r\n", true
+	})
+	got, ok := evidence.Line(DiffSideHead, "main.py", 1)
+	if !ok || got != "  content" {
+		t.Fatalf("line evidence = %q, %v; want indentation preserved and terminator removed", got, ok)
+	}
+}
+
 func TestDiffResultVerdictPriority(t *testing.T) {
 	if got := (DiffResult{Incomplete: true, Counts: DiffCounts{Introduced: 1}}).Verdict(true); got != DiffVerdictIncomplete {
 		t.Fatalf("incomplete verdict = %q", got)
