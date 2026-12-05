@@ -5,8 +5,8 @@ package main
 // same engine behind loopback auth, so the CLI now drives its scan API for
 // the flag subset the API can express — "scan this folder" keeps working
 // while the app is open. Flags the API cannot honor (--watch/--watch-poll/
-// --watch-quiet, --baseline, --format github) still refuse, naming exactly
-// what cannot be proxied; --jobs and --incremental ride the scan body.
+// --watch-quiet, --baseline) still refuse, naming exactly what cannot be
+// proxied; --jobs and --incremental ride the scan body.
 
 import (
 	"bufio"
@@ -22,6 +22,7 @@ import (
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/api"
+	"bluntcode/internal/core"
 	"bluntcode/internal/events"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
@@ -43,9 +44,6 @@ func remoteUnsupported(cfg scanConfig) []string {
 	}
 	if cfg.baseline != "" {
 		flags = append(flags, "--baseline")
-	}
-	if cfg.format == scanFormatGitHub {
-		flags = append(flags, "--format github")
 	}
 	return flags
 }
@@ -162,6 +160,7 @@ type remoteScan struct {
 	WorkspaceID  string `json:"workspace_id"`
 	State        string `json:"state"`
 	Profile      string `json:"profile"`
+	Kind         string `json:"kind"`
 	StartedAt    string `json:"started_at"`
 	FinishedAt   string `json:"finished_at"`
 	New          int    `json:"new_count"`
@@ -189,6 +188,31 @@ type remoteFindingsPage struct {
 type remoteFixed struct {
 	ComparisonAvailable bool `json:"comparison_available"`
 	TotalFixed          int  `json:"total_fixed"`
+}
+
+// effectiveRemoteProfile applies the API's empty-means-standard rule before
+// comparing a requested scan with one that is already running.
+func effectiveRemoteProfile(profile string) string {
+	if profile == "" {
+		return analyzers.ProfileStandard
+	}
+	return profile
+}
+
+// canAttachRemoteScan is deliberately conservative: a 409 scan id is only
+// proof that some scan exists, so the CLI must fetch the row and see both
+// that it is a full scan and that it uses the profile this invocation would
+// have started. Execution-shaping options (target, jobs, incremental) make
+// the request non-interchangeable with an already-running scan and refuse
+// the attach instead of silently following the wrong run.
+func canAttachRemoteScan(cfg scanConfig, scan remoteScan) bool {
+	if scan.Kind != core.ScanKindFull {
+		return false
+	}
+	if cfg.target != "" || cfg.jobs != 0 || cfg.incremental {
+		return false
+	}
+	return effectiveRemoteProfile(scan.Profile) == effectiveRemoteProfile(cfg.profile)
 }
 
 // remoteClientFor verifies the recorded port is a live Blunt Code server
@@ -265,6 +289,13 @@ func streamRemoteEvents(ctx context.Context, c *remoteClient, scanID string, w i
 // remotely — including handled failures — and (_, false) when no reachable
 // server exists, so the caller can print the classic lock message.
 func runRemoteScan(cfg scanConfig, stdout, stderr io.Writer) (int, bool) {
+	return runRemoteScanWithInterrupts(cfg, stdout, stderr, nil)
+}
+
+// runRemoteScanWithInterrupts is runRemoteScan with the interrupt channel
+// injected, keeping signal-driven Ctrl+C behavior testable without sending a
+// real signal to the test process. A nil channel uses os/signal as usual.
+func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, interrupts <-chan os.Signal) (int, bool) {
 	if unsupported := remoteUnsupported(cfg); len(unsupported) > 0 {
 		fmt.Fprintf(stderr, "bluntcode scan: the app is already running and holds the data directory; remote scans cannot honor %s — close the app or drop those flags\n", strings.Join(unsupported, ", "))
 		return 3, true
@@ -310,6 +341,7 @@ func runRemoteScan(cfg scanConfig, stdout, stderr io.Writer) (int, bool) {
 	}
 	scanBody += `}`
 	var scanID string
+	attached := false
 	status, data, err = client.request(rootCtx, http.MethodPost, "api/v1/workspaces/"+work.ID+"/scans", scanBody)
 	switch {
 	case err != nil:
@@ -322,14 +354,20 @@ func runRemoteScan(cfg scanConfig, stdout, stderr io.Writer) (int, bool) {
 			return 3, true
 		}
 		scanID = started.ID
-	case apiErrorCode(data) == "SCAN_ALREADY_ACTIVE":
-		// A scan already running on this workspace answers 409 with its ID —
-		// attach to it, the remote cousin of the second-launch handoff.
+	case status == http.StatusConflict && apiErrorCode(data) == "SCAN_ALREADY_ACTIVE":
 		scanID = apiConflictScanID(data)
-		if scanID == "" {
-			fmt.Fprintf(stderr, "bluntcode scan: %s\n", apiErrorMessage(data, status))
+		attachable := false
+		if scanID != "" {
+			var running remoteScan
+			if err := client.getJSON(rootCtx, "api/v1/scans/"+scanID, &running); err == nil && running.ID == scanID {
+				attachable = canAttachRemoteScan(cfg, running)
+			}
+		}
+		if !attachable {
+			fmt.Fprintln(stderr, "bluntcode scan: another scan is running")
 			return 3, true
 		}
+		attached = true
 		if !cfg.quiet {
 			fmt.Fprintf(stderr, "bluntcode scan: a scan is already running on %s in the app; following it\n", work.Name)
 		}
@@ -337,21 +375,27 @@ func runRemoteScan(cfg scanConfig, stdout, stderr io.Writer) (int, bool) {
 		fmt.Fprintf(stderr, "bluntcode scan: could not start scan via the running app: %s\n", apiErrorMessage(data, status))
 		return 3, true
 	}
-	return finishRemoteScan(rootCtx, client, cfg, work, scanID, stdout, stderr)
+	return finishRemoteScan(rootCtx, client, cfg, work, scanID, attached, interrupts, stdout, stderr)
 }
 
 // finishRemoteScan waits for the remote scan to reach a terminal state —
-// polling the scan record while an SSE tail renders progress — honoring
-// --timeout (POSTs cancel) and Ctrl+C (first cancels, second exits 130).
-func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig, work remoteWorkspace, scanID string, stdout, stderr io.Writer) (int, bool) {
+// polling the scan record while an SSE tail renders progress. A scan this
+// invocation started keeps the local cancel contract: timeout or the first
+// Ctrl+C asks the server to cancel, and a second Ctrl+C exits 130. A scan it
+// only attached to is never cancelled here; Ctrl+C detaches instead.
+func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig, work remoteWorkspace, scanID string, attached bool, interruptOverride <-chan os.Signal, stdout, stderr io.Writer) (int, bool) {
 	eventsCtx, stopEvents := context.WithCancel(ctx)
 	defer stopEvents()
 	if !cfg.quiet {
 		go streamRemoteEvents(eventsCtx, client, scanID, stderr)
 	}
-	interrupt := make(chan os.Signal, 2)
-	signal.Notify(interrupt, os.Interrupt)
-	defer signal.Stop(interrupt)
+	interrupt := interruptOverride
+	if interrupt == nil {
+		ch := make(chan os.Signal, 2)
+		signal.Notify(ch, os.Interrupt)
+		defer signal.Stop(ch)
+		interrupt = ch
+	}
 	deadline := time.After(cfg.timeout)
 	poll := time.NewTicker(scanStatePollInterval)
 	defer poll.Stop()
@@ -369,6 +413,12 @@ func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 				break
 			}
 			timedOut = true
+			if attached {
+				if !cfg.quiet {
+					fmt.Fprintf(stderr, "timeout after %s: detaching from scan; the scan keeps running in the app\n", cfg.timeout)
+				}
+				return 3, true
+			}
 			cancelRemoteScan(client, scanID)
 			grace.Reset(scanCancelGrace)
 		case <-grace.C:
@@ -378,8 +428,14 @@ func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 				scan.State = "timeout"
 				scan.ErrorSummary = "scan never reached a terminal state after cancellation"
 			}
-			return reportRemoteScan(ctx, client, cfg, work, scan, timedOut, interrupted, stdout, stderr)
+			return reportRemoteScan(ctx, client, cfg, work, scan, timedOut, stdout, stderr)
 		case <-interrupt:
+			if attached {
+				if !cfg.quiet {
+					fmt.Fprintln(stderr, "interrupt received: detaching from scan; the scan keeps running in the app")
+				}
+				return 130, true
+			}
 			if interrupted {
 				return 130, true
 			}
@@ -393,7 +449,7 @@ func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 			if !terminalScanState(scan.State) {
 				continue
 			}
-			return reportRemoteScan(ctx, client, cfg, work, scan, timedOut, interrupted, stdout, stderr)
+			return reportRemoteScan(ctx, client, cfg, work, scan, timedOut, stdout, stderr)
 		}
 	}
 }
@@ -430,7 +486,7 @@ func fetchRemoteFindings(ctx context.Context, client *remoteClient, scanID strin
 // reportRemoteScan assembles the same scanSummary the local path prints —
 // analyzer runs, severity counts, and previous-scan comparison — then writes
 // the requested output and resolves the exit code through the shared gate.
-func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig, work remoteWorkspace, scan remoteScan, timedOut, interrupted bool, stdout, stderr io.Writer) (int, bool) {
+func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig, work remoteWorkspace, scan remoteScan, timedOut bool, stdout, stderr io.Writer) (int, bool) {
 	findings := fetchRemoteFindings(ctx, client, scan.ID)
 	perAnalyzer := map[string]int{}
 	summary := scanSummary{
@@ -486,14 +542,28 @@ func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 	if summary.persistent < 0 {
 		summary.persistent = 0
 	}
-	// Document formats fetch the same export the server writes, then land on
-	// --output or stdout exactly like the local renderers' bytes would.
-	documentFormats := remoteDocumentPath(cfg.format) != ""
+	// Document formats land on --output or stdout exactly like the local
+	// renderers' bytes would. Every format except github reuses the server's
+	// export bytes; github has no server export because the annotation stream
+	// is CI-client output, so it is rendered here from the finalized findings
+	// already fetched through /api/v1.
+	documentFormats := cfg.format == scanFormatGitHub || remoteDocumentPath(cfg.format) != ""
 	if documentFormats {
-		doc, err := client.getBytes(ctx, fmt.Sprintf("api/v1/scans/%s/%s", scan.ID, remoteDocumentPath(cfg.format)))
-		if err != nil {
-			fmt.Fprintf(stderr, "bluntcode scan: could not fetch %s report: %v\n", cfg.format, err)
-			return 3, true
+		var doc []byte
+		if cfg.format == scanFormatGitHub {
+			model := reports.Build(reports.Input{
+				WorkspaceName: work.Name, WorkspacePath: work.RootPath, ScanID: scan.ID, Profile: scan.Profile,
+				State: scan.State, StartedAt: summary.startedAt, FinishedAt: summary.finishedAt,
+				Findings: findings, Runs: summary.runs,
+			})
+			doc = reports.GitHubAnnotationsWithCap(model, cfg.githubCap)
+		} else {
+			var err error
+			doc, err = client.getBytes(ctx, fmt.Sprintf("api/v1/scans/%s/%s", scan.ID, remoteDocumentPath(cfg.format)))
+			if err != nil {
+				fmt.Fprintf(stderr, "bluntcode scan: could not fetch %s report: %v\n", cfg.format, err)
+				return 3, true
+			}
 		}
 		if cfg.output != "" {
 			if err := reports.WriteBytesAtomic(cfg.output, doc, 0o600); err != nil {
@@ -529,9 +599,6 @@ func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 	case !documentFormats || cfg.output != "":
 		writeScanHuman(stdout, summary)
 	}
-	if interrupted {
-		return 130, true
-	}
 	code := scanExitCode(summary.state, summary.timedOut)
 	gated := findings
 	if len(cfg.gateAnalyzers) > 0 || len(cfg.gateCategories) > 0 {
@@ -548,7 +615,7 @@ func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 
 // remoteDocumentPath maps --format values to the API export paths that carry
 // the same bytes the local renderers produce; text and github never reach
-// here (text renders the summary, github is refused up front).
+// here (text renders the summary, github is rendered client-side).
 func remoteDocumentPath(format string) string {
 	switch format {
 	case scanFormatJSON:

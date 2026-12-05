@@ -20,6 +20,12 @@ on a Windows runner (`windows-latest`) in hosted CI.
 | `4` | The scan was cancelled (single Ctrl+C) |
 | `130` | Stopped with a double Ctrl+C |
 
+When the CLI attaches to a scan already running in the app instead of starting
+it, Ctrl+C detaches the client with exit `130` and leaves that scan running;
+a timeout while attached also detaches the client with exit `3` rather than
+cancelling a scan it does not own. Scans the CLI started itself keep the
+cancellation behavior in the table above.
+
 Incompleteness takes precedence over the gate: gates are only evaluated on a
 clean, complete scan, so a build never goes green because an analyzer died
 and the findings it would have reported are missing.
