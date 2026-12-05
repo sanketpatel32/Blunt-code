@@ -84,11 +84,19 @@ func effectivePolicyExcludes(root string, base []string, policy ScanPolicy) []st
 	return discovery.WorkspaceExcludes(root, base)
 }
 
-// preparePolicyScan performs policy-aware discovery and creates the scan row,
-// but deliberately does not start the asynchronous full-scan lifecycle. It is
-// the setup half used by policy callers (and later by diff orchestration);
-// executePolicy is the synchronous execution half.
-func (s *Service) preparePolicyScan(ctx context.Context, work core.Workspace, profile string, excludes []string, policy ScanPolicy) (core.Scan, core.Workspace, []core.FileEntry, func(string) bool, error) {
+// policyPreparation is the reusable discovery half of a policy scan. Scan-row
+// creation stays outside it because ordinary policy scans create the row here
+// while diff scans must create their public queued row before a slot exists.
+type policyPreparation struct {
+	work              core.Workspace
+	files             []core.FileEntry
+	effectiveExcludes []string
+	snapshot          *core.ScanSnapshot
+	candidateCount    int
+	deselect          func(string) bool
+}
+
+func (s *Service) preparePolicyInputs(ctx context.Context, work core.Workspace, profile string, excludes []string, policy ScanPolicy) (policyPreparation, error) {
 	if profile == "" {
 		profile = "standard"
 	}
@@ -96,28 +104,40 @@ func (s *Service) preparePolicyScan(ctx context.Context, work core.Workspace, pr
 	info, err := os.Stat(work.RootPath)
 	switch {
 	case err == nil && !info.IsDir():
-		return core.Scan{}, work, nil, nil, fmt.Errorf("%w: %s is a file, not a directory", ErrWorkspaceRootMissing, work.RootPath)
+		return policyPreparation{}, fmt.Errorf("%w: %s is a file, not a directory", ErrWorkspaceRootMissing, work.RootPath)
 	case errors.Is(err, fs.ErrNotExist):
-		return core.Scan{}, work, nil, nil, fmt.Errorf("%w: %s no longer exists", ErrWorkspaceRootMissing, work.RootPath)
+		return policyPreparation{}, fmt.Errorf("%w: %s no longer exists", ErrWorkspaceRootMissing, work.RootPath)
 	case err != nil:
-		return core.Scan{}, work, nil, nil, fmt.Errorf("%w: %s", ErrWorkspaceRootMissing, err)
+		return policyPreparation{}, fmt.Errorf("%w: %s", ErrWorkspaceRootMissing, err)
 	}
 	effectiveExcludes := effectivePolicyExcludes(work.RootPath, excludes, policy)
 	found, err := discovery.DiscoverWithOptions(ctx, work.RootPath, excludes, discovery.DiscoverOptions{IgnoreRules: policy.IgnoreRules})
 	if err != nil {
-		return core.Scan{}, work, nil, nil, err
+		return policyPreparation{}, err
 	}
 	overrides, err := s.db.PathOverrides(ctx, work.ID)
 	if err != nil {
-		return core.Scan{}, work, nil, nil, err
+		return policyPreparation{}, err
 	}
 	applyPathOverrides(found.Files, overrides)
 	snapshot := s.snapshotWithPolicy(ctx, work, profile, found.Files, effectiveExcludes, found.SkipCounts, found.DependencyInputs, policy)
-	scan, err := s.db.CreateScanWithFiles(ctx, core.Scan{WorkspaceID: work.ID, Kind: policy.kindOrFull(), Profile: profile, State: "queued", CandidateFileCount: len(found.Files), SelectedFileCount: snapshot.SelectedFileCount, Snapshot: snapshot}, found.Files)
+	return policyPreparation{work: work, files: found.Files, effectiveExcludes: effectiveExcludes, snapshot: snapshot, candidateCount: len(found.Files), deselect: s.selectionDeselectedWithPolicy(ctx, work.ID, policy)}, nil
+}
+
+// preparePolicyScan performs policy-aware discovery and creates the scan row,
+// but deliberately does not start the asynchronous full-scan lifecycle. It is
+// the setup half used by policy callers (and later by diff orchestration);
+// executePolicy is the synchronous execution half.
+func (s *Service) preparePolicyScan(ctx context.Context, work core.Workspace, profile string, excludes []string, policy ScanPolicy) (core.Scan, core.Workspace, []core.FileEntry, func(string) bool, error) {
+	prep, err := s.preparePolicyInputs(ctx, work, profile, excludes, policy)
 	if err != nil {
-		return core.Scan{}, work, nil, nil, err
+		return core.Scan{}, prep.work, nil, nil, err
 	}
-	return scan, work, found.Files, s.selectionDeselectedWithPolicy(ctx, work.ID, policy), nil
+	scan, err := s.db.CreateScanWithFiles(ctx, core.Scan{WorkspaceID: prep.work.ID, Kind: policy.kindOrFull(), Profile: profile, State: "queued", CandidateFileCount: prep.candidateCount, SelectedFileCount: prep.snapshot.SelectedFileCount, Snapshot: prep.snapshot}, prep.files)
+	if err != nil {
+		return core.Scan{}, prep.work, nil, nil, err
+	}
+	return scan, prep.work, prep.files, prep.deselect, nil
 }
 
 // selectionDeselectedWithPolicy is selectionDeselected plus the explicit
