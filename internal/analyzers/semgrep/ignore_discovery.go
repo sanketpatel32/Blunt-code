@@ -82,10 +82,14 @@ func (a *Adapter) filterIgnoredTargets(ctx context.Context, plan analyzers.Analy
 	if err != nil {
 		return plan, nil, fmt.Errorf("semgrep ignore discovery output was incomplete or unrecognized: %w", err)
 	}
+	ignoredSet := make(map[string]struct{}, len(ignoredTargets))
+	for _, target := range ignoredTargets {
+		ignoredSet[target] = struct{}{}
+	}
 	ignored := make([]string, 0)
 	filtered := make([]string, 0, len(inputs))
 	for _, file := range inputs {
-		if targetIgnored(file, root, ignoredTargets) {
+		if targetIgnored(file, root, ignoredSet) {
 			ignored = append(ignored, file)
 			continue
 		}
@@ -167,13 +171,18 @@ func windowsAbsoluteTarget(target string) bool {
 	return len(target) >= 3 && ((target[0] >= 'a' && target[0] <= 'z') || (target[0] >= 'A' && target[0] <= 'Z')) && target[1] == ':' && (target[2] == '\\' || target[2] == '/')
 }
 
-func targetIgnored(file, root string, ignoredTargets []string) bool {
-	key := canonicalTargetPath(root, file)
-	separator := string(filepath.Separator)
-	for _, ignored := range ignoredTargets {
-		if key == ignored || strings.HasPrefix(key, ignored+separator) {
+func targetIgnored(file, root string, ignoredTargets map[string]struct{}) bool {
+	// Native discovery may collapse a broad ignore to the ignored directory
+	// rather than repeating every descendant. Walk the selected file's short
+	// ancestry chain instead of comparing every file against every listing row.
+	for current := canonicalTargetPath(root, file); ; {
+		if _, ignored := ignoredTargets[current]; ignored {
 			return true
 		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return false
+		}
+		current = parent
 	}
-	return false
 }
