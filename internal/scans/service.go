@@ -64,6 +64,7 @@ type queuedScan struct {
 	opts     ScanOptions
 	policy   ScanPolicy
 	deselect func(string) bool
+	diff     *DiffRequest
 	ctx      context.Context
 }
 
