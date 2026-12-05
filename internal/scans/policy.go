@@ -3,7 +3,6 @@ package scans
 import (
 	"context"
 	"os"
-	"sort"
 	"strings"
 
 	"bluntcode/internal/core"
@@ -142,13 +141,4 @@ func (s *Service) selectionDeselectedWithPolicy(ctx context.Context, workspaceID
 
 func statWorkspaceRoot(root string) (os.FileInfo, error) {
 	return os.Stat(root)
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
 }

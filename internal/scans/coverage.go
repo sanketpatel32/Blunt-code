@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/core"
@@ -150,8 +149,4 @@ func relativeEvaluatedPaths(root string, paths []string) []string {
 		out = append(out, analyzers.RelativePath(root, path))
 	}
 	return out
-}
-
-func isWindowsAbsForTest(path string) bool {
-	return strings.Contains(path, ":\\") || strings.HasPrefix(path, `\`)
 }
