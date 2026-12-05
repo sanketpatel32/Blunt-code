@@ -22,7 +22,7 @@ describe('SignedOut', () => {
     document.body.append(host);
     root = createRoot(host);
     await act(async () => { root.render(<SignedOut />); });
-    expect(host.querySelector('h1')?.textContent).toBe('Open Blunt Code from its launcher');
+    expect(host.querySelector('h1')?.textContent).toBe('This tab signed out');
     expect(host.textContent).toContain('Sign in:');
   });
 });

@@ -420,11 +420,12 @@ describe('FilesPage empty states and excluded labels', () => {
     expect(host.textContent).not.toContain('Try a shorter search');
   });
 
-  it('keeps the search copy when scans ran but the tree is empty or the view is filtered', async () => {
+  it('separates the scan-empty dead end from filtered search copy', async () => {
     const scanned = { id: 'ws-1', name: 'Scanned', root_path: 'C:\\code\\scanned', last_scan_at: '2026-09-01T00:00:00Z' };
     const scannedEmpty = await localRender(scanned, { items: [] });
-    expect(scannedEmpty.textContent).toContain('No matching paths');
-    expect(scannedEmpty.textContent).toContain('Try a shorter search');
+    expect(scannedEmpty.textContent).toContain('No files discovered yet');
+    expect(scannedEmpty.textContent).toContain('The last scan selected no files — check the workspace path and exclusion rules.');
+    expect(scannedEmpty.textContent).not.toContain('Try a shorter search');
 
     await act(async () => { root.unmount(); });
     document.body.replaceChildren();
@@ -439,6 +440,7 @@ describe('FilesPage empty states and excluded labels', () => {
       search.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => { vi.advanceTimersByTime(200); });
+    expect(filtered.textContent).toContain('No matching paths');
     expect(filtered.textContent).toContain('Try a shorter search');
   });
 
