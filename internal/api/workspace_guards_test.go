@@ -55,6 +55,34 @@ func TestDeleteWorkspaceRejectsActiveScan(t *testing.T) {
 	}
 }
 
+// TestDeleteWorkspaceRejectsActiveDiffScan is acceptance test 3: although an
+// active diff scan must not block starting a full scan, workspace deletion
+// protects in-flight scans of every kind because their child rows and result
+// writes still belong to the workspace.
+func TestDeleteWorkspaceRejectsActiveDiffScan(t *testing.T) {
+	s := testServer(t)
+	ctx := context.Background()
+	work, err := s.db.CreateWorkspace(ctx, core.Workspace{RootPath: t.TempDir(), Name: "Diff busy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, err := s.db.CreateScan(ctx, core.Scan{WorkspaceID: work.ID, State: "running", Kind: core.ScanKindDiff, DiffKey: "example/repo#1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := get(t, s, http.MethodDelete, "/api/v1/workspaces/"+work.ID)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "SCAN_IN_PROGRESS") {
+		t.Fatalf("active diff scan must block workspace delete: %d %s", response.Code, response.Body.String())
+	}
+	if err := s.db.CompleteScan(ctx, scan.ID, "cancelled", ""); err != nil {
+		t.Fatal(err)
+	}
+	response = get(t, s, http.MethodDelete, "/api/v1/workspaces/"+work.ID)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("terminal diff scan must allow workspace delete: %d %s", response.Code, response.Body.String())
+	}
+}
+
 // TestUpdateWorkspaceValidatesDefaultProfile pins the PATCH boundary: the
 // stored default feeds the workspaces list's one-click Scan button and
 // POST /workspaces/{id}/scans already rejects unknown profiles, so a bogus
