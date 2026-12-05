@@ -235,7 +235,7 @@ func DiscoverWithOptions(ctx context.Context, root string, userExcludes []string
 		// Dependency inputs are tracked before any exclusion so a lockfile
 		// hidden from Files (smart skip) still routes osv/trivy — their
 		// vulnerability coverage is the reason lockfiles are kept at all.
-		if !entry.IsDir() && len(result.DependencyInputs) < maxDependencyInputs && isDependencyInput(filepath.Base(rel)) {
+		if !entry.IsDir() && len(result.DependencyInputs) < maxDependencyInputs && IsDependencyInput(filepath.Base(rel)) {
 			result.DependencyInputs = append(result.DependencyInputs, filepath.ToSlash(rel))
 		}
 		if DefaultExcluded(rel, entry.IsDir()) || excludedByUser(rel, userExcludes) {
@@ -295,9 +295,6 @@ var manifestFileNames = map[string]struct{}{
 	"mix.lock": {}, "pubspec.lock": {}, "chart.lock": {},
 }
 
-// isDependencyInput reports whether a basename is a dependency manifest or
-// lockfile. It reuses the artifact tables (lockFileNames) so "lockfile as a
-// dependency input" and "lockfile as an artifact" can never drift apart.
 // isReservedDeviceName reports whether base is a Windows reserved device
 // name — with or without an extension ("nul", "NUL.txt", "com1.log" all map
 // to the device). Only meaningful on Windows; elsewhere these are ordinary
@@ -323,7 +320,10 @@ func isReservedDeviceName(base string) bool {
 	return false
 }
 
-func isDependencyInput(base string) bool {
+// IsDependencyInput reports whether a basename is a dependency manifest or
+// lockfile. It reuses the artifact tables (lockFileNames) so "lockfile as a
+// dependency input" and "lockfile as an artifact" can never drift apart.
+func IsDependencyInput(base string) bool {
 	lower := strings.ToLower(base)
 	if _, ok := lockFileNames[lower]; ok {
 		return true
