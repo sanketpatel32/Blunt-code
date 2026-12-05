@@ -435,16 +435,32 @@ func severityRank(severity analyzers.Severity) int {
 	}
 }
 
-// identicalLineEvidence compares the finding anchor line on each side. Both
-// sides must be available; missing evidence is not equal to another missing
-// value, while two available blank lines are equal.
+// identicalLineEvidence compares every touched line in the finding range,
+// aligned relative to each side's own start line so a moved but otherwise
+// unchanged range can still match. Every compared line must be available;
+// missing evidence is not equal to another missing value, while two available
+// blank lines are equal.
 func identicalLineEvidence(lines LineEvidence, headEntry, baseEntry *findingEntry) bool {
 	if lines == nil || headEntry.startLine < 1 || baseEntry.startLine < 1 {
 		return false
 	}
-	headLine, headOK := lines.Line(DiffSideHead, headEntry.evidencePath, headEntry.startLine)
-	baseLine, baseOK := lines.Line(DiffSideBase, baseEntry.evidencePath, baseEntry.startLine)
-	return headOK && baseOK && headLine == baseLine
+	compared := false
+	for headLineNumber := headEntry.startLine; headLineNumber <= headEntry.endLine; headLineNumber++ {
+		if !lines.Touched(headEntry.comparePath, headLineNumber, headLineNumber) {
+			continue
+		}
+		baseLineNumber := baseEntry.startLine + headLineNumber - headEntry.startLine
+		if baseLineNumber < baseEntry.startLine || baseLineNumber > baseEntry.endLine {
+			return false
+		}
+		headLine, headOK := lines.Line(DiffSideHead, headEntry.evidencePath, headLineNumber)
+		baseLine, baseOK := lines.Line(DiffSideBase, baseEntry.evidencePath, baseLineNumber)
+		if !headOK || !baseOK || headLine != baseLine {
+			return false
+		}
+		compared = true
+	}
+	return compared
 }
 
 func unmatchedHeadClass(entry findingEntry, changes changeIndex, manifestsChanged bool) DiffClass {

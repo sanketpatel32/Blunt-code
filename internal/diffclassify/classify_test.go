@@ -253,6 +253,40 @@ func TestClassifyTouchedMovedFindingMatchesIdenticalLineEvidence(t *testing.T) {
 	requireHeadClass(t, result, 0, DiffClassExisting)
 }
 
+func TestClassifyMultilineRangeEvidenceUsesTouchedLines(t *testing.T) {
+	newPair := func() ([]analyzers.Finding, []analyzers.Finding) {
+		base := storedFingerprints([]analyzers.Finding{
+			testFinding("checkov", "CKV_AWS_1", "main.tf", "unsafe block", analyzers.SeverityHigh, 8, 9),
+		})
+		head := storedFingerprints([]analyzers.Finding{
+			testFinding("checkov", "CKV_AWS_1", "main.tf", "unsafe block", analyzers.SeverityHigh, 10, 11),
+		})
+		return head, base
+	}
+	hunks := fileHunks("main.tf", gitx.Hunk{BaseStart: 9, BaseCount: 1, HeadStart: 11, HeadCount: 1})
+	changes := changeMap(modifiedChange("main.tf"))
+
+	t.Run("identical touched endpoint matches despite unavailable untouched line", func(t *testing.T) {
+		head, base := newPair()
+		lines := lineMap{
+			{DiffSideBase, "main.tf", 9}:  "same endpoint",
+			{DiffSideHead, "main.tf", 11}: "same endpoint",
+		}
+		result := Classify(head, base, changes, NewLineEvidence(hunks, lines.read), Coverage{}, false)
+		requireHeadClass(t, result, 0, DiffClassExisting)
+	})
+
+	t.Run("different touched endpoint does not match", func(t *testing.T) {
+		head, base := newPair()
+		lines := lineMap{
+			{DiffSideBase, "main.tf", 9}:  "old endpoint",
+			{DiffSideHead, "main.tf", 11}: "new endpoint",
+		}
+		result := Classify(head, base, changes, NewLineEvidence(hunks, lines.read), Coverage{}, false)
+		requireHeadClass(t, result, 0, DiffClassIntroduced)
+	})
+}
+
 func TestClassifyDeletedFileIsFixedWithoutHeadCoverage(t *testing.T) {
 	base := storedFingerprints([]analyzers.Finding{
 		testFinding("ruff", "F401", "deleted.py", "unused import", analyzers.SeverityLow, 1, 1),
