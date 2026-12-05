@@ -614,6 +614,12 @@ func (d *DB) CreateScanWithFiles(ctx context.Context, scan core.Scan, files []co
 	if scan.State == "" {
 		scan.State = "queued"
 	}
+	if scan.Kind == "" {
+		scan.Kind = core.ScanKindFull
+	}
+	if scan.Kind != core.ScanKindFull && scan.Kind != core.ScanKindDiff && scan.Kind != core.ScanKindDiffBase {
+		return core.Scan{}, fmt.Errorf("invalid scan kind %q", scan.Kind)
+	}
 	now := time.Now().UTC()
 	scan.StartedAt = &now
 	if scan.Snapshot != nil {
@@ -634,7 +640,7 @@ func (d *DB) CreateScanWithFiles(ctx context.Context, scan core.Scan, files []co
 		return core.Scan{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO scans(id,workspace_id,state,profile,started_at,candidate_file_count,selected_file_count,snapshot_json) VALUES(?,?,?,?,?,?,?,?)`, scan.ID, scan.WorkspaceID, scan.State, scan.Profile, dbTime(now), scan.CandidateFileCount, scan.SelectedFileCount, scan.SnapshotJSON); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO scans(id,workspace_id,state,profile,kind,base_scan_id,diff_key,started_at,candidate_file_count,selected_file_count,snapshot_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, scan.ID, scan.WorkspaceID, scan.State, scan.Profile, scan.Kind, nullIfEmpty(scan.BaseScanID), nullIfEmpty(scan.DiffKey), dbTime(now), scan.CandidateFileCount, scan.SelectedFileCount, scan.SnapshotJSON); err != nil {
 		return core.Scan{}, err
 	}
 	for _, file := range files {
@@ -656,11 +662,11 @@ func scanSelectColumns(alias string) string {
 	if alias != "" {
 		prefix = alias + "."
 	}
-	columns := []string{"id", "workspace_id", "state", "profile", "started_at", "finished_at", "candidate_file_count", "selected_file_count", "total_findings", "critical_count", "high_count", "medium_count", "low_count", "info_count"}
+	columns := []string{"id", "workspace_id", "state", "profile", "kind", "started_at", "finished_at", "candidate_file_count", "selected_file_count", "total_findings", "critical_count", "high_count", "medium_count", "low_count", "info_count"}
 	for i, column := range columns {
 		columns[i] = prefix + column
 	}
-	return strings.Join(columns, ",") + `,COALESCE(` + prefix + `error_summary,''),` + prefix + `snapshot_json`
+	return strings.Join(columns, ",") + `,COALESCE(` + prefix + `base_scan_id,''),COALESCE(` + prefix + `diff_key,''),COALESCE(` + prefix + `error_summary,''),` + prefix + `snapshot_json`
 }
 
 // hydrateScanRow scans one row selected via scanSelectColumns into s — the
@@ -668,7 +674,7 @@ func scanSelectColumns(alias string) string {
 // included. It accepts *sql.Row and *sql.Rows alike.
 func hydrateScanRow(row interface{ Scan(dest ...any) error }, s *core.Scan) error {
 	var started, finished sql.NullString
-	if err := row.Scan(&s.ID, &s.WorkspaceID, &s.State, &s.Profile, &started, &finished, &s.CandidateFileCount, &s.SelectedFileCount, &s.TotalFindings, &s.CriticalCount, &s.HighCount, &s.MediumCount, &s.LowCount, &s.InfoCount, &s.ErrorSummary, &s.SnapshotJSON); err != nil {
+	if err := row.Scan(&s.ID, &s.WorkspaceID, &s.State, &s.Profile, &s.Kind, &started, &finished, &s.CandidateFileCount, &s.SelectedFileCount, &s.TotalFindings, &s.CriticalCount, &s.HighCount, &s.MediumCount, &s.LowCount, &s.InfoCount, &s.BaseScanID, &s.DiffKey, &s.ErrorSummary, &s.SnapshotJSON); err != nil {
 		return err
 	}
 	s.StartedAt, _ = parseNullableTime(started)

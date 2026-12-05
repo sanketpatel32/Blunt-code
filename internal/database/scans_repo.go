@@ -375,7 +375,7 @@ func (d *DB) RecentScans(ctx context.Context, filter RecentScansFilter) ([]Recen
 	for rows.Next() {
 		var item RecentScan
 		var started, finished sql.NullString
-		if err := rows.Scan(&item.ID, &item.WorkspaceID, &item.State, &item.Profile, &started, &finished, &item.CandidateFileCount, &item.SelectedFileCount, &item.TotalFindings, &item.CriticalCount, &item.HighCount, &item.MediumCount, &item.LowCount, &item.InfoCount, &item.ErrorSummary, &item.SnapshotJSON, &item.WorkspaceName); err != nil {
+		if err := rows.Scan(&item.ID, &item.WorkspaceID, &item.State, &item.Profile, &item.Kind, &started, &finished, &item.CandidateFileCount, &item.SelectedFileCount, &item.TotalFindings, &item.CriticalCount, &item.HighCount, &item.MediumCount, &item.LowCount, &item.InfoCount, &item.BaseScanID, &item.DiffKey, &item.ErrorSummary, &item.SnapshotJSON, &item.WorkspaceName); err != nil {
 			return nil, 0, err
 		}
 		item.StartedAt, _ = parseNullableTime(started)
