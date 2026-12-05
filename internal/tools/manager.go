@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"archive/tar"
 	"archive/zip"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -338,7 +340,10 @@ func (m Manager) InstallExecutable(ctx context.Context, a Artifact) error {
 	if a.ArchiveType == "zip" {
 		return m.installZIP(ctx, a)
 	}
-	if a.ArchiveType != "exe" {
+	if a.ArchiveType == "tar.gz" {
+		return m.installTarGz(ctx, a)
+	}
+	if a.ArchiveType != "exe" && a.ArchiveType != "binary" {
 		return fmt.Errorf("%s has unsupported artifact type %q", a.ToolID, a.ArchiveType)
 	}
 	tmp, err := m.Download(ctx, a)
@@ -571,6 +576,124 @@ func (m Manager) installZIP(ctx context.Context, a Artifact) error {
 		return fmt.Errorf("open %s archive: %w", a.ToolID, err)
 	}
 	defer zr.Close()
+	return m.installArchiveEntries(ctx, a, func(stage string) error {
+		var extracted int64
+		for _, f := range zr.File {
+			name, err := safeArchivePath(f.Name)
+			if err != nil {
+				return fmt.Errorf("unsafe archive path %q", f.Name)
+			}
+			if f.FileInfo().Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("unsafe archive symlink %q", f.Name)
+			}
+			dest := filepath.Join(stage, filepath.FromSlash(name))
+			if rel, err := filepath.Rel(stage, dest); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("unsafe archive path %q", f.Name)
+			}
+			if f.FileInfo().IsDir() {
+				if err := os.MkdirAll(dest, 0o700); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+				return err
+			}
+			in, err := f.Open()
+			if err != nil {
+				return err
+			}
+			n, copyErr := copyReader(dest, in, 0o700)
+			closeErr := in.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			extracted += n
+			if extracted > maxArchiveExtractedBytes {
+				return fmt.Errorf("archive for %s exceeds extraction limit", a.ToolID)
+			}
+		}
+		return nil
+	})
+}
+
+func (m Manager) installTarGz(ctx context.Context, a Artifact) error {
+	tmp, err := m.Download(ctx, a)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	file, err := os.Open(tmp)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	gz, err := gzip.NewReader(file)
+	if err != nil {
+		return fmt.Errorf("open %s archive: %w", a.ToolID, err)
+	}
+	defer gz.Close()
+	return m.installArchiveEntries(ctx, a, func(stage string) error {
+		tr := tar.NewReader(gz)
+		var extracted int64
+		for {
+			hdr, err := tr.Next()
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("read %s archive: %w", a.ToolID, err)
+			}
+			name, err := safeArchivePath(hdr.Name)
+			if err != nil {
+				return fmt.Errorf("unsafe archive path %q", hdr.Name)
+			}
+			dest := filepath.Join(stage, filepath.FromSlash(name))
+			if rel, err := filepath.Rel(stage, dest); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("unsafe archive path %q", hdr.Name)
+			}
+			switch hdr.Typeflag {
+			case tar.TypeDir:
+				mode := tarEntryMode(hdr.Mode, 0o700)
+				if err := os.MkdirAll(dest, mode); err != nil {
+					return err
+				}
+				if err := os.Chmod(dest, mode); err != nil {
+					return err
+				}
+			case tar.TypeReg, tar.TypeRegA:
+				if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+					return err
+				}
+				mode := tarEntryMode(hdr.Mode, 0o600)
+				n, copyErr := copyReader(dest, tr, mode)
+				if copyErr != nil {
+					return copyErr
+				}
+				if err := os.Chmod(dest, mode); err != nil {
+					return err
+				}
+				extracted += n
+				if extracted > maxArchiveExtractedBytes {
+					return fmt.Errorf("archive for %s exceeds extraction limit", a.ToolID)
+				}
+			default:
+				return fmt.Errorf("unsafe archive entry %q", hdr.Name)
+			}
+		}
+	})
+}
+
+const maxArchiveExtractedBytes = 4 << 30
+
+func tarEntryMode(headerMode int64, ownerMode os.FileMode) os.FileMode {
+	return os.FileMode(headerMode&0o777) | ownerMode
+}
+
+func (m Manager) installArchiveEntries(ctx context.Context, a Artifact, extract func(stage string) error) error {
 	destDir := filepath.Join(m.Root, a.ToolID, a.Version)
 	if m.IsReady(a) {
 		return nil
@@ -584,44 +707,8 @@ func (m Manager) installZIP(ctx context.Context, a Artifact) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	var extracted int64
-	for _, f := range zr.File {
-		name, err := safeArchivePath(f.Name)
-		if err != nil {
-			return fmt.Errorf("unsafe archive path %q", f.Name)
-		}
-		if f.FileInfo().Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("unsafe archive symlink %q", f.Name)
-		}
-		dest := filepath.Join(stage, filepath.FromSlash(name))
-		if rel, err := filepath.Rel(stage, dest); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("unsafe archive path %q", f.Name)
-		}
-		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(dest, 0o700); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
-			return err
-		}
-		in, err := f.Open()
-		if err != nil {
-			return err
-		}
-		n, copyErr := copyReader(dest, in, 0o700)
-		closeErr := in.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		extracted += n
-		if extracted > 4<<30 {
-			return fmt.Errorf("archive for %s exceeds extraction limit", a.ToolID)
-		}
+	if err := extract(stage); err != nil {
+		return err
 	}
 	if _, err := os.Stat(filepath.Join(stage, filepath.FromSlash(a.Executable))); err != nil {
 		return fmt.Errorf("archive for %s lacks %s", a.ToolID, a.Executable)

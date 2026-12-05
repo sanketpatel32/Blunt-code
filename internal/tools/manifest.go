@@ -50,7 +50,7 @@ type Artifact struct {
 	Platform    string `json:"platform"`
 	SourceURL   string `json:"source_url"`
 	SHA256      string `json:"sha256"`
-	ArchiveType string `json:"archive_type"` // exe, zip, or uv_tool wheel
+	ArchiveType string `json:"archive_type"` // exe, binary, zip, tar.gz, or uv_tool wheel
 	// Executable is relative to this artifact's private version directory.
 	// It may point into an archive's top-level directory.
 	Executable  string     `json:"executable"`
@@ -87,7 +87,7 @@ func (a Artifact) Validate() error {
 	if _, err := hex.DecodeString(a.SHA256); err != nil {
 		return fmt.Errorf("tool %s sha256: %w", a.ToolID, err)
 	}
-	if a.ArchiveType != "exe" && a.ArchiveType != "zip" && !(a.InstallKind == "uv_tool" && a.ArchiveType == "wheel") {
+	if a.ArchiveType != "exe" && a.ArchiveType != "binary" && a.ArchiveType != "zip" && a.ArchiveType != "tar.gz" && !(a.InstallKind == "uv_tool" && a.ArchiveType == "wheel") {
 		return fmt.Errorf("tool %s has unsupported archive type %q", a.ToolID, a.ArchiveType)
 	}
 	if a.Smoke != nil && len(a.Smoke.Args) == 0 {
