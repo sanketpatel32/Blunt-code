@@ -139,6 +139,15 @@ gate: { fail_on: high+, max_findings: 50 }
 	if resolved.Profile != analyzers.ProfileStandard || resolved.Gate.MaxFindings != 7 || !resolved.Gate.FailOn.Matches(analyzers.SeverityLow) || resolved.Baseline != `typed\baseline.sarif` {
 		t.Fatalf("CLI overrides lost: %+v", resolved)
 	}
+
+	scanIDCfg, _, err := Parse([]byte("version: 1\nbaseline: 01234567-89ab-cdef-0123-456789abcdef\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved = ResolveFullScan(root, scanIDCfg, ScanOverrides{}, workspace)
+	if resolved.Baseline != "01234567-89ab-cdef-0123-456789abcdef" {
+		t.Fatalf("scan-id baseline was treated as a path: %q", resolved.Baseline)
+	}
 }
 
 func TestResolveGatePiecesIndependently(t *testing.T) {
