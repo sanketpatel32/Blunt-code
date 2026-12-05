@@ -71,7 +71,7 @@ func TestIgnoreDiscoveryFiltersOnlySemgrepIgnoredSelectedPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	keep := filepath.Join(root, "space name[1]-é.py")
-	drop := filepath.Join(root, "drop.py")
+	drop := filepath.Join(root, "drop space[1]-é.py")
 	nested := filepath.Join(ignoredDir, "nested.py")
 	files := []string{keep, drop, nested}
 	for _, path := range files {
