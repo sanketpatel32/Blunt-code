@@ -325,6 +325,9 @@ func (s *Server) currentIntegrationView(ctx context.Context, host forge.Host, sc
 		return view
 	}
 	if offline {
+		if credential.Kind == auth.KindBitbucketAccessToken {
+			view.IdentityState = integrationIdentityLess
+		}
 		view.Message = appendIntegrationMessage(view.Message, "Offline mode is on; validation is paused.")
 		return view
 	}

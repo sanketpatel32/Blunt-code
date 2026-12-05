@@ -375,6 +375,19 @@ func TestOfflineModeRejectsNetworkValidation(t *testing.T) {
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "OFFLINE") {
 		t.Fatalf("offline validation must conflict: %d %s", response.Code, response.Body.String())
 	}
+
+	fixture.resolver.resolutions[forge.HostBitbucket] = auth.Resolution{Credential: auth.Credential{Host: forge.HostBitbucket, Kind: auth.KindBitbucketAccessToken, Token: "offline-secret", Source: auth.SourceVault}}
+	get := serve(fixture.server, fixture.request(http.MethodGet, "/api/v1/integrations", ""))
+	if get.Code != http.StatusOK {
+		t.Fatalf("offline GET: %d %s", get.Code, get.Body.String())
+	}
+	items := decodeIntegrationItems(t, get.Body.String())
+	if items[1].IdentityState != integrationIdentityLess || items[1].RepoAccess != integrationRepoUnverified || !strings.Contains(items[1].Message, "Offline mode") {
+		t.Fatalf("offline access token state mismatch: %+v", items[1])
+	}
+	if strings.Contains(get.Body.String(), "offline-secret") {
+		t.Fatal("offline GET leaked token material")
+	}
 }
 
 func TestDeleteIntegrationTokenRemovesOnlyVaultEntry(t *testing.T) {
