@@ -27,7 +27,7 @@ export function IntegrationSettings({ notify }: { notify: (notice: Notice) => vo
       <div className="integration-scope">
         <div>
           <h3>Repository validation scope</h3>
-          <p id="integration-scope-hint">Choose a workspace to validate tokens against its origin repository. Validation is separate from account identity, and credentials are sent only to the matching GitHub or Bitbucket API host.</p>
+          <p id="integration-scope-hint">Choose a workspace to validate tokens against its origin repository. Validation is separate from account identity, and credentials are sent only to the matching GitHub or Bitbucket API host. Effective credentials resolve in order: environment, encrypted vault, GitHub CLI, Git Credential Manager, then anonymous access.</p>
         </div>
         <div className="integration-scope-control">
           <label htmlFor="integration-workspace-scope">Workspace</label>
@@ -140,8 +140,8 @@ function IntegrationCard({ meta, view, workspaceID, notify, onChanged }: {
     setActionMessage('');
     try {
       await api.deleteIntegrationToken(meta.host);
-      setActionMessage('Stored token removed. Environment or credential-helper credentials can still apply.');
-      notify({ kind: 'success', text: `${meta.label} stored token removed.` });
+      setActionMessage('Any stored token was removed. Environment or credential-helper credentials can still apply.');
+      notify({ kind: 'success', text: `${meta.label} stored token removal finished.` });
       onChanged();
     } catch (error) {
       const text = message(error);
