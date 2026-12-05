@@ -3,6 +3,7 @@ package scans
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -285,12 +286,11 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 		return
 	}
 	tempRoot = root
-	prepared, err := s.prepareDiff(ctx, scan, work, req, tempRoot)
+	prepared, err := s.prepareDiff(ctx, scan, work, req, tempRoot, &baseScanID)
 	if err != nil {
 		log.Printf("diff scan %s prepare failed: %v", scan.ID, err)
 		return
 	}
-	baseScanID = prepared.base.scan.ID
 	if ctx.Err() != nil {
 		return
 	}
@@ -373,39 +373,98 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 
 	baseState := diffExecutionState(baseExecution)
 	diffState := combinedDiffExecutionState(baseExecution, headExecution)
-	if err := s.db.CompleteScan(context.Background(), prepared.base.scan.ID, baseState, ""); err != nil {
-		if fallbackErr := s.db.FinalizeDiffScanIfActive(context.Background(), prepared.base.scan.ID, "failed", err.Error()); fallbackErr != nil {
-			log.Printf("diff base scan %s finalization failed: %v", prepared.base.scan.ID, fallbackErr)
-		}
+	if _, err := s.completeDiffRow(prepared.base.scan.ID, baseState); err != nil {
+		log.Printf("diff base scan %s finalization failed: %v", prepared.base.scan.ID, err)
+		return
 	}
-	if err := s.db.CompleteScan(context.Background(), scan.ID, diffState, ""); err != nil {
-		if fallbackErr := s.db.FinalizeDiffScanIfActive(context.Background(), scan.ID, "failed", err.Error()); fallbackErr != nil {
-			log.Printf("diff scan %s finalization failed: %v", scan.ID, fallbackErr)
-		}
+	durableDiffState, err := s.completeDiffRow(scan.ID, diffState)
+	if err != nil {
+		log.Printf("diff scan %s finalization failed: %v", scan.ID, err)
+		return
 	}
 	if keep := config.MaxScansPerWorkspace(); keep > 0 {
 		if err := s.pruneOldScans(scan.WorkspaceID, keep); err != nil {
 			log.Printf("diff scan %s retention failed: %v", scan.ID, err)
 		}
 	}
-	s.emit(scan.ID, "scan.completed", map[string]any{"state": diffState, "diff_verdict": string(verdict)})
+	s.emit(scan.ID, "scan.completed", map[string]any{"state": durableDiffState, "diff_verdict": string(verdict)})
 	completed = true
 }
 
 func (s *Service) finishDiffAbnormal(scanID, baseScanID, state, summary string) {
+	var finalizeErr error
 	if baseScanID != "" {
 		if err := s.db.FinalizeDiffScanIfActive(context.Background(), baseScanID, state, summary); err != nil {
 			log.Printf("diff base scan %s abnormal finalization failed: %v", baseScanID, err)
+			finalizeErr = err
 		}
 	}
 	if err := s.db.FinalizeDiffScanIfActive(context.Background(), scanID, state, summary); err != nil {
 		log.Printf("diff scan %s abnormal finalization failed: %v", scanID, err)
+		finalizeErr = errors.Join(finalizeErr, err)
+	}
+
+	durableState := ""
+	stored, readErr := s.db.Scan(context.Background(), scanID)
+	switch {
+	case readErr == nil && isTerminalDiffScanState(stored.State):
+		durableState = stored.State
+	case readErr == nil:
+		readErr = fmt.Errorf("diff scan remains in non-terminal state %q", stored.State)
+	}
+
+	data := map[string]any{}
+	if durableState != "" {
+		data["state"] = durableState
+	}
+	if err := errors.Join(finalizeErr, readErr); err != nil {
+		data["error"] = err.Error()
 	}
 	eventType := "scan.completed"
-	if state == "cancelled" {
+	if durableState == "cancelled" || (durableState == "" && state == "cancelled") {
 		eventType = "scan.cancelled"
 	}
-	s.emit(scanID, eventType, map[string]any{"state": state})
+	s.emit(scanID, eventType, data)
+}
+
+func isTerminalDiffScanState(state string) bool {
+	switch state {
+	case "completed", "completed_with_warnings", "failed", "cancelled", "interrupted":
+		return true
+	default:
+		return false
+	}
+}
+
+// completeDiffRow writes the intended successful terminal state and verifies
+// the row that is actually durable. If the ordered completion write fails,
+// the row is failed as a fallback and an error is returned so the diff scan
+// never emits a successful event backed only by a fallback or missing write.
+func (s *Service) completeDiffRow(scanID, state string) (string, error) {
+	var completeErr error
+	if err := s.db.CompleteScan(context.Background(), scanID, state, ""); err != nil {
+		completeErr = err
+		if fallbackErr := s.db.FinalizeDiffScanIfActive(context.Background(), scanID, "failed", err.Error()); fallbackErr != nil {
+			return "", fmt.Errorf("complete diff row as %s: %v; fallback finalization: %w", state, err, fallbackErr)
+		}
+	}
+	stored, err := s.db.Scan(context.Background(), scanID)
+	if err != nil {
+		if completeErr != nil {
+			return "", fmt.Errorf("complete diff row as %s: %v; read terminal state: %w", state, completeErr, err)
+		}
+		return "", fmt.Errorf("read finalized diff row: %w", err)
+	}
+	if !isTerminalDiffScanState(stored.State) {
+		return "", fmt.Errorf("diff row remains in non-terminal state %q", stored.State)
+	}
+	if completeErr != nil {
+		return stored.State, fmt.Errorf("complete diff row as %s: %w", state, completeErr)
+	}
+	if stored.State != state {
+		return stored.State, fmt.Errorf("diff row finalized as %q, want %q", stored.State, state)
+	}
+	return stored.State, nil
 }
 
 type preparedDiff struct {
@@ -432,7 +491,7 @@ type preparedDiff struct {
 	manifestsChanged bool
 }
 
-func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Workspace, req DiffRequest, tempRoot string) (*preparedDiff, error) {
+func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Workspace, req DiffRequest, tempRoot string, baseScanID *string) (*preparedDiff, error) {
 	baseTip, err := gitx.RevParse(ctx, req.Repo, req.Base)
 	if err != nil {
 		return nil, fmt.Errorf("resolve diff base: %w", err)
@@ -504,6 +563,12 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 	if err != nil {
 		return nil, fmt.Errorf("prepare diff base input: %w", err)
 	}
+	baseScan, err := s.db.CreateScanWithFiles(ctx, core.Scan{WorkspaceID: work.ID, Kind: core.ScanKindDiffBase, Profile: req.Profile, State: "queued", CandidateFileCount: basePrep.candidateCount, SelectedFileCount: basePrep.snapshot.SelectedFileCount, Snapshot: basePrep.snapshot}, basePrep.files)
+	if err != nil {
+		return nil, err
+	}
+	*baseScanID = baseScan.ID
+
 	headPrep, err := s.preparePolicyInputs(ctx, work, req.Profile, excludes, headPolicy)
 	if err != nil {
 		return nil, fmt.Errorf("prepare diff head input: %w", err)
@@ -516,11 +581,6 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 		return nil, err
 	}
 	prMeta := req.PRMeta
-
-	baseScan, err := s.db.CreateScanWithFiles(ctx, core.Scan{WorkspaceID: work.ID, Kind: core.ScanKindDiffBase, Profile: req.Profile, State: "queued", CandidateFileCount: basePrep.candidateCount, SelectedFileCount: basePrep.snapshot.SelectedFileCount, Snapshot: basePrep.snapshot}, basePrep.files)
-	if err != nil {
-		return nil, err
-	}
 
 	return &preparedDiff{
 		tempRoot: tempRoot,
