@@ -180,3 +180,29 @@ func TestInlineIgnoreLeavesEnvelopeRedacted(t *testing.T) {
 		t.Fatalf("got %d findings, want 1 (wrong-rule directive is inert): %+v", len(findings), findings)
 	}
 }
+
+func TestUntrustedIgnoresBluntcodeInlineDirective(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "aws.py", "aws_key = \"AKIA"+"1234567890ABCDEF\" # bluntcode:ignore\n")
+	run := func(untrusted bool) int {
+		plan, err := New().Plan(context.Background(), analyzers.ScanRequest{WorkspaceRoot: dir, Files: []string{path}, Untrusted: untrusted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := New().Run(context.Background(), plan, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		findings, _, err := New().Normalize(context.Background(), result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(findings)
+	}
+	if got := run(false); got != 0 {
+		t.Fatalf("normal scan findings = %d, want inline ignore retained", got)
+	}
+	if got := run(true); got != 1 {
+		t.Fatalf("untrusted scan findings = %d, want seeded finding", got)
+	}
+}
