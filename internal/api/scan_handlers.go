@@ -13,7 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"bluntcode/internal/core"
 	"bluntcode/internal/database"
+	"bluntcode/internal/gitx"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
 )
@@ -226,6 +228,134 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 202, scan)
+}
+
+// startDiffScan accepts one local diff scan. It deliberately has no path or
+// file-list input: base and head are git revisions/sources, and analyzer inputs
+// come only from git materialization plus the pinned workspace root.
+func (s *Server) startDiffScan(w http.ResponseWriter, r *http.Request) {
+	work, ok := s.workspace(r)
+	if !ok {
+		fail(w, 404, "WORKSPACE_NOT_FOUND", "Workspace was not found.")
+		return
+	}
+	var input struct {
+		Base        string `json:"base"`
+		Head        string `json:"head"`
+		MergeBase   *bool  `json:"merge_base"`
+		Profile     string `json:"profile"`
+		FailOn      string `json:"fail_on"`
+		MaxFindings int    `json:"max_findings"`
+	}
+	if err := decode(r, &input); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+		fail(w, 400, "INVALID_JSON", "Invalid diff scan request.")
+		return
+	}
+	base := strings.TrimSpace(input.Base)
+	if base == "" {
+		failField(w, 400, "INVALID_DIFF_REQUEST", "base is required.", "base")
+		return
+	}
+	head := strings.TrimSpace(input.Head)
+	if head == "" {
+		head = gitx.SourceWorktree
+	}
+	useMergeBase := true
+	if input.MergeBase != nil {
+		useMergeBase = *input.MergeBase
+	}
+	if useMergeBase && head == gitx.SourceIndex {
+		failField(w, 400, "INVALID_DIFF_REQUEST", "merge_base cannot be used with head index because the index has no commit identity.", "merge_base")
+		return
+	}
+	if input.Profile != "" && input.Profile != "quick" && input.Profile != "standard" && input.Profile != "deep" && input.Profile != "pentest" {
+		fail(w, 400, "INVALID_PROFILE", "profile must be quick, standard, deep, or pentest.")
+		return
+	}
+	gate := scans.GateConfig{MaxFindings: input.MaxFindings}
+	if input.MaxFindings < 0 {
+		failField(w, 400, "INVALID_DIFF_REQUEST", "max_findings must not be negative.", "max_findings")
+		return
+	}
+	if strings.TrimSpace(input.FailOn) != "" {
+		failOn, err := scans.ParseSeveritySpec(input.FailOn)
+		if err != nil {
+			failField(w, 400, "INVALID_DIFF_REQUEST", err.Error(), "fail_on")
+			return
+		}
+		gate.FailOn = failOn
+	}
+	unlock := s.lockWorkspace(work.ID)
+	defer unlock()
+	if s.failRootUnavailable(w, work) {
+		return
+	}
+	if s.scans == nil {
+		fail(w, 503, "SCAN_ENGINE_UNAVAILABLE", "The scan engine is unavailable.")
+		return
+	}
+	patterns, err := s.userExcludes(r.Context(), work.ID)
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Could not load exclusion rules.")
+		return
+	}
+	scan, err := s.scans.StartDiff(r.Context(), work, scans.DiffRequest{
+		Repo:         work.RootPath,
+		Base:         base,
+		Head:         head,
+		UseMergeBase: useMergeBase,
+		DiffSource:   "local",
+		Profile:      input.Profile,
+		IgnoreRules:  patterns,
+		Gate:         gate,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, scans.ErrTooManyScans):
+			fail(w, 503, "SCAN_CAPACITY", "Too many scans are already running. Wait for one to finish.")
+		case errors.Is(err, scans.ErrWorkspaceRootMissing):
+			fail(w, http.StatusUnprocessableEntity, "WORKSPACE_ROOT_MISSING", err.Error())
+		default:
+			fail(w, 400, "INVALID_DIFF_REQUEST", err.Error())
+		}
+		return
+	}
+	writeJSON(w, 202, scan)
+}
+
+// diffSummary serves the durable diff verdict/count/coverage object written
+// before scan completion became visible. It is a subresource of the public
+// head scan; base rows remain internal implementation details.
+func (s *Server) diffSummary(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r)
+	if !validID(id) {
+		fail(w, 404, "SCAN_NOT_FOUND", "Scan was not found.")
+		return
+	}
+	scan, err := s.db.Scan(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "SCAN_NOT_FOUND", "Scan was not found.")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Could not load scan.")
+		return
+	}
+	if scan.Kind != core.ScanKindDiff || scan.DiffSummaryJSON == "" || scan.DiffSummaryJSON == "{}" {
+		fail(w, 404, "DIFF_SUMMARY_NOT_FOUND", "Diff summary was not found.")
+		return
+	}
+	var summary map[string]any
+	if err := json.Unmarshal([]byte(scan.DiffSummaryJSON), &summary); err != nil {
+		fail(w, 500, "DATABASE_ERROR", "Could not read diff summary.")
+		return
+	}
+	summary["scan_id"] = scan.ID
+	summary["state"] = scan.State
+	summary["head_sha"] = scan.HeadSHA
+	summary["base_sha"] = scan.BaseSHA
+	summary["diff_source"] = scan.DiffSource
+	writeJSON(w, 200, summary)
 }
 
 func terminalScanState(state string) bool {

@@ -41,6 +41,7 @@ type DiffRequest struct {
 	Profile      string
 	Untrusted    bool
 	IgnoreRules  []string
+	Gate         GateConfig
 	Prepare      func(ctx context.Context, scanID string, req *DiffRequest) error
 	PRMeta       *core.PRScanMeta
 }
@@ -349,7 +350,7 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 			introduced = append(introduced, headFindings[i])
 		}
 	}
-	gate := EvaluateGate(introduced, diffGateConfig())
+	gate := EvaluateGate(introduced, configuredDiffGate(req.Gate))
 	verdict := classified.Verdict(gate.Failed)
 
 	summaryJSON, err := diffSummaryJSON(classified, coverage, prepared, verdict)
@@ -829,6 +830,17 @@ func diffGateConfig() GateConfig {
 		panic(err)
 	}
 	return GateConfig{FailOn: failOn}
+}
+
+// DefaultDiffGateConfig is the shared diff-scan blocking rule: high and
+// critical Introduced findings block unless the caller configured another rule.
+func DefaultDiffGateConfig() GateConfig { return diffGateConfig() }
+
+func configuredDiffGate(gate GateConfig) GateConfig {
+	if !gate.Enabled() {
+		return diffGateConfig()
+	}
+	return gate
 }
 
 func diffExecutionState(execution policyExecution) string {

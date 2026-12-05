@@ -222,25 +222,25 @@ const (
 // read in full. UnevaluatedPaths are only paths proven to be partially read or
 // unparseable; absent paths and deliberate omissions are not coverage gaps.
 type AnalyzerCoverage struct {
-	AnalyzerID       string
-	Applicable       bool
-	Outcome          string
-	EvaluatedPaths   []string
-	UnevaluatedPaths []string
+	AnalyzerID       string   `json:"analyzer_id"`
+	Applicable       bool     `json:"applicable"`
+	Outcome          string   `json:"outcome"`
+	EvaluatedPaths   []string `json:"evaluated_paths,omitempty"`
+	UnevaluatedPaths []string `json:"unevaluated_paths,omitempty"`
 }
 
 // SideCoverage is the execution and materialization truth for one side.
 // Uncovered contains materializer skipped or rejected inputs; deliberate
 // untrusted-control omissions are not coverage gaps and must not be included.
 type SideCoverage struct {
-	Analyzers []AnalyzerCoverage
-	Uncovered []gitx.UncoveredPath
+	Analyzers []AnalyzerCoverage   `json:"analyzers"`
+	Uncovered []gitx.UncoveredPath `json:"uncovered,omitempty"`
 }
 
 // Coverage carries the base-side and head-side execution truth.
 type Coverage struct {
-	Base SideCoverage
-	Head SideCoverage
+	Base SideCoverage `json:"base"`
+	Head SideCoverage `json:"head"`
 }
 
 // ClassifiedFinding keeps the original finding (including its stored V2
@@ -259,11 +259,11 @@ type ClassifiedFinding struct {
 // Matched base-side Existing rows are bookkeeping duplicates of head Existing
 // rows and are not counted a second time.
 type DiffCounts struct {
-	Introduced   int
-	Related      int
-	Existing     int
-	Fixed        int
-	NotEvaluated int
+	Introduced   int `json:"introduced"`
+	Related      int `json:"related"`
+	Existing     int `json:"existing"`
+	Fixed        int `json:"fixed"`
+	NotEvaluated int `json:"not_evaluated"`
 }
 
 // DiffResult is the complete pure decision. Head and Base preserve their
