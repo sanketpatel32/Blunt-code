@@ -30,18 +30,19 @@ const APIVersion = "v1"
 var sseHeartbeatInterval = 15 * time.Second
 
 type Server struct {
-	db         *database.DB
-	bus        *events.Bus
-	scans      *scans.Service
-	tools      *tools.Service
-	paths      config.Paths
-	version    string
-	log        *slog.Logger
-	mux        *http.ServeMux
-	shutdown   func()
-	openFolder func(dir string) error
-	cache      *workspaceCaches
-	token      string
+	db           *database.DB
+	integrations integrationDeps
+	bus          *events.Bus
+	scans        *scans.Service
+	tools        *tools.Service
+	paths        config.Paths
+	version      string
+	log          *slog.Logger
+	mux          *http.ServeMux
+	shutdown     func()
+	openFolder   func(dir string) error
+	cache        *workspaceCaches
+	token        string
 	// wsLocks serializes per-workspace check-and-act sequences (active-scan
 	// probe then delete, active-scan probe then start) that are otherwise a
 	// read-then-act race on the scans table.
@@ -104,7 +105,7 @@ func New(db *database.DB, bus *events.Bus, scanService *scans.Service, toolServi
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{db: db, bus: bus, scans: scanService, tools: toolService, paths: paths, version: version, log: logger, mux: http.NewServeMux(), openFolder: openFolderInExplorer, cache: newWorkspaceCaches(), token: mustToken(), checkRoot: checkWorkspaceRoot, rootTimeout: rootCheckTimeout}
+	s := &Server{db: db, bus: bus, scans: scanService, tools: toolService, paths: paths, version: version, log: logger, mux: http.NewServeMux(), openFolder: openFolderInExplorer, cache: newWorkspaceCaches(), token: mustToken(), integrations: newIntegrationDeps(paths.DataDir), checkRoot: checkWorkspaceRoot, rootTimeout: rootCheckTimeout}
 	s.routes()
 	return s
 }
@@ -134,6 +135,9 @@ func StaticGuard(next http.Handler) http.Handler { return securityMiddleware(nex
 func (s *Server) SetShutdown(fn func()) { s.shutdown = fn }
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.health)
+	s.mux.HandleFunc("GET /api/v1/integrations", s.listIntegrations)
+	s.mux.HandleFunc("PUT /api/v1/integrations/{host}/token", s.putIntegrationToken)
+	s.mux.HandleFunc("DELETE /api/v1/integrations/{host}/token", s.deleteIntegrationToken)
 	s.mux.HandleFunc("GET /api/v1/session", s.session)
 	s.mux.HandleFunc("GET /api/v1/meta", s.meta)
 	s.mux.HandleFunc("GET /api/v1/stats", s.globalStats)
