@@ -35,3 +35,37 @@ func TestDefaultManifestPinsManagedUVAndSemgrep(t *testing.T) {
 		t.Fatalf("unexpected Semgrep artifact: %#v", semgrep)
 	}
 }
+
+func TestDefaultManifestLinuxToolCoverage(t *testing.T) {
+	manifest, err := DefaultManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]struct {
+		version     string
+		archiveType string
+		executable  string
+	}{
+		"ruff":             {"0.16.0", "tar.gz", "ruff-x86_64-unknown-linux-gnu/ruff"},
+		"biome":            {"2.5.6", "binary", "biome"},
+		"gitleaks-secrets": {"8.30.1", "tar.gz", "gitleaks"},
+		"osv-dependencies": {"2.5.1", "binary", "osv-scanner"},
+		"uv":               {"0.11.16", "tar.gz", "uv-x86_64-unknown-linux-gnu/uv"},
+		"semgrep":          {"1.172.0", "wheel", "semgrep"},
+	}
+	for id, want := range expected {
+		artifact, ok := manifest.Find(id, "linux-amd64")
+		if !ok {
+			t.Errorf("%s has no linux-amd64 artifact", id)
+			continue
+		}
+		if artifact.Version != want.version || artifact.ArchiveType != want.archiveType || artifact.Executable != want.executable || len(artifact.SHA256) != 64 {
+			t.Errorf("%s linux artifact = %#v, want version %s type %s executable %s with pinned sha256", id, artifact, want.version, want.archiveType, want.executable)
+		}
+	}
+	for _, id := range []string{"container-trivy", "iac-checkov", "sonarqube-server", "sonar-scanner", "java"} {
+		if artifact, ok := manifest.Find(id, "linux-amd64"); ok {
+			t.Errorf("%s unexpectedly has linux-amd64 artifact %#v", id, artifact)
+		}
+	}
+}
