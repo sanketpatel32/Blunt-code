@@ -117,14 +117,15 @@ func (a *Adapter) Normalize(_ context.Context, result analyzers.AnalyzerResult) 
 			severity = analyzers.SeverityInfo
 		}
 		f := analyzers.Finding{
-			AnalyzerID:  ID,
-			RuleID:      d.ID,
-			Title:       d.Title,
-			Message:     d.Message,
-			Severity:    severity,
-			Category:    analyzers.CategorySecurity,
-			Remediation: d.Remediation,
-			RawSeverity: d.Severity,
+			AnalyzerID:       ID,
+			RuleID:           d.ID,
+			Title:            d.Title,
+			Message:          d.Message,
+			Severity:         severity,
+			Category:         analyzers.CategorySecurity,
+			Remediation:      d.Remediation,
+			DocumentationURL: analyzers.CWEDocumentationURL(d.CWE),
+			RawSeverity:      d.Severity,
 			Metadata: map[string]any{
 				"target_url": resp.TargetURL,
 				"owasp":      d.OWASP,
