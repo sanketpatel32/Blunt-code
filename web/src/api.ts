@@ -1,5 +1,5 @@
 import { authHeaders } from './session';
-import type { AnalyzerStatus, ScanPlan, CompareResult, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, PathOverride, PentestProbeResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
+import type { AnalyzerStatus, ScanPlan, CompareResult, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
 
 const PREFIX = '/api/v1';
 
@@ -88,6 +88,13 @@ export const api = {
   settings: () => request<AppSettings>('/settings'),
   saveSettings: (input: Partial<AppSettings>) => request<AppSettings>('/settings', { method: 'PATCH', body: JSON.stringify(input) }),
   workspaces: async () => list<Workspace>(await request<Workspace[] | { workspaces?: Workspace[] }>('/workspaces')),
+  integrations: async (workspaceId?: string, opts?: ReadOptions) => {
+    const query = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
+    return list<IntegrationStatus>(await request<{ items?: IntegrationStatus[] }>(`/integrations${query}`, opts));
+  },
+  saveIntegrationToken: (host: IntegrationHost, input: IntegrationTokenInput) => request<IntegrationStatus>(`/integrations/${encodeURIComponent(host)}/token`, { method: 'PUT', body: JSON.stringify({ ...input, intent: 'store' }) }),
+  testIntegrationToken: (host: IntegrationHost, workspaceId?: string) => request<IntegrationStatus>(`/integrations/${encodeURIComponent(host)}/token`, { method: 'PUT', body: JSON.stringify({ intent: 'test', ...(workspaceId ? { workspace_id: workspaceId } : {}) }) }),
+  deleteIntegrationToken: (host: IntegrationHost) => request<void>(`/integrations/${encodeURIComponent(host)}/token`, { method: 'DELETE' }),
   /** Server-paged workspace list; sort key: name | last_opened | last_scan | findings */
   workspacesPage: (params: { page: number; page_size?: number; sort?: string; order?: 'asc' | 'desc'; search?: string; tag?: string }, opts?: ReadOptions) => {
     const q = new URLSearchParams();
