@@ -69,6 +69,7 @@ type scanCounters struct {
 	mu           sync.Mutex
 	succeededIDs map[string]bool
 	unevaluated  map[string][]string
+	ignored      map[string][]string
 }
 
 // NotInstalledDetail is the analyzer error recorded when a tool is missing and
@@ -76,7 +77,7 @@ type scanCounters struct {
 const NotInstalledDetail = "Not installed on this computer. Set it up from Tools."
 
 func newScanCounters() *scanCounters {
-	return &scanCounters{succeededIDs: map[string]bool{}, unevaluated: map[string][]string{}}
+	return &scanCounters{succeededIDs: map[string]bool{}, unevaluated: map[string][]string{}, ignored: map[string][]string{}}
 }
 
 func (c *scanCounters) markSucceeded(analyzerID string) {
@@ -103,6 +104,21 @@ func (c *scanCounters) unevaluatedPaths(analyzerID string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]string(nil), c.unevaluated[analyzerID]...)
+}
+
+func (c *scanCounters) recordIgnored(analyzerID string, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	c.mu.Lock()
+	c.ignored[analyzerID] = append(c.ignored[analyzerID], paths...)
+	c.mu.Unlock()
+}
+
+func (c *scanCounters) ignoredPaths(analyzerID string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.ignored[analyzerID]...)
 }
 
 // markWarned records a run that completed with degraded coverage (unparseable
@@ -336,6 +352,7 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 			if err == nil {
 				counters.markSucceeded(adapter.ID())
 				counters.recordUnevaluated(adapter.ID(), result.UnevaluatedPaths)
+				counters.recordIgnored(adapter.ID(), result.IgnoredPaths)
 				if len(result.Warnings) > 0 {
 					counters.markWarned()
 					counters.recordUnevaluated(adapter.ID(), batchParseFailureFiles(plan, result.Warnings))
@@ -543,9 +560,10 @@ func (s *Service) policyCoverage(ctx context.Context, scan core.Scan, work core.
 			}
 			if coverage.Outcome == "succeeded" || coverage.Outcome == "warned" {
 				paths := candidateEvaluatedPaths(adapter, scan, work, routing, adapterFiles)
-				evaluated, unevaluated := refineCoveragePaths(adapter.ID(), paths, counters.unevaluatedPaths(adapter.ID()))
+				evaluated, unevaluated, ignored := refineCoveragePathsWithIgnored(adapter.ID(), paths, counters.unevaluatedPaths(adapter.ID()), counters.ignoredPaths(adapter.ID()))
 				coverage.EvaluatedPaths = relativeEvaluatedPaths(work.RootPath, evaluated)
 				coverage.UnevaluatedPaths = relativeSortedUniquePaths(work.RootPath, unevaluated)
+				coverage.IgnoredPaths = relativeSortedUniquePaths(work.RootPath, ignored)
 			}
 		}
 		out = append(out, coverage)

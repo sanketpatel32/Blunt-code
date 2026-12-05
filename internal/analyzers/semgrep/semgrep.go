@@ -84,12 +84,29 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 	if req.Untrusted {
 		prefix = append(prefix, "--no-git-ignore", "--disable-nosem")
 	}
+	files := analyzers.FilesInside(req.WorkspaceRoot, req.Files)
+	commands := a.commandSpecs(prefix, files, req.WorkspaceRoot)
+	metadata := map[string]any{"rules_path": a.RulesPath, "rules_source": "bundled_local", "offline": true}
+	if !req.Untrusted {
+		metadata[planKeyIgnoreDiscovery] = true
+		metadata[planKeyScanPrefix] = append([]string(nil), prefix...)
+		metadata[planKeyInputFiles] = append([]string(nil), files...)
+	}
+	return analyzers.AnalyzerPlan{
+		AnalyzerID: ID,
+		Version:    a.Version,
+		Commands:   commands,
+		Metadata:   metadata,
+	}, nil
+}
+
+func (a *Adapter) commandSpecs(prefix, files []string, root string) []analyzers.ProcessSpec {
 	commands := make([]analyzers.ProcessSpec, 0)
-	for _, args := range analyzers.FileArgumentBatches(prefix, analyzers.FilesInside(req.WorkspaceRoot, req.Files)) {
+	for _, args := range analyzers.FileArgumentBatches(prefix, files) {
 		commands = append(commands, analyzers.ProcessSpec{
 			Executable: a.Executable,
 			Args:       args,
-			Dir:        req.WorkspaceRoot,
+			Dir:        root,
 			Env: map[string]string{
 				"SEMGREP_APP_TOKEN":            "",
 				"SEMGREP_ENABLE_VERSION_CHECK": "0",
@@ -98,14 +115,29 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 			},
 		})
 	}
-	return analyzers.AnalyzerPlan{
-		AnalyzerID: ID,
-		Version:    a.Version,
-		Commands:   commands,
-		Metadata:   map[string]any{"rules_path": a.RulesPath, "rules_source": "bundled_local", "offline": true},
-	}, nil
+	return commands
 }
+
 func (a *Adapter) Run(ctx context.Context, p analyzers.AnalyzerPlan, e analyzers.EventEmitter) (analyzers.AnalyzerResult, error) {
+	var ignoredPaths []string
+	if ignoreDiscoveryEnabled(p) {
+		filtered, ignored, err := a.filterIgnoredTargets(ctx, p, e)
+		if err != nil {
+			return analyzers.AnalyzerResult{Plan: p, IgnoredPaths: ignored}, err
+		}
+		p = filtered
+		ignoredPaths = ignored
+		if len(p.Commands) == 0 {
+			now := time.Now()
+			return analyzers.AnalyzerResult{Plan: p, Stdout: []byte(`{"results":[],"errors":[]}`), ExitCode: 0, StartedAt: now, FinishedAt: now, IgnoredPaths: ignoredPaths}, nil
+		}
+	}
+	result, err := a.runScanCommands(ctx, p, e)
+	result.IgnoredPaths = append(result.IgnoredPaths, ignoredPaths...)
+	return result, err
+}
+
+func (a *Adapter) runScanCommands(ctx context.Context, p analyzers.AnalyzerPlan, e analyzers.EventEmitter) (analyzers.AnalyzerResult, error) {
 	if len(p.Commands) <= 1 {
 		result, err := analyzers.RunDirect(ctx, p, e)
 		if err == nil && (result.ExitCode == 0 || result.ExitCode == 1) && len(p.Commands) == 1 {
