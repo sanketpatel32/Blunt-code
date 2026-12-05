@@ -479,7 +479,7 @@ func (s *Service) executePolicy(ctx context.Context, scan core.Scan, policy Scan
 			return policyExecution{err: fmt.Errorf("no supported source files were selected")}
 		}
 		cfg.routing = fullRouting(filesByLanguage)
-		cfg.deselect = s.selectionDeselectedWithPolicy(ctx, scan.WorkspaceID, cfg.work.RootPath, policy)
+		cfg.deselect = s.selectionDeselectedWithPolicy(ctx, scan.WorkspaceID, policy)
 	}
 	jobs := cfg.jobs
 	if jobs < 1 {

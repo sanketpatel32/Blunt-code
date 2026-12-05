@@ -138,6 +138,48 @@ func TestPolicyIgnoreRulesReplaceRootIgnoreFilesInDiscoveryAndSelection(t *testi
 	}
 }
 
+func TestNilPolicyKeepsHistoricalWalkerResultSelection(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"main.py", "git_ignored.py", "blunt_ignored.py"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte("x=1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("git_ignored.py\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".bluntcodeignore"), []byte("blunt_ignored.py\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newScanFixtureWithRoot(t, root, noisyAnalyzer{paths: []string{"main.py", "git_ignored.py", "blunt_ignored.py"}})
+	scan := fixture.startScan(t)
+	final := fixture.waitForTerminal(t, scan.ID)
+	if final.State != "completed" {
+		t.Fatalf("scan state=%q error=%q", final.State, final.ErrorSummary)
+	}
+	if final.Snapshot == nil {
+		t.Fatal("scan snapshot missing")
+	}
+	for _, path := range []string{"git_ignored.py", "blunt_ignored.py"} {
+		if slices.Contains(final.Snapshot.SelectedFiles, path) {
+			t.Fatalf("nil policy changed root ignore discovery: %v", final.Snapshot.SelectedFiles)
+		}
+	}
+	findings, err := fixture.db.Findings(context.Background(), scan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, finding := range findings {
+		seen[finding.RelativePath] = true
+	}
+	for _, path := range []string{"main.py", "git_ignored.py", "blunt_ignored.py"} {
+		if !seen[path] {
+			t.Fatalf("nil policy dropped historical walker result %s: %#v", path, findings)
+		}
+	}
+}
+
 func TestPolicyAllowEmptyCompletesCleanly(t *testing.T) {
 	fixture := newScanFixtureWithRoot(t, t.TempDir(), &policyCaptureAnalyzer{})
 	scan, err := fixture.service.startWithPolicy(context.Background(), fixture.work, "standard", nil, nil, ScanOptions{}, discoveryExtras{}, ScanPolicy{AllowEmpty: true})

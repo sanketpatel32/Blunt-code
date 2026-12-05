@@ -166,7 +166,7 @@ func (s *Service) startWithPolicy(ctx context.Context, work core.Workspace, prof
 		}
 		return core.Scan{}, err
 	}
-	deselect := s.selectionDeselectedWithPolicy(ctx, work.ID, work.RootPath, policy)
+	deselect := s.selectionDeselectedWithPolicy(ctx, work.ID, policy)
 	runCtx, cancel := context.WithCancel(context.Background())
 	if atCapacity {
 		s.mu.Lock()
