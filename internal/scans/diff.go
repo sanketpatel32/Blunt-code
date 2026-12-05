@@ -502,20 +502,34 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 	}
 	headSHA := ""
 	headSource := req.Head
+	mergeBaseHead := ""
 	if headSource != gitx.SourceIndex && headSource != gitx.SourceWorktree {
 		headSHA, err = gitx.RevParse(ctx, req.Repo, headSource)
 		if err != nil {
 			return nil, fmt.Errorf("resolve diff head: %w", err)
 		}
 		headSource = headSHA
+		mergeBaseHead = headSHA
+	} else if req.UseMergeBase {
+		headSHA, err = gitx.RevParse(ctx, req.Repo, "HEAD")
+		if err != nil {
+			return nil, fmt.Errorf("resolve diff head: %w", err)
+		}
+		mergeBaseHead = headSHA
 	}
 	baseSHA := baseTip
 	if req.UseMergeBase {
-		mergeBase, mergeErr := gitx.MergeBase(ctx, req.Repo, baseTip, headSource)
-		if mergeErr == nil && mergeBase != "" {
-			baseSHA = mergeBase
-		} else {
+		if baseTip == gitx.EmptyTree || mergeBaseHead == gitx.EmptyTree {
 			baseSHA = gitx.EmptyTree
+		} else {
+			mergeBase, mergeErr := gitx.MergeBase(ctx, req.Repo, baseTip, mergeBaseHead)
+			if mergeErr != nil {
+				return nil, fmt.Errorf("compute diff merge-base: %w", mergeErr)
+			}
+			if mergeBase == "" {
+				return nil, fmt.Errorf("compute diff merge-base: empty result")
+			}
+			baseSHA = mergeBase
 		}
 	}
 

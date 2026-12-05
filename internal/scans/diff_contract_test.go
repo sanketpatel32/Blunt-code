@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,7 +14,118 @@ import (
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/core"
+	"bluntcode/internal/gitx"
 )
+
+func newUnbornDiffRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required for diff scan merge-base tests")
+	}
+	repo := t.TempDir()
+	runDiffGit(t, repo, "init")
+	runDiffGit(t, repo, "config", "user.email", "diff@example.test")
+	runDiffGit(t, repo, "config", "user.name", "Diff Test")
+	if err := os.WriteFile(filepath.Join(repo, "main.py"), []byte("print('initial')\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+func diffScanSHAs(t *testing.T, fixture *scanFixture, scanID string) (headSHA, baseSHA string) {
+	t.Helper()
+	if err := fixture.db.SQL.QueryRowContext(context.Background(), `SELECT COALESCE(head_sha,''),COALESCE(base_sha,'') FROM scans WHERE id=?`, scanID).Scan(&headSHA, &baseSHA); err != nil {
+		t.Fatal(err)
+	}
+	return headSHA, baseSHA
+}
+
+func TestDiffScanMergeBaseAcceptsUnbornWorktree(t *testing.T) {
+	repo := newUnbornDiffRepo(t)
+	fixture := newScanFixtureWithRoot(t, repo, &diffContentAnalyzer{})
+	scan, err := fixture.service.StartDiff(context.Background(), fixture.work, DiffRequest{Repo: repo, Base: "HEAD", Head: gitx.SourceWorktree, UseMergeBase: true, DiffKey: "unborn-worktree", Untrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := fixture.waitForTerminal(t, scan.ID)
+	if final.State != "completed" {
+		t.Fatalf("unborn worktree diff state=%q error=%q", final.State, final.ErrorSummary)
+	}
+	if final.SelectedFileCount != 1 {
+		t.Fatalf("unborn worktree selected files=%d, want the one live worktree input", final.SelectedFileCount)
+	}
+	verdict, _, summary, _ := diffScanMeta(t, fixture, scan.ID)
+	if verdict != "pass" {
+		t.Fatalf("unborn worktree verdict=%q summary=%s", verdict, summary)
+	}
+	headSHA, baseSHA := diffScanSHAs(t, fixture, scan.ID)
+	if headSHA != gitx.EmptyTree || baseSHA != gitx.EmptyTree {
+		t.Fatalf("unborn worktree provenance head=%q base=%q, want empty tree on both", headSHA, baseSHA)
+	}
+}
+
+func TestDiffScanMergeBasePinsHEADAndKeepsWorktreeBytes(t *testing.T) {
+	repo, baseSHA, headSHA := newDiffRepo(t, "print('base')\n", "print('head')\n", false)
+	if err := os.WriteFile(filepath.Join(repo, "main.py"), []byte("print('head')\n# BC_MEDIUM\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newScanFixtureWithRoot(t, repo, &diffContentAnalyzer{})
+	scan, err := fixture.service.StartDiff(context.Background(), fixture.work, DiffRequest{Repo: repo, Base: baseSHA, Head: gitx.SourceWorktree, UseMergeBase: true, DiffKey: "born-worktree", Untrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := fixture.waitForTerminal(t, scan.ID)
+	if final.State != "completed" {
+		t.Fatalf("born worktree diff state=%q error=%q", final.State, final.ErrorSummary)
+	}
+	verdict, _, summary, _ := diffScanMeta(t, fixture, scan.ID)
+	if verdict != "warn" {
+		t.Fatalf("born worktree verdict=%q summary=%s, want the dirty worktree finding to warn", verdict, summary)
+	}
+	persistedHeadSHA, persistedBaseSHA := diffScanSHAs(t, fixture, scan.ID)
+	if persistedHeadSHA != headSHA || persistedBaseSHA != baseSHA {
+		t.Fatalf("born worktree provenance head=%q base=%q, want pinned HEAD %q and merge-base %q", persistedHeadSHA, persistedBaseSHA, headSHA, baseSHA)
+	}
+}
+
+func TestDiffScanMergeBaseNoCommonAncestorFails(t *testing.T) {
+	repo, baseSHA, _ := newDiffRepo(t, "print('base')\n", "print('head')\n", false)
+	runDiffGit(t, repo, "checkout", "--orphan", "unrelated")
+	runDiffGit(t, repo, "rm", "-q", "-rf", ".")
+	if err := os.WriteFile(filepath.Join(repo, "main.py"), []byte("print('orphan')\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runDiffGit(t, repo, "add", "main.py")
+	runDiffGit(t, repo, "commit", "-m", "orphan")
+
+	fixture := newScanFixtureWithRoot(t, repo, &diffContentAnalyzer{})
+	scan, err := fixture.service.StartDiff(context.Background(), fixture.work, DiffRequest{Repo: repo, Base: baseSHA, Head: gitx.SourceWorktree, UseMergeBase: true, DiffKey: "unrelated-worktree", Untrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := fixture.waitForTerminal(t, scan.ID)
+	if final.State != "failed" {
+		t.Fatalf("unrelated merge-base diff state=%q error=%q", final.State, final.ErrorSummary)
+	}
+	verdict, baseScanID, summary, _ := diffScanMeta(t, fixture, scan.ID)
+	if verdict != "" || (summary != "" && summary != "{}") {
+		t.Fatalf("unrelated merge-base fabricated a verdict: verdict=%q summary=%s", verdict, summary)
+	}
+	if baseScanID != "" {
+		t.Fatalf("unrelated merge-base created a base scan before failing: %q", baseScanID)
+	}
+	headSHA, persistedBaseSHA := diffScanSHAs(t, fixture, scan.ID)
+	if headSHA != "" || persistedBaseSHA != "" {
+		t.Fatalf("unrelated merge-base persisted provenance head=%q base=%q", headSHA, persistedBaseSHA)
+	}
+	var baseRows int
+	if err := fixture.db.SQL.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM scans WHERE workspace_id=? AND kind='diff_base'`, fixture.work.ID).Scan(&baseRows); err != nil {
+		t.Fatal(err)
+	}
+	if baseRows != 0 {
+		t.Fatalf("unrelated merge-base left %d diff_base rows", baseRows)
+	}
+}
 
 func TestDiffScanLazyPrepareSuppliesInputsInsideSlot(t *testing.T) {
 	repo, baseSHA, headSHA := newDiffRepo(t, "print('base')\n", "print('head')\n", false)
