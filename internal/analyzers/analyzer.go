@@ -153,6 +153,21 @@ func MarkSeverityUnmapped(f *Finding) {
 	f.Metadata["severity_unmapped"] = true
 }
 
+// IsSecretFinding reports whether a finding is credential material that must
+// never be sent to an AI provider or echoed into diagnostics. The two secret
+// detectors are secret-only analyzers; Trivy mixes secrets with dependency
+// and IaC results, so its adapter tags secret rows in metadata.
+func IsSecretFinding(f Finding) bool {
+	if f.AnalyzerID == "secrets" || f.AnalyzerID == "gitleaks-secrets" {
+		return true
+	}
+	if f.AnalyzerID != "container-trivy" {
+		return false
+	}
+	kind, _ := f.Metadata["kind"].(string)
+	return kind == "secret"
+}
+
 // SetFingerprint creates the V1-compatible base identity.  Do not include line
 // numbers: a moved issue should remain comparable across scans.
 func (f *Finding) SetFingerprint() {

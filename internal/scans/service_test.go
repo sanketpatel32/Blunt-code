@@ -3,6 +3,7 @@ package scans
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -559,21 +560,33 @@ func TestProfileTiersReachAnalyzersAndQuickSkipsHeavyAnalyzers(t *testing.T) {
 func TestDiagnosticLogRecordsPlannedCommand(t *testing.T) {
 	dir := t.TempDir()
 	s := &Service{reportsDir: filepath.Join(dir, "reports")}
+	stdoutSecret := "npm_9f8e7d6c5b4a3210fedcba9876543210abcd"
 	result := analyzers.AnalyzerResult{
 		Plan: analyzers.AnalyzerPlan{AnalyzerID: "ruff", Commands: []analyzers.ProcessSpec{{
 			Executable: filepath.Join(dir, "ruff.exe"),
 			Args:       []string{"check", "--output-format", "json", "--no-fix", "--select=E,W,F", filepath.Join(dir, "main.py")},
 			Dir:        dir,
 		}}},
-		Stdout: []byte("[]"),
+		Stdout:   []byte(`{"Secret":"` + stdoutSecret + `"}`),
+		Stderr:   []byte("ordinary stderr"),
+		ExitCode: 1,
 	}
 	s.writeDiagnosticLog("scan-1", "ruff", result)
 	content, err := os.ReadFile(filepath.Join(dir, "logs", "scan-1-ruff.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(content), "command:") || !strings.Contains(string(content), "--select=E,W,F") {
+	text := string(content)
+	if !strings.Contains(text, "command:") || !strings.Contains(text, "--select=E,W,F") {
 		t.Fatalf("diagnostic log does not record the planned command: %q", content)
+	}
+	if strings.Contains(text, stdoutSecret) || strings.Contains(text, `"Secret"`) {
+		t.Fatalf("diagnostic log persists raw stdout: %q", content)
+	}
+	for _, want := range []string{"exit_code: 1", fmt.Sprintf("stdout_bytes: %d", len(result.Stdout)), "stderr:\nordinary stderr"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("diagnostic log missing %q: %q", want, content)
+		}
 	}
 }
 
@@ -589,10 +602,10 @@ func TestShutdownCancelsActiveScans(t *testing.T) {
 	}
 }
 
-func TestRedactDiagnosticOutput(t *testing.T) {
-	got := redactDiagnosticOutput("ok\nsonar.token=private\nAuthorization: Bearer abc\nmessage")
-	if strings.Contains(got, "private") || strings.Contains(got, "Bearer abc") || !strings.Contains(got, "message") {
-		t.Fatalf("unexpected redaction: %q", got)
+func TestScrubCredentialText(t *testing.T) {
+	got := scrubCredentialText("ok\nAuthorization: Bearer abcdef123456\nmessage")
+	if strings.Contains(got, "abcdef123456") || !strings.Contains(got, "Authorization: Bearer ***") || !strings.Contains(got, "message") {
+		t.Fatalf("unexpected scrubbing: %q", got)
 	}
 }
 func terminal(state string) bool {

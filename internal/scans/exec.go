@@ -249,7 +249,7 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 		}
 	}
 	if !status.Ready {
-		errorText := status.Detail
+		errorText := scrubCredentialText(status.Detail)
 		if errorText == "" {
 			errorText = "Analyzer is not ready."
 		}
@@ -260,9 +260,10 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 	}
 	plan, err := adapter.Plan(ctx, analyzers.ScanRequest{WorkspaceID: work.ID, ScanID: scan.ID, WorkspaceRoot: work.RootPath, Files: adapterFiles, Languages: languages, Profile: scan.Profile, DependencyInputs: scanDependencyInputs(scan), TrustRepoConfig: scan.Snapshot != nil && scan.Snapshot.TrustRepoAnalyzerConfig, TargetURL: targetURL})
 	if err != nil {
-		s.recordFailedRun(scan.ID, database.AnalyzerRunInput{AnalyzerID: adapter.ID(), Version: status.Version, State: "failed", StartedAt: started, FinishedAt: time.Now(), Error: err.Error()})
+		errorText := scrubCredentialText(err.Error())
+		s.recordFailedRun(scan.ID, database.AnalyzerRunInput{AnalyzerID: adapter.ID(), Version: status.Version, State: "failed", StartedAt: started, FinishedAt: time.Now(), Error: errorText})
 		counters.markFailed()
-		s.emit(scan.ID, "analyzer.failed", map[string]any{"analyzer_id": adapter.ID(), "error": err.Error()})
+		s.emit(scan.ID, "analyzer.failed", map[string]any{"analyzer_id": adapter.ID(), "error": errorText})
 		return analyzerFailed
 	}
 	timeout := analyzerTimeout(adapter.ID())
@@ -315,14 +316,14 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 				event := map[string]any{"analyzer_id": adapter.ID(), "findings": len(findings), "severities": severityCounts(findings)}
 				if len(result.Warnings) > 0 {
 					event["warnings"] = len(result.Warnings)
-					event["warning"] = result.Warnings[0]
+					event["warning"] = scrubCredentialText(result.Warnings[0])
 				}
 				s.emit(scan.ID, "analyzer.completed", event)
 				return analyzerSucceeded
 			}
 		}
 	}
-	errorText := err.Error()
+	errorText := scrubCredentialText(err.Error())
 	s.recordFailedRun(scan.ID, database.AnalyzerRunInput{AnalyzerID: adapter.ID(), Version: plan.Version, State: "failed", StartedAt: started, FinishedAt: finished, ExitCode: result.ExitCode, Error: errorText})
 	counters.markFailed()
 	s.emit(scan.ID, "analyzer.failed", map[string]any{"analyzer_id": adapter.ID(), "error": errorText})

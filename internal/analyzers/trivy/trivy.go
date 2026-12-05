@@ -371,7 +371,7 @@ func (a *Adapter) Normalize(_ context.Context, result analyzers.AnalyzerResult) 
 				RelativePath: path,
 				StartLine:    s.StartLine, EndLine: s.EndLine,
 				RawSeverity: s.Severity,
-				Metadata:    map[string]any{"category": s.Category},
+				Metadata:    map[string]any{"kind": "secret", "category": s.Category},
 			}
 			if !secretMapped {
 				analyzers.MarkSeverityUnmapped(&f)
