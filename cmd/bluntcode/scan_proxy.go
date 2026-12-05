@@ -161,6 +161,7 @@ type remoteScan struct {
 	State        string `json:"state"`
 	Profile      string `json:"profile"`
 	Kind         string `json:"kind"`
+	DiffVerdict  string `json:"diff_verdict"`
 	StartedAt    string `json:"started_at"`
 	FinishedAt   string `json:"finished_at"`
 	New          int    `json:"new_count"`
@@ -330,19 +331,32 @@ func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, inter
 		fmt.Fprintf(stderr, "bluntcode scan: scanning via the running app at %s\n", client.base)
 	}
 	scanBody := `{"profile":` + jsonString(cfg.profile)
-	if cfg.target != "" {
-		scanBody += `,"target_url":` + jsonString(cfg.target)
+	startPath := "api/v1/workspaces/" + work.ID + "/scans"
+	if cfg.diff != "" {
+		scanBody = `{"base":` + jsonString(cfg.diff) + `,"head":` + jsonString(cfg.head) + `,"merge_base":true,"profile":` + jsonString(cfg.profile)
+		if !cfg.gate.FailOn.Empty() {
+			scanBody += `,"fail_on":` + jsonString(cfg.gate.FailOn.Label)
+		}
+		if cfg.gate.MaxFindings > 0 {
+			scanBody += fmt.Sprintf(`,"max_findings":%d`, cfg.gate.MaxFindings)
+		}
+		scanBody += `}`
+		startPath = "api/v1/workspaces/" + work.ID + "/diff-scans"
+	} else {
+		if cfg.target != "" {
+			scanBody += `,"target_url":` + jsonString(cfg.target)
+		}
+		if cfg.jobs != 0 {
+			scanBody += fmt.Sprintf(`,"jobs":%d`, cfg.jobs)
+		}
+		if cfg.incremental {
+			scanBody += `,"incremental":true`
+		}
+		scanBody += `}`
 	}
-	if cfg.jobs != 0 {
-		scanBody += fmt.Sprintf(`,"jobs":%d`, cfg.jobs)
-	}
-	if cfg.incremental {
-		scanBody += `,"incremental":true`
-	}
-	scanBody += `}`
 	var scanID string
 	attached := false
-	status, data, err = client.request(rootCtx, http.MethodPost, "api/v1/workspaces/"+work.ID+"/scans", scanBody)
+	status, data, err = client.request(rootCtx, http.MethodPost, startPath, scanBody)
 	switch {
 	case err != nil:
 		fmt.Fprintf(stderr, "bluntcode scan: could not start scan via the running app: %v\n", err)
@@ -500,6 +514,8 @@ func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 		findings:      findings,
 		reportPath:    client.base + "api/v1/scans/" + scan.ID + "/report.md",
 	}
+	summary.diffScan = scan.Kind == core.ScanKindDiff
+	summary.diffVerdict = scan.DiffVerdict
 	if t, err := time.Parse(time.RFC3339Nano, scan.StartedAt); err == nil {
 		summary.startedAt = t
 	}
@@ -520,6 +536,14 @@ func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 			summary.low++
 		default:
 			summary.info++
+		}
+		switch finding.DiffClass {
+		case "introduced":
+			summary.diffIntroduced++
+		case "related":
+			summary.diffRelated++
+		case "fixed":
+			summary.diffFixed++
 		}
 	}
 	for _, run := range scan.AnalyzerRuns {
@@ -551,10 +575,14 @@ func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 	if documentFormats {
 		var doc []byte
 		if cfg.format == scanFormatGitHub {
+			githubFindings := findings
+			if summary.diffScan {
+				githubFindings = scans.FilterDiffIntroduced(findings)
+			}
 			model := reports.Build(reports.Input{
 				WorkspaceName: work.Name, WorkspacePath: work.RootPath, ScanID: scan.ID, Profile: scan.Profile,
 				State: scan.State, StartedAt: summary.startedAt, FinishedAt: summary.finishedAt,
-				Findings: findings, Runs: summary.runs,
+				Findings: githubFindings, Runs: summary.runs,
 			})
 			doc = reports.GitHubAnnotationsWithCap(model, cfg.githubCap)
 		} else {
@@ -600,12 +628,19 @@ func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 		writeScanHuman(stdout, summary)
 	}
 	code := scanExitCode(summary.state, summary.timedOut)
+	if summary.diffScan && summary.diffVerdict == "incomplete" {
+		code = 3
+	}
 	gated := findings
-	if len(cfg.gateAnalyzers) > 0 || len(cfg.gateCategories) > 0 {
+	effectiveGate := cfg.gate
+	if summary.diffScan {
+		gated = scans.FilterDiffIntroduced(findings)
+		effectiveGate = cliDiffGate(cfg)
+	} else if len(cfg.gateAnalyzers) > 0 || len(cfg.gateCategories) > 0 {
 		gated = scopeGateFindings(gated, cfg.gateAnalyzers, cfg.gateCategories)
 	}
-	if code == 0 && cfg.gate.Enabled() {
-		if gate := scans.EvaluateGate(gated, cfg.gate); gate.Failed {
+	if code == 0 && effectiveGate.Enabled() {
+		if gate := scans.EvaluateGate(gated, effectiveGate); gate.Failed {
 			fmt.Fprintln(stderr, gate.FailureMessage())
 			return 1, true
 		}
