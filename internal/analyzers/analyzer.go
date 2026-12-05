@@ -326,6 +326,11 @@ type AnalyzerResult struct {
 	// or an unparseable output batch). Paths are absolute when the adapter
 	// knows them; orchestration uses them only for coverage accounting.
 	UnevaluatedPaths []string
+	// IgnoredPaths lists input paths deliberately excluded by user-controlled
+	// analyzer ignore rules. They are outside the evaluated input set but are
+	// not parse or coverage loss. Paths are absolute when the adapter knows
+	// them; orchestration uses them only for coverage accounting.
+	IgnoredPaths []string
 }
 
 // MaxCommandArgumentCharacters stays well below the Windows 32,767-character
