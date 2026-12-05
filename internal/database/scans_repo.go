@@ -1111,18 +1111,23 @@ func ValidateTag(tag string) error {
 	return nil
 }
 
-// PruneOldScans keeps the N most recent terminal scans for a workspace and
-// deletes older scans in one transaction. Non-terminal scans are never
-// deleted. Deletion cascades via foreign keys to findings, metrics,
-// scan_files, scan_file_hashes, scan_hash_meta, and analyzer_runs. The
-// deleted ids are returned — never discarded — because a deleted scan can be
-// referenced externally: a CI `--baseline <scan-id>` or a baseline SARIF
-// exported from it. Callers report the ids so retention cannot silently
-// invalidate a referenced baseline. The second result lists the Markdown
-// report files that no surviving scan references any more; the database does
-// not own those files, so the caller must delete them (see
-// reports.RemoveFiles) or they leak forever. Suppression history is
-// unaffected: suppressions live on the workspace, not on scan rows.
+// diffScansKeptPerDiffKey is the fixed retention window for diff scans. Full
+// scans keep the caller's configured/manual limit instead; diff_base rows are
+// never independent pruning candidates.
+const diffScansKeptPerDiffKey = 5
+
+// PruneOldScans keeps the N most recent terminal full scans for a workspace,
+// plus the newest five terminal diff scans for each diff_key. Non-terminal
+// scans are never deleted, and diff_base rows never prune on their own: a
+// base row is deleted only with the diff scan that references it. Deletion
+// cascades via foreign keys to findings, metrics, scan_files,
+// scan_file_hashes, scan_hash_meta, and analyzer_runs. The deleted ids are
+// returned — never discarded — because callers may need to clean up external
+// references. The second result lists Markdown report files that no surviving
+// scan references any more; the database does not own those files, so the
+// caller must delete them (see reports.RemoveFiles) or they leak forever.
+// Suppression history is unaffected: suppressions live on the workspace, not
+// on scan rows.
 func (d *DB) PruneOldScans(ctx context.Context, workspaceID string, keep int) (ids []string, orphanedReports []string, err error) {
 	if keep < 1 || keep > 100 {
 		return nil, nil, fmt.Errorf("keep must be between 1 and 100")
@@ -1132,19 +1137,29 @@ func (d *DB) PruneOldScans(ctx context.Context, workspaceID string, keep int) (i
 		return nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(report_markdown_path,'') FROM scans WHERE workspace_id=? AND state IN `+terminalScanStates+` ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?`, workspaceID, keep)
+
+	var reportPaths []string
+	queued := map[string]bool{}
+	queueDelete := func(id, reportPath string) {
+		if id == "" || queued[id] {
+			return
+		}
+		queued[id] = true
+		ids = append(ids, id)
+		reportPaths = append(reportPaths, reportPath)
+	}
+
+	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(report_markdown_path,'') FROM scans WHERE workspace_id=? AND kind='full' AND state IN `+terminalScanStates+` ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?`, workspaceID, keep)
 	if err != nil {
 		return nil, nil, err
 	}
-	var reportPaths []string
 	for rows.Next() {
 		var id, reportPath string
 		if err = rows.Scan(&id, &reportPath); err != nil {
 			_ = rows.Close()
 			return nil, nil, err
 		}
-		ids = append(ids, id)
-		reportPaths = append(reportPaths, reportPath)
+		queueDelete(id, reportPath)
 	}
 	if err = rows.Close(); err != nil {
 		return nil, nil, err
@@ -1152,6 +1167,47 @@ func (d *DB) PruneOldScans(ctx context.Context, workspaceID string, keep int) (i
 	if err = rows.Err(); err != nil {
 		return nil, nil, err
 	}
+
+	rows, err = tx.QueryContext(ctx, `SELECT id,COALESCE(base_scan_id,''),COALESCE(report_markdown_path,'') FROM (
+		SELECT id,base_scan_id,report_markdown_path,ROW_NUMBER() OVER (PARTITION BY diff_key ORDER BY started_at DESC,id DESC) AS recency
+		FROM scans WHERE workspace_id=? AND kind='diff' AND state IN `+terminalScanStates+` AND COALESCE(diff_key,'')<>''
+	) ranked WHERE recency>? ORDER BY id`, workspaceID, diffScansKeptPerDiffKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	type diffCandidate struct{ id, baseID, reportPath string }
+	var diffs []diffCandidate
+	for rows.Next() {
+		var candidate diffCandidate
+		if err = rows.Scan(&candidate.id, &candidate.baseID, &candidate.reportPath); err != nil {
+			_ = rows.Close()
+			return nil, nil, err
+		}
+		diffs = append(diffs, candidate)
+	}
+	if err = rows.Close(); err != nil {
+		return nil, nil, err
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	for _, candidate := range diffs {
+		queueDelete(candidate.id, candidate.reportPath)
+		if candidate.baseID == "" || queued[candidate.baseID] {
+			continue
+		}
+		var baseReport string
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(report_markdown_path,'') FROM scans WHERE id=? AND kind='diff_base' AND state IN `+terminalScanStates, candidate.baseID).Scan(&baseReport)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		queueDelete(candidate.baseID, baseReport)
+	}
+
 	if len(ids) == 0 {
 		return nil, nil, tx.Commit()
 	}
@@ -1176,20 +1232,21 @@ func (d *DB) PruneOldScans(ctx context.Context, workspaceID string, keep int) (i
 	return ids, orphanedReports, nil
 }
 
-// DeleteScan removes one scan by ID. Only terminal scans may be deleted; a
-// running scan must be cancelled first. Deletion cascades via foreign keys to
-// findings, metrics, scan_files, scan_file_hashes, scan_hash_meta, and
-// analyzer_runs. deleted is false when no terminal scan has this ID.
-// orphanedReport names the scan's Markdown report when no surviving scan
-// references it; the caller owns deleting that file.
+// DeleteScan removes one terminal scan by ID. Only terminal scans may be
+// deleted; a running scan must be cancelled first. Deleting a diff scan also
+// deletes its paired terminal diff_base row. Deletion cascades via foreign
+// keys to findings, metrics, scan_files, scan_file_hashes, scan_hash_meta,
+// and analyzer_runs. deleted is false when no terminal scan has this ID.
+// orphanedReport names the first Markdown report no surviving scan references;
+// the caller owns deleting that file.
 func (d *DB) DeleteScan(ctx context.Context, id string) (deleted bool, orphanedReport string, err error) {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return false, "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var workspaceID, reportPath string
-	err = tx.QueryRowContext(ctx, `SELECT workspace_id,COALESCE(report_markdown_path,'') FROM scans WHERE id=? AND state IN `+terminalScanStates, id).Scan(&workspaceID, &reportPath)
+	var workspaceID, reportPath, kind, baseScanID string
+	err = tx.QueryRowContext(ctx, `SELECT workspace_id,COALESCE(report_markdown_path,''),kind,COALESCE(base_scan_id,'') FROM scans WHERE id=? AND state IN `+terminalScanStates, id).Scan(&workspaceID, &reportPath, &kind, &baseScanID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 		return false, "", nil
@@ -1197,13 +1254,35 @@ func (d *DB) DeleteScan(ctx context.Context, id string) (deleted bool, orphanedR
 	if err != nil {
 		return false, "", err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM scans WHERE id=?`, id); err != nil {
+	ids := []string{id}
+	reportPaths := []string{reportPath}
+	if kind == "diff" && baseScanID != "" {
+		var baseReport string
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(report_markdown_path,'') FROM scans WHERE id=? AND kind='diff_base' AND state IN `+terminalScanStates, baseScanID).Scan(&baseReport)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, "", err
+		}
+		if err == nil {
+			ids = append(ids, baseScanID)
+			reportPaths = append(reportPaths, baseReport)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+	}
+	placeholders := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, scanID := range ids {
+		placeholders[i] = "?"
+		args[i] = scanID
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM scans WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...); err != nil {
 		return false, "", err
 	}
 	if err = recomputeWorkspaceLastScan(ctx, tx, workspaceID); err != nil {
 		return false, "", err
 	}
-	orphaned, err := unreferencedReports(ctx, tx, []string{reportPath})
+	orphaned, err := unreferencedReports(ctx, tx, reportPaths)
 	if err != nil {
 		return false, "", err
 	}
