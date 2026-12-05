@@ -68,11 +68,14 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 		return analyzers.AnalyzerPlan{}, fmt.Errorf("ruff does not apply")
 	}
 	args := []string{"check", "--output-format", "json", "--no-fix"}
-	if !req.TrustRepoConfig {
+	if !req.TrustRepoConfig || req.Untrusted {
 		// --isolated ignores ruff.toml, .ruff.toml and pyproject.toml, whose
 		// ignore/exclude/per-file-ignores settings would otherwise let the
 		// scanned repository switch rules off.
 		args = append(args, "--isolated")
+	}
+	if req.Untrusted {
+		args = append(args, "--ignore-noqa")
 	}
 	if req.Profile == analyzers.ProfileDeep || req.Profile == analyzers.ProfilePentest {
 		args = append(args, "--select="+deepSelect)
