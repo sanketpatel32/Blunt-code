@@ -87,9 +87,9 @@ func (c *scanCounters) markSucceeded(analyzerID string) {
 }
 func (c *scanCounters) markFailed() { c.failed.Add(1) }
 
-// recordUnevaluated stores the analyzer inputs whose output was lost to a
-// degraded parse batch. executePolicy subtracts them from evaluated coverage;
-// the scan-level warning count continues to describe the degradation.
+// recordUnevaluated stores analyzer inputs whose results could not be
+// evaluated. executePolicy subtracts them from evaluated coverage; the
+// scan-level warning count continues to describe the degradation.
 func (c *scanCounters) recordUnevaluated(analyzerID string, paths []string) {
 	if len(paths) == 0 {
 		return
@@ -329,9 +329,9 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 			_, err = s.db.SaveAnalyzerResult(context.Background(), scan.ID, database.AnalyzerRunInput{AnalyzerID: adapter.ID(), Version: plan.Version, State: "succeeded", StartedAt: started, FinishedAt: finished, ExitCode: result.ExitCode, WarningCount: len(result.Warnings)}, findings, metrics)
 			if err == nil {
 				counters.markSucceeded(adapter.ID())
+				counters.recordUnevaluated(adapter.ID(), result.UnevaluatedPaths)
 				if len(result.Warnings) > 0 {
 					counters.markWarned()
-					counters.recordUnevaluated(adapter.ID(), result.UnevaluatedPaths)
 					counters.recordUnevaluated(adapter.ID(), batchParseFailureFiles(plan, result.Warnings))
 				}
 				event := map[string]any{"analyzer_id": adapter.ID(), "findings": len(findings), "severities": severityCounts(findings)}

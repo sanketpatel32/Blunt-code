@@ -86,9 +86,9 @@ func candidateEvaluatedPaths(adapter analyzers.Analyzer, scan core.Scan, work co
 		return dependencyInputPaths(work.RootPath, dependencies)
 	}
 	if adapter.ID() == "license-scan" {
-		return licenseInputPaths(work.RootPath, dependencies)
+		return licenseInputPaths(work.RootPath, adapterFiles)
 	}
-	if analyzers.ReusesWorkspaceScope(adapter.ID()) {
+	if walksWorkspaceTree(adapter.ID()) {
 		return workspaceTreeFiles(work.RootPath)
 	}
 	// A mixed-input analyzer that was eligible only because dependency inputs
@@ -98,6 +98,19 @@ func candidateEvaluatedPaths(adapter analyzers.Analyzer, scan core.Scan, work co
 		return dependencyInputPaths(work.RootPath, dependencies)
 	}
 	return append([]string(nil), adapterFiles...)
+}
+
+func walksWorkspaceTree(analyzerID string) bool {
+	// These adapters pass the workspace root itself to a filesystem scanner.
+	// ReuseScopeWorkspace is intentionally not used as a proxy here: it is an
+	// incremental-invalidation property, and workspace-scoped SonarQube still
+	// evaluates only its language-routed inputs rather than every file.
+	switch analyzerID {
+	case "gitleaks-secrets", "container-trivy", "iac-checkov":
+		return true
+	default:
+		return false
+	}
 }
 
 func onlyDependencyInputs(analyzerID string) bool {
@@ -125,23 +138,27 @@ var licenseManifestNames = map[string]bool{
 	"package.json": true, "pyproject.toml": true, "cargo.toml": true, "composer.json": true,
 }
 
-// licenseInputPaths mirrors the license adapter's real reads: license-like
-// files anywhere in the tree (including root probes, whether or not discovery
-// selected them) plus the dependency manifests whose license fields it parses.
-func licenseInputPaths(root string, dependencies []string) []string {
+// licenseInputPaths mirrors the license adapter's real inputs: exact
+// license probes at the workspace root (read even when discovery did not
+// select them) plus license-like files and dependency manifests from the
+// routed selection. Lockfile dependency inputs are not license-scan inputs.
+func licenseInputPaths(root string, routed []string) []string {
 	var out []string
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !entry.Type().IsRegular() || entry.Type()&fs.ModeSymlink != 0 {
-			return nil
+	entries, err := os.ReadDir(root)
+	if err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || !entry.Type().IsRegular() {
+				continue
+			}
+			if discovery.IsLicenseFileName(strings.ToLower(entry.Name())) {
+				out = append(out, filepath.Join(root, entry.Name()))
+			}
 		}
-		if discovery.IsLicenseFileName(strings.ToLower(entry.Name())) {
+	}
+	for _, path := range routed {
+		base := strings.ToLower(filepath.Base(filepath.ToSlash(path)))
+		if licenseManifestNames[base] || discovery.IsLicenseFileName(base) {
 			out = append(out, path)
-		}
-		return nil
-	})
-	for _, rel := range dependencies {
-		if licenseManifestNames[strings.ToLower(filepath.Base(filepath.FromSlash(rel)))] {
-			out = append(out, filepath.Join(root, filepath.FromSlash(rel)))
 		}
 	}
 	return out
@@ -153,6 +170,8 @@ func analyzerReadCap(analyzerID string) int64 {
 		return 1 << 20
 	case "pentest":
 		return 2 << 20
+	case "license-scan":
+		return 64 << 10
 	default:
 		return 0
 	}
@@ -178,6 +197,12 @@ func refineEvaluatedPaths(analyzerID string, paths []string, unevaluated []strin
 	}
 	if capBytes := analyzerReadCap(analyzerID); capBytes > 0 {
 		for _, path := range paths {
+			// The license scanner fully reads dependency manifests, but its
+			// license-text classifier uses only the first 64 KiB of license
+			// files; the generic caps apply to every routed source file.
+			if analyzerID == "license-scan" && !discovery.IsLicenseFileName(strings.ToLower(filepath.Base(path))) {
+				continue
+			}
 			if info, err := os.Stat(path); err != nil || info.Size() > capBytes {
 				remove[filepath.Clean(path)] = true
 			}

@@ -2,6 +2,9 @@ package scans
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 
@@ -90,9 +93,14 @@ func (s *Service) preparePolicyScan(ctx context.Context, work core.Workspace, pr
 		profile = "standard"
 	}
 	work = policyWorkspace(work, policy)
-	info, err := statWorkspaceRoot(work.RootPath)
-	if err != nil || !info.IsDir() {
-		return core.Scan{}, work, nil, nil, ErrWorkspaceRootMissing
+	info, err := os.Stat(work.RootPath)
+	switch {
+	case err == nil && !info.IsDir():
+		return core.Scan{}, work, nil, nil, fmt.Errorf("%w: %s is a file, not a directory", ErrWorkspaceRootMissing, work.RootPath)
+	case errors.Is(err, fs.ErrNotExist):
+		return core.Scan{}, work, nil, nil, fmt.Errorf("%w: %s no longer exists", ErrWorkspaceRootMissing, work.RootPath)
+	case err != nil:
+		return core.Scan{}, work, nil, nil, fmt.Errorf("%w: %s", ErrWorkspaceRootMissing, err)
 	}
 	effectiveExcludes := effectivePolicyExcludes(work.RootPath, excludes, policy)
 	found, err := discovery.DiscoverWithOptions(ctx, work.RootPath, excludes, discovery.DiscoverOptions{IgnoreRules: policy.IgnoreRules})
@@ -139,8 +147,4 @@ func (s *Service) selectionDeselectedWithPolicy(ctx context.Context, workspaceID
 		patterns = discovery.WorkspaceExcludes(root, patterns)
 	}
 	return deselectMatcher(overrides, patterns)
-}
-
-func statWorkspaceRoot(root string) (os.FileInfo, error) {
-	return os.Stat(root)
 }

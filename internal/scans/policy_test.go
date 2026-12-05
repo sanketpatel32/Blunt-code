@@ -9,16 +9,27 @@ import (
 	"testing"
 
 	"bluntcode/internal/analyzers"
+	"bluntcode/internal/core"
 )
 
 type policyCaptureAnalyzer struct {
-	mu   sync.Mutex
-	reqs []analyzers.ScanRequest
+	mu    sync.Mutex
+	reqs  []analyzers.ScanRequest
+	id    string
+	langs []analyzers.Language
 }
 
-func (a *policyCaptureAnalyzer) ID() string          { return "policy-capture" }
+func (a *policyCaptureAnalyzer) ID() string {
+	if a.id != "" {
+		return a.id
+	}
+	return "policy-capture"
+}
 func (a *policyCaptureAnalyzer) DisplayName() string { return "Policy Capture" }
 func (a *policyCaptureAnalyzer) SupportedLanguages() []analyzers.Language {
+	if a.langs != nil {
+		return a.langs
+	}
 	return []analyzers.Language{analyzers.LanguagePython}
 }
 func (a *policyCaptureAnalyzer) Check(context.Context, analyzers.ToolEnvironment) analyzers.ToolStatus {
@@ -181,10 +192,92 @@ func TestEvaluatedPathsAccountForReadCapsAndParseLoss(t *testing.T) {
 		}
 	}
 
+	largeLicense := filepath.Join(root, "LICENSE")
+	largeManifest := filepath.Join(root, "package.json")
+	if err := os.WriteFile(largeLicense, append([]byte("MIT\n"), make([]byte, 64<<10)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(largeManifest, append([]byte("{"), make([]byte, 64<<10)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	licenseCoverage := refineEvaluatedPaths("license-scan", []string{largeLicense, largeManifest}, nil)
+	if len(licenseCoverage) != 1 || licenseCoverage[0] != largeManifest {
+		t.Fatalf("license capped coverage %v, want only the fully-read manifest", licenseCoverage)
+	}
+
 	batchFile := filepath.Join(root, "batch.py")
 	plan := analyzers.AnalyzerPlan{Commands: []analyzers.ProcessSpec{{Args: []string{"check", "--no-fix", batchFile}}}}
 	lost := batchParseFailureFiles(plan, []string{"batch 1/1 produced unparseable ruff output; its findings are not included"})
 	if len(lost) != 1 || lost[0] != batchFile {
 		t.Fatalf("parse-loss files %v, want %s", lost, batchFile)
+	}
+}
+
+func TestCoverageCandidatesUseActualInputRouting(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"main.py", "package.json", "package-lock.json", "LICENSE", "blob.bin"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mainPy := filepath.Join(root, "main.py")
+	lockfile := filepath.Join(root, "package-lock.json")
+	manifest := filepath.Join(root, "package.json")
+	licenseFile := filepath.Join(root, "LICENSE")
+	blob := filepath.Join(root, "blob.bin")
+	scan := core.Scan{Snapshot: &core.ScanSnapshot{DependencyInputs: []string{"package-lock.json", "package.json"}}}
+	routing := scanRouting{files: map[analyzers.Language][]string{analyzers.LanguagePython: {mainPy}}, full: map[analyzers.Language][]string{analyzers.LanguagePython: {mainPy}}}
+	work := core.Workspace{RootPath: root}
+
+	sourcePaths := candidateEvaluatedPaths(&policyCaptureAnalyzer{id: "ruff"}, scan, work, routing, []string{mainPy})
+	if len(sourcePaths) != 1 || sourcePaths[0] != mainPy {
+		t.Fatalf("source analyzer paths = %v, want [%s]", sourcePaths, mainPy)
+	}
+	dependencyPaths := candidateEvaluatedPaths(&policyCaptureAnalyzer{id: "osv-dependencies"}, scan, work, routing, nil)
+	if !slices.Contains(dependencyPaths, lockfile) || !slices.Contains(dependencyPaths, manifest) || len(dependencyPaths) != 2 {
+		t.Fatalf("dependency analyzer paths = %v, want lockfile and manifest", dependencyPaths)
+	}
+	walkerPaths := candidateEvaluatedPaths(&policyCaptureAnalyzer{id: "container-trivy"}, scan, work, routing, nil)
+	for _, path := range []string{mainPy, lockfile, manifest, licenseFile, blob} {
+		if !slices.Contains(walkerPaths, path) {
+			t.Fatalf("tree-walker paths missing %s: %v", path, walkerPaths)
+		}
+	}
+	sonarPaths := candidateEvaluatedPaths(&policyCaptureAnalyzer{id: "sonarqube"}, scan, work, routing, []string{mainPy})
+	if len(sonarPaths) != 1 || sonarPaths[0] != mainPy {
+		t.Fatalf("workspace-scoped language analyzer paths = %v, want [%s]", sonarPaths, mainPy)
+	}
+	licensePaths := candidateEvaluatedPaths(&policyCaptureAnalyzer{id: "license-scan"}, scan, work, routing, []string{manifest, licenseFile, mainPy})
+	if !slices.Contains(licensePaths, licenseFile) || !slices.Contains(licensePaths, manifest) || slices.Contains(licensePaths, lockfile) || slices.Contains(licensePaths, mainPy) {
+		t.Fatalf("license analyzer paths = %v", licensePaths)
+	}
+}
+
+func TestPolicyCoverageDistinguishesUnroutedAndEvaluated(t *testing.T) {
+	pythonAdapter := &policyCaptureAnalyzer{}
+	jsAdapter := &policyCaptureAnalyzer{id: "biome", langs: []analyzers.Language{analyzers.LanguageJavaScript}}
+	fixture := newScanFixture(t, pythonAdapter, jsAdapter)
+	scan, _, _, _, err := fixture.service.preparePolicyScan(context.Background(), fixture.work, "standard", nil, ScanPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := fixture.service.executePolicy(context.Background(), scan, ScanPolicy{})
+	if execution.err != nil {
+		t.Fatal(execution.err)
+	}
+	byID := map[string]AnalyzerCoverage{}
+	for _, coverage := range execution.coverage {
+		byID[coverage.AnalyzerID] = coverage
+	}
+	pythonCoverage, ok := byID[pythonAdapter.ID()]
+	if !ok || !pythonCoverage.Applicable || pythonCoverage.Outcome != "succeeded" {
+		t.Fatalf("routed python coverage = %#v present=%v", pythonCoverage, ok)
+	}
+	if len(pythonCoverage.EvaluatedPaths) != 1 || pythonCoverage.EvaluatedPaths[0] != "main.py" {
+		t.Fatalf("python evaluated paths = %v, want [main.py]", pythonCoverage.EvaluatedPaths)
+	}
+	jsCoverage, ok := byID["biome"]
+	if !ok || jsCoverage.Applicable || jsCoverage.Outcome != "skipped" || len(jsCoverage.EvaluatedPaths) != 0 {
+		t.Fatalf("unrouted biome coverage = %#v present=%v", jsCoverage, ok)
 	}
 }
