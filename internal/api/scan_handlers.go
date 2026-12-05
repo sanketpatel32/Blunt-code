@@ -191,7 +191,7 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	// check-and-act atomic so two POSTs can't both see "no active scan".
 	unlock := s.lockWorkspace(work.ID)
 	defer unlock()
-	active, err := s.db.ActiveScanID(r.Context(), work.ID)
+	active, err := s.db.ActiveFullScanID(r.Context(), work.ID)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not check active scan.")
 		return

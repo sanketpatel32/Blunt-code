@@ -119,7 +119,7 @@ func (d *DB) Workspaces(ctx context.Context) ([]core.Workspace, error) {
 // UnscannedWorkspaces lists workspaces with no scan rows, whose languages are
 // known only from filesystem discovery.
 func (d *DB) UnscannedWorkspaces(ctx context.Context) ([]core.Workspace, error) {
-	return d.queryWorkspaces(ctx, `SELECT `+workspaceFields+` FROM workspaces w WHERE NOT EXISTS (SELECT 1 FROM scans s WHERE s.workspace_id = w.id) ORDER BY w.id`)
+	return d.queryWorkspaces(ctx, `SELECT `+workspaceFields+` FROM workspaces w WHERE NOT EXISTS (SELECT 1 FROM scans s WHERE s.workspace_id = w.id AND s.kind='full') ORDER BY w.id`)
 }
 
 func (d *DB) queryWorkspaces(ctx context.Context, query string) ([]core.Workspace, error) {
@@ -174,7 +174,7 @@ type WorkspacePageFilter struct {
 // newest scan.
 const workspaceSnapshotLanguages = `json_each(COALESCE((
 	SELECT CASE WHEN json_valid(s.snapshot_json) THEN s.snapshot_json END FROM scans s
-	WHERE s.workspace_id = w.id
+	WHERE s.workspace_id = w.id AND s.kind='full'
 	ORDER BY CASE WHEN s.state IN ('completed','completed_with_warnings') THEN 0 ELSE 1 END, s.started_at DESC, s.id DESC
 	LIMIT 1), '{}'), '$.languages') lang`
 
@@ -234,7 +234,7 @@ func (d *DB) WorkspacesPage(ctx context.Context, page, pageSize int, filter Work
 		joinLatest = ` LEFT JOIN (
 			SELECT workspace_id, total_findings, finished_at, started_at,
 				ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY started_at DESC, id DESC) AS recency
-			FROM scans
+			FROM scans WHERE kind='full'
 		) latest ON latest.workspace_id = w.id AND latest.recency = 1`
 	}
 	var orderExpr string
@@ -614,6 +614,12 @@ func (d *DB) CreateScanWithFiles(ctx context.Context, scan core.Scan, files []co
 	if scan.State == "" {
 		scan.State = "queued"
 	}
+	if scan.Kind == "" {
+		scan.Kind = core.ScanKindFull
+	}
+	if scan.Kind != core.ScanKindFull && scan.Kind != core.ScanKindDiff && scan.Kind != core.ScanKindDiffBase {
+		return core.Scan{}, fmt.Errorf("invalid scan kind %q", scan.Kind)
+	}
 	now := time.Now().UTC()
 	scan.StartedAt = &now
 	if scan.Snapshot != nil {
@@ -634,7 +640,7 @@ func (d *DB) CreateScanWithFiles(ctx context.Context, scan core.Scan, files []co
 		return core.Scan{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO scans(id,workspace_id,state,profile,started_at,candidate_file_count,selected_file_count,snapshot_json) VALUES(?,?,?,?,?,?,?,?)`, scan.ID, scan.WorkspaceID, scan.State, scan.Profile, dbTime(now), scan.CandidateFileCount, scan.SelectedFileCount, scan.SnapshotJSON); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO scans(id,workspace_id,state,profile,kind,base_scan_id,diff_key,started_at,candidate_file_count,selected_file_count,snapshot_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, scan.ID, scan.WorkspaceID, scan.State, scan.Profile, scan.Kind, nullIfEmpty(scan.BaseScanID), nullIfEmpty(scan.DiffKey), dbTime(now), scan.CandidateFileCount, scan.SelectedFileCount, scan.SnapshotJSON); err != nil {
 		return core.Scan{}, err
 	}
 	for _, file := range files {
@@ -656,11 +662,11 @@ func scanSelectColumns(alias string) string {
 	if alias != "" {
 		prefix = alias + "."
 	}
-	columns := []string{"id", "workspace_id", "state", "profile", "started_at", "finished_at", "candidate_file_count", "selected_file_count", "total_findings", "critical_count", "high_count", "medium_count", "low_count", "info_count"}
+	columns := []string{"id", "workspace_id", "state", "profile", "kind", "started_at", "finished_at", "candidate_file_count", "selected_file_count", "total_findings", "critical_count", "high_count", "medium_count", "low_count", "info_count"}
 	for i, column := range columns {
 		columns[i] = prefix + column
 	}
-	return strings.Join(columns, ",") + `,COALESCE(` + prefix + `error_summary,''),` + prefix + `snapshot_json`
+	return strings.Join(columns, ",") + `,COALESCE(` + prefix + `base_scan_id,''),COALESCE(` + prefix + `diff_key,''),COALESCE(` + prefix + `error_summary,''),` + prefix + `snapshot_json`
 }
 
 // hydrateScanRow scans one row selected via scanSelectColumns into s — the
@@ -668,7 +674,7 @@ func scanSelectColumns(alias string) string {
 // included. It accepts *sql.Row and *sql.Rows alike.
 func hydrateScanRow(row interface{ Scan(dest ...any) error }, s *core.Scan) error {
 	var started, finished sql.NullString
-	if err := row.Scan(&s.ID, &s.WorkspaceID, &s.State, &s.Profile, &started, &finished, &s.CandidateFileCount, &s.SelectedFileCount, &s.TotalFindings, &s.CriticalCount, &s.HighCount, &s.MediumCount, &s.LowCount, &s.InfoCount, &s.ErrorSummary, &s.SnapshotJSON); err != nil {
+	if err := row.Scan(&s.ID, &s.WorkspaceID, &s.State, &s.Profile, &s.Kind, &started, &finished, &s.CandidateFileCount, &s.SelectedFileCount, &s.TotalFindings, &s.CriticalCount, &s.HighCount, &s.MediumCount, &s.LowCount, &s.InfoCount, &s.BaseScanID, &s.DiffKey, &s.ErrorSummary, &s.SnapshotJSON); err != nil {
 		return err
 	}
 	s.StartedAt, _ = parseNullableTime(started)
@@ -694,7 +700,7 @@ func durationMS(started, finished *time.Time) *int64 {
 // stays for tests and full dumps only. Callers that need a count, the latest
 // scan, or a page must use ScansPage so growth can't hurt them.
 func (d *DB) Scans(ctx context.Context, workspaceID string) ([]core.Scan, error) {
-	rows, err := d.SQL.QueryContext(ctx, `SELECT `+scanSelectColumns("")+` FROM scans WHERE workspace_id=? ORDER BY started_at DESC, id DESC`, workspaceID)
+	rows, err := d.SQL.QueryContext(ctx, `SELECT `+scanSelectColumns("")+` FROM scans WHERE workspace_id=? AND kind='full' ORDER BY started_at DESC, id DESC`, workspaceID)
 	if err != nil {
 		return nil, err
 	}

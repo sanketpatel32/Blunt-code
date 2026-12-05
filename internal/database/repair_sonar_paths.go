@@ -24,7 +24,7 @@ var sonarCorruptPath = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]
 func (d *DB) RepairSonarqubeFindingPaths(ctx context.Context) (int, error) {
 	rows, err := d.SQL.QueryContext(ctx, `SELECT f.id, f.fingerprint, COALESCE(f.rule_id,''), COALESCE(f.message,''), COALESCE(f.relative_path,''), s.workspace_id
 		FROM findings f JOIN scans s ON s.id = f.scan_id
-		WHERE f.analyzer_id = 'sonarqube'`)
+		WHERE f.analyzer_id = 'sonarqube' AND s.kind = 'full'`)
 	if err != nil {
 		return 0, fmt.Errorf("query sonarqube findings: %w", err)
 	}

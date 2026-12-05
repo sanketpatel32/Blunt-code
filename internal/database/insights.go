@@ -24,7 +24,7 @@ func (d *DB) RecentCompletedTotals(ctx context.Context, limit int) (map[string][
 	}
 	rows, err := d.SQL.QueryContext(ctx, `SELECT workspace_id,total FROM (
 		SELECT workspace_id,COALESCE(total_findings,0) AS total,COALESCE(finished_at,started_at) AS at,id,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency
-		FROM scans WHERE state IN ('completed','completed_with_warnings')
+		FROM scans WHERE kind='full' AND state IN ('completed','completed_with_warnings')
 	) ranked WHERE recency<=? ORDER BY workspace_id, at ASC, id ASC`, limit)
 	if err != nil {
 		return nil, err
@@ -72,7 +72,7 @@ func (d *DB) ScansByDay(ctx context.Context, now time.Time, loc *time.Location, 
 	// started_at is RFC3339 UTC text; a day of slack on the lower bound keeps
 	// the string comparison safe across zones, and Go does the exact bucketing.
 	since := first.Add(-24 * time.Hour).UTC().Format(time.RFC3339Nano)
-	rows, err := d.SQL.QueryContext(ctx, `SELECT started_at,state FROM scans WHERE started_at IS NOT NULL AND started_at>=?`, since)
+	rows, err := d.SQL.QueryContext(ctx, `SELECT started_at,state FROM scans WHERE kind='full' AND started_at IS NOT NULL AND started_at>=?`, since)
 	if err != nil {
 		return nil, err
 	}

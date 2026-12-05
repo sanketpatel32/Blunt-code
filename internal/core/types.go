@@ -55,11 +55,20 @@ type Suppression struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+const (
+	ScanKindFull     = "full"
+	ScanKindDiff     = "diff"
+	ScanKindDiffBase = "diff_base"
+)
+
 type Scan struct {
 	ID                 string     `json:"id"`
 	WorkspaceID        string     `json:"workspace_id"`
 	State              string     `json:"state"`
 	Profile            string     `json:"profile"`
+	Kind               string     `json:"kind"`
+	BaseScanID         string     `json:"base_scan_id,omitempty"`
+	DiffKey            string     `json:"diff_key,omitempty"`
 	StartedAt          *time.Time `json:"started_at,omitempty"`
 	FinishedAt         *time.Time `json:"finished_at,omitempty"`
 	CandidateFileCount int        `json:"candidate_file_count"`

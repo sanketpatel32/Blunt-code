@@ -81,7 +81,7 @@ func (d *DB) ScansPage(ctx context.Context, workspaceID string, page, pageSize i
 	if err != nil {
 		return nil, 0, err
 	}
-	baseWhere := `workspace_id=?` + dateWhere
+	baseWhere := `workspace_id=? AND kind='full'` + dateWhere
 	args := append([]any{workspaceID}, dateArgs...)
 	countSQL := `SELECT COUNT(*) FROM scans WHERE ` + baseWhere
 	var total int
@@ -113,10 +113,10 @@ func (d *DB) ScansPage(ctx context.Context, workspaceID string, page, pageSize i
 	return result, total, rows.Err()
 }
 
-// CountScansForWorkspace returns how many scan rows exist for the workspace (any date).
+// CountScansForWorkspace returns how many full scan rows exist for the workspace (any date).
 func (d *DB) CountScansForWorkspace(ctx context.Context, workspaceID string) (int, error) {
 	var n int
-	if err := d.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM scans WHERE workspace_id=?`, workspaceID).Scan(&n); err != nil {
+	if err := d.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM scans WHERE workspace_id=? AND kind='full'`, workspaceID).Scan(&n); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -171,7 +171,7 @@ func (d *DB) WorkspaceLatestScans(ctx context.Context, workspaceID string) (late
 // newest scan per workspace (started_at DESC, id DESC), optionally limited to
 // finished states and/or to one workspace.
 func (d *DB) latestScans(ctx context.Context, completedOnly bool, workspaceID string) (map[string]core.Scan, error) {
-	var where []string
+	where := []string{"kind='full'"}
 	var args []any
 	if completedOnly {
 		where = append(where, "state IN ('completed','completed_with_warnings')")
@@ -218,23 +218,36 @@ func hydrateScanSnapshot(scan *core.Scan) {
 	}
 }
 
-// ActiveScanID returns the id of a non-terminal scan for this workspace
-// ("" when none) with a bounded probe instead of materializing the whole
-// scan history — and each row's snapshot_json — for a boolean check.
-func (d *DB) ActiveScanID(ctx context.Context, workspaceID string) (string, error) {
+// ActiveFullScanID returns the id of a non-terminal full scan for this
+// workspace ("" when none). Scan-start uses it so a diff scan never blocks a
+// full scan; workspace deletion uses HasAnyActiveScan instead.
+func (d *DB) ActiveFullScanID(ctx context.Context, workspaceID string) (string, error) {
 	var id string
-	err := d.SQL.QueryRowContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND state NOT IN ('completed','completed_with_warnings','failed','cancelled','interrupted') ORDER BY started_at DESC LIMIT 1`, workspaceID).Scan(&id)
+	err := d.SQL.QueryRowContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND kind='full' AND state NOT IN ('completed','completed_with_warnings','failed','cancelled','interrupted') ORDER BY started_at DESC LIMIT 1`, workspaceID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return id, err
 }
 
+// HasAnyActiveScan reports whether any scan kind is still non-terminal for
+// the workspace. Workspace deletion must protect every in-flight row, even
+// though the public scan lists only show full scans.
+func (d *DB) HasAnyActiveScan(ctx context.Context, workspaceID string) (bool, error) {
+	var one int
+	err := d.SQL.QueryRowContext(ctx, `SELECT 1 FROM scans WHERE workspace_id=? AND state NOT IN ('completed','completed_with_warnings','failed','cancelled','interrupted') LIMIT 1`, workspaceID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // FingerprintExists reports whether a finding with this fingerprint exists in
 // the workspace, guarding note writes against orphaned phantom fingerprints.
+// It is scan-local validation rather than a full-scan view, so every scan kind counts.
 func (d *DB) FingerprintExists(ctx context.Context, workspaceID, fingerprint string) (bool, error) {
 	var one int
-	err := d.SQL.QueryRowContext(ctx, `SELECT 1 FROM findings f JOIN scans s ON f.scan_id=s.id WHERE s.workspace_id=? AND f.fingerprint=? LIMIT 1`, workspaceID, fingerprint).Scan(&one)
+	err := d.SQL.QueryRowContext(ctx, `SELECT 1 FROM findings f JOIN scans s ON f.scan_id=s.id WHERE s.workspace_id=? AND s.kind IN ('full','diff','diff_base') AND f.fingerprint=? LIMIT 1`, workspaceID, fingerprint).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -261,12 +274,12 @@ func isTerminalScanState(state string) bool {
 }
 
 func stampWorkspaceLastScan(ctx context.Context, tx *sql.Tx, scanID, finishedAt string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE workspaces SET last_scan_at=? WHERE id=(SELECT workspace_id FROM scans WHERE id=?)`, finishedAt, scanID)
+	_, err := tx.ExecContext(ctx, `UPDATE workspaces SET last_scan_at=? WHERE id=(SELECT workspace_id FROM scans WHERE id=? AND kind='full')`, finishedAt, scanID)
 	return err
 }
 
 func recomputeWorkspaceLastScan(ctx context.Context, tx *sql.Tx, workspaceID string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE workspaces SET last_scan_at=(SELECT MAX(COALESCE(finished_at, started_at)) FROM scans WHERE workspace_id=? AND state IN `+terminalScanStates+`) WHERE id=?`, workspaceID, workspaceID)
+	_, err := tx.ExecContext(ctx, `UPDATE workspaces SET last_scan_at=(SELECT MAX(COALESCE(finished_at, started_at)) FROM scans WHERE workspace_id=? AND kind='full' AND state IN `+terminalScanStates+`) WHERE id=?`, workspaceID, workspaceID)
 	return err
 }
 
@@ -296,7 +309,7 @@ func (d *DB) MarkInterruptedScans(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `UPDATE workspaces SET last_scan_at=? WHERE id IN (SELECT workspace_id FROM scans WHERE state IN ('queued','preparing','installing_tools','discovering','running','normalizing','generating_report'))`, finishedAt); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE workspaces SET last_scan_at=? WHERE id IN (SELECT workspace_id FROM scans WHERE kind='full' AND state IN ('queued','preparing','installing_tools','discovering','running','normalizing','generating_report'))`, finishedAt); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE scans SET state='interrupted',finished_at=?,error_summary='Previous application process exited before scan completion.' WHERE state IN ('queued','preparing','installing_tools','discovering','running','normalizing','generating_report')`, finishedAt); err != nil {
@@ -344,7 +357,7 @@ func (d *DB) RecentScans(ctx context.Context, filter RecentScansFilter) ([]Recen
 		filter.Offset = 0
 	}
 	where, args := "", []any(nil)
-	conditions := []string{}
+	conditions := []string{"scans.kind='full'"}
 	if filter.State != "" {
 		conditions = append(conditions, "scans.state=?")
 		args = append(args, filter.State)
@@ -375,7 +388,7 @@ func (d *DB) RecentScans(ctx context.Context, filter RecentScansFilter) ([]Recen
 	for rows.Next() {
 		var item RecentScan
 		var started, finished sql.NullString
-		if err := rows.Scan(&item.ID, &item.WorkspaceID, &item.State, &item.Profile, &started, &finished, &item.CandidateFileCount, &item.SelectedFileCount, &item.TotalFindings, &item.CriticalCount, &item.HighCount, &item.MediumCount, &item.LowCount, &item.InfoCount, &item.ErrorSummary, &item.SnapshotJSON, &item.WorkspaceName); err != nil {
+		if err := rows.Scan(&item.ID, &item.WorkspaceID, &item.State, &item.Profile, &item.Kind, &started, &finished, &item.CandidateFileCount, &item.SelectedFileCount, &item.TotalFindings, &item.CriticalCount, &item.HighCount, &item.MediumCount, &item.LowCount, &item.InfoCount, &item.BaseScanID, &item.DiffKey, &item.ErrorSummary, &item.SnapshotJSON, &item.WorkspaceName); err != nil {
 			return nil, 0, err
 		}
 		item.StartedAt, _ = parseNullableTime(started)
@@ -438,7 +451,7 @@ func (d *DB) RecentCompletedSeverityCounts(ctx context.Context, workspaceID stri
 	if limit < 1 {
 		limit = 2
 	}
-	rows, err := d.SQL.QueryContext(ctx, `SELECT id,COALESCE(critical_count,0),COALESCE(high_count,0),COALESCE(medium_count,0),COALESCE(low_count,0),COALESCE(info_count,0) FROM scans WHERE workspace_id=? AND state IN ('completed','completed_with_warnings') ORDER BY COALESCE(finished_at,started_at) DESC,id DESC LIMIT ?`, workspaceID, limit)
+	rows, err := d.SQL.QueryContext(ctx, `SELECT id,COALESCE(critical_count,0),COALESCE(high_count,0),COALESCE(medium_count,0),COALESCE(low_count,0),COALESCE(info_count,0) FROM scans WHERE workspace_id=? AND kind='full' AND state IN ('completed','completed_with_warnings') ORDER BY COALESCE(finished_at,started_at) DESC,id DESC LIMIT ?`, workspaceID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -491,7 +504,7 @@ func (d *DB) ScanAnalyzerCoverage(ctx context.Context, scanID string) (ScanCover
 // Workspaces whose latest scan recorded no analyzer runs are absent.
 func (d *DB) LatestScanCoverage(ctx context.Context) (map[string]ScanCoverage, error) {
 	rows, err := d.SQL.QueryContext(ctx, `SELECT s.workspace_id,s.id,col.total,col.succeeded,col.failed,col.warned
-FROM (SELECT id,workspace_id FROM (SELECT id,workspace_id,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY started_at DESC,id DESC) AS recency FROM scans) ranked WHERE recency=1) s
+FROM (SELECT id,workspace_id FROM (SELECT id,workspace_id,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY started_at DESC,id DESC) AS recency FROM scans WHERE kind='full') ranked WHERE recency=1) s
 JOIN (SELECT scan_id,COUNT(*) AS total,COALESCE(SUM(state='succeeded'),0) AS succeeded,COALESCE(SUM(state<>'succeeded'),0) AS failed,COALESCE(SUM(state='succeeded' AND warning_count>0),0) AS warned FROM analyzer_runs GROUP BY scan_id) col ON col.scan_id=s.id`)
 	if err != nil {
 		return nil, err
@@ -521,7 +534,7 @@ func (d *DB) SeverityTrend(ctx context.Context, workspaceID string, limit int) (
 	if limit > MaxSeverityTrendLimit {
 		limit = MaxSeverityTrendLimit
 	}
-	rows, err := d.SQL.QueryContext(ctx, `SELECT id,profile,state,COALESCE(finished_at,started_at),critical_count,high_count,medium_count,low_count,info_count,total_findings FROM scans WHERE workspace_id=? AND state IN ('completed','completed_with_warnings') ORDER BY COALESCE(finished_at,started_at) DESC,id DESC LIMIT ?`, workspaceID, limit)
+	rows, err := d.SQL.QueryContext(ctx, `SELECT id,profile,state,COALESCE(finished_at,started_at),critical_count,high_count,medium_count,low_count,info_count,total_findings FROM scans WHERE workspace_id=? AND kind='full' AND state IN ('completed','completed_with_warnings') ORDER BY COALESCE(finished_at,started_at) DESC,id DESC LIMIT ?`, workspaceID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -569,20 +582,20 @@ type ScanSummary struct {
 // counters first, then severity sums over the single latest completed scan of
 // each workspace. Only the producing terminal states ('completed',
 // 'completed_with_warnings') count as completed; failed, cancelled, and
-// interrupted scans never feed the totals, and active scans are any scan in a
+// interrupted scans never feed the totals, and active scans are full scans in a
 // non-terminal state.
 func (d *DB) ScanSummary(ctx context.Context) (ScanSummary, error) {
 	var summary ScanSummary
 	if err := d.SQL.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM workspaces),
-		(SELECT COUNT(*) FROM scans),
-		(SELECT COUNT(*) FROM scans WHERE started_at>=?),
-		(SELECT COUNT(*) FROM scans WHERE state NOT IN ('completed','completed_with_warnings','failed','cancelled','interrupted'))`,
+		(SELECT COUNT(*) FROM scans WHERE kind='full'),
+		(SELECT COUNT(*) FROM scans WHERE kind='full' AND started_at>=?),
+		(SELECT COUNT(*) FROM scans WHERE kind='full' AND state NOT IN ('completed','completed_with_warnings','failed','cancelled','interrupted'))`,
 		dbTime(time.Now().Add(-7*24*time.Hour))).Scan(&summary.WorkspacesTotal, &summary.ScansTotal, &summary.ScansLast7d, &summary.ActiveScans); err != nil {
 		return ScanSummary{}, err
 	}
 	if err := d.SQL.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(latest.critical_count),0),COALESCE(SUM(latest.high_count),0),COALESCE(SUM(latest.medium_count),0),COALESCE(SUM(latest.low_count),0),COALESCE(SUM(latest.info_count),0),COALESCE(SUM(latest.total_findings),0) FROM (
-		SELECT critical_count,high_count,medium_count,low_count,info_count,total_findings,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE state IN ('completed','completed_with_warnings')
+		SELECT critical_count,high_count,medium_count,low_count,info_count,total_findings,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE kind='full' AND state IN ('completed','completed_with_warnings')
 	) latest WHERE recency=1`).Scan(&summary.WorkspacesScanned, &summary.CriticalCount, &summary.HighCount, &summary.MediumCount, &summary.LowCount, &summary.InfoCount, &summary.TotalFindings); err != nil {
 		return ScanSummary{}, err
 	}
@@ -615,8 +628,8 @@ type GlobalStats struct {
 	LastAssessmentAt string `json:"last_assessment_at"`
 }
 
-// GlobalScans splits the scan history into the counters the overview shows:
-// every scan, the producing terminal states (completed plus
+// GlobalScans splits the full scan history into the counters the overview shows:
+// every full scan, the producing terminal states (completed plus
 // completed_with_warnings), and the in-flight states (anything non-terminal,
 // the same active set ScanSummary counts).
 type GlobalScans struct {
@@ -646,9 +659,9 @@ func (d *DB) GlobalStats(ctx context.Context) (GlobalStats, error) {
 	var stats GlobalStats
 	if err := d.SQL.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM workspaces),
-		(SELECT COUNT(*) FROM scans),
-		(SELECT COUNT(*) FROM scans WHERE state IN ('completed','completed_with_warnings')),
-		(SELECT COUNT(*) FROM scans WHERE state NOT IN ('completed','completed_with_warnings','failed','cancelled','interrupted')),
+		(SELECT COUNT(*) FROM scans WHERE kind='full'),
+		(SELECT COUNT(*) FROM scans WHERE kind='full' AND state IN ('completed','completed_with_warnings')),
+		(SELECT COUNT(*) FROM scans WHERE kind='full' AND state NOT IN ('completed','completed_with_warnings','failed','cancelled','interrupted')),
 		(SELECT COUNT(*) FROM suppressed_findings)`).Scan(&stats.Workspaces, &stats.Scans.Total, &stats.Scans.Completed, &stats.Scans.Running, &stats.Suppressions); err != nil {
 		return GlobalStats{}, err
 	}
@@ -658,7 +671,7 @@ func (d *DB) GlobalStats(ctx context.Context) (GlobalStats, error) {
 	FROM (
 		SELECT critical_count,high_count,medium_count,low_count,info_count,total_findings,
 			COALESCE(finished_at, started_at) AS finished_or_started,
-			ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE state IN ('completed','completed_with_warnings')
+			ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE kind='full' AND state IN ('completed','completed_with_warnings')
 	) latest WHERE recency=1`).Scan(&stats.Findings.Severity.Critical, &stats.Findings.Severity.High, &stats.Findings.Severity.Medium, &stats.Findings.Severity.Low, &stats.Findings.Severity.Info, &stats.Findings.Total, &stats.ScannedWorkspaces, &stats.LastAssessmentAt); err != nil {
 		return GlobalStats{}, err
 	}
@@ -666,7 +679,7 @@ func (d *DB) GlobalStats(ctx context.Context) (GlobalStats, error) {
 	if err := d.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
 		SELECT s.id FROM (
 			SELECT id, workspace_id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency
-			FROM scans WHERE state IN ('completed','completed_with_warnings')
+			FROM scans WHERE kind='full' AND state IN ('completed','completed_with_warnings')
 		) r
 		JOIN scans s ON s.id = r.id AND r.recency = 1
 		JOIN (
@@ -681,7 +694,7 @@ func (d *DB) GlobalStats(ctx context.Context) (GlobalStats, error) {
 	}
 	stats.RiskGrades = map[string]int{"A": 0, "B": 0, "C": 0, "D": 0}
 	rows, err := d.SQL.QueryContext(ctx, `SELECT latest.critical_count,latest.high_count,latest.medium_count,latest.low_count FROM (
-		SELECT critical_count,high_count,medium_count,low_count,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE state IN ('completed','completed_with_warnings')
+		SELECT critical_count,high_count,medium_count,low_count,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE kind='full' AND state IN ('completed','completed_with_warnings')
 	) latest WHERE recency=1`)
 	if err != nil {
 		return GlobalStats{}, err
@@ -842,7 +855,8 @@ func (d *DB) CompleteScan(ctx context.Context, scanID, state, reportPath string)
 }
 
 // RecountWorkspaceScans recomputes the persisted severity counts and totals
-// of every finished scan in a workspace with the same rule CompleteScan uses:
+// of every finished scan in a workspace, across all kinds because they are
+// scan-local fields rather than a workspace aggregate with the same rule CompleteScan uses:
 // suppressed fingerprints do not count. Suppressing or restoring a finding
 // calls it so the scan header, grade, history and home totals change at once
 // instead of only after the next scan.
@@ -855,9 +869,9 @@ func (d *DB) RecountWorkspaceScans(ctx context.Context, workspaceID string) erro
 	count := func(severity string) string {
 		return `(SELECT COUNT(*) FROM findings f WHERE f.scan_id=scans.id AND f.severity='` + severity + `' AND NOT EXISTS (SELECT 1 FROM suppressed_findings s WHERE s.workspace_id=scans.workspace_id AND s.fingerprint=f.fingerprint))`
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE scans SET critical_count=`+count("critical")+`,high_count=`+count("high")+`,medium_count=`+count("medium")+`,low_count=`+count("low")+`,info_count=`+count("info")+` WHERE workspace_id=? AND finished_at IS NOT NULL`, workspaceID)
+	_, err = tx.ExecContext(ctx, `UPDATE scans SET critical_count=`+count("critical")+`,high_count=`+count("high")+`,medium_count=`+count("medium")+`,low_count=`+count("low")+`,info_count=`+count("info")+` WHERE workspace_id=? AND kind IN ('full','diff','diff_base') AND finished_at IS NOT NULL`, workspaceID)
 	if err == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE scans SET total_findings=critical_count+high_count+medium_count+low_count+info_count WHERE workspace_id=? AND finished_at IS NOT NULL`, workspaceID)
+		_, err = tx.ExecContext(ctx, `UPDATE scans SET total_findings=critical_count+high_count+medium_count+low_count+info_count WHERE workspace_id=? AND kind IN ('full','diff','diff_base') AND finished_at IS NOT NULL`, workspaceID)
 	}
 	if err != nil {
 		return err
@@ -950,7 +964,7 @@ func (d *DB) ReportPath(ctx context.Context, scanID string) (string, error) {
 
 func (d *DB) PreviousCompletedScanID(ctx context.Context, workspaceID, currentScanID string) (string, error) {
 	var id string
-	err := d.SQL.QueryRowContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND id<>? AND state IN ('completed','completed_with_warnings') ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT 1`, workspaceID, currentScanID).Scan(&id)
+	err := d.SQL.QueryRowContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND id<>? AND kind='full' AND state IN ('completed','completed_with_warnings') ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT 1`, workspaceID, currentScanID).Scan(&id)
 	return id, err
 }
 
@@ -1099,18 +1113,23 @@ func ValidateTag(tag string) error {
 	return nil
 }
 
-// PruneOldScans keeps the N most recent terminal scans for a workspace and
-// deletes older scans in one transaction. Non-terminal scans are never
-// deleted. Deletion cascades via foreign keys to findings, metrics,
-// scan_files, scan_file_hashes, scan_hash_meta, and analyzer_runs. The
-// deleted ids are returned — never discarded — because a deleted scan can be
-// referenced externally: a CI `--baseline <scan-id>` or a baseline SARIF
-// exported from it. Callers report the ids so retention cannot silently
-// invalidate a referenced baseline. The second result lists the Markdown
-// report files that no surviving scan references any more; the database does
-// not own those files, so the caller must delete them (see
-// reports.RemoveFiles) or they leak forever. Suppression history is
-// unaffected: suppressions live on the workspace, not on scan rows.
+// diffScansKeptPerDiffKey is the fixed retention window for diff scans. Full
+// scans keep the caller's configured/manual limit instead; diff_base rows are
+// never independent pruning candidates.
+const diffScansKeptPerDiffKey = 5
+
+// PruneOldScans keeps the N most recent terminal full scans for a workspace,
+// plus the newest five terminal diff scans for each diff_key. Non-terminal
+// scans are never deleted, and diff_base rows never prune on their own: a
+// base row is deleted only with the diff scan that references it. Deletion
+// cascades via foreign keys to findings, metrics, scan_files,
+// scan_file_hashes, scan_hash_meta, and analyzer_runs. The deleted ids are
+// returned — never discarded — because callers may need to clean up external
+// references. The second result lists Markdown report files that no surviving
+// scan references any more; the database does not own those files, so the
+// caller must delete them (see reports.RemoveFiles) or they leak forever.
+// Suppression history is unaffected: suppressions live on the workspace, not
+// on scan rows.
 func (d *DB) PruneOldScans(ctx context.Context, workspaceID string, keep int) (ids []string, orphanedReports []string, err error) {
 	if keep < 1 || keep > 100 {
 		return nil, nil, fmt.Errorf("keep must be between 1 and 100")
@@ -1120,19 +1139,29 @@ func (d *DB) PruneOldScans(ctx context.Context, workspaceID string, keep int) (i
 		return nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(report_markdown_path,'') FROM scans WHERE workspace_id=? AND state IN `+terminalScanStates+` ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?`, workspaceID, keep)
+
+	var reportPaths []string
+	queued := map[string]bool{}
+	queueDelete := func(id, reportPath string) {
+		if id == "" || queued[id] {
+			return
+		}
+		queued[id] = true
+		ids = append(ids, id)
+		reportPaths = append(reportPaths, reportPath)
+	}
+
+	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(report_markdown_path,'') FROM scans WHERE workspace_id=? AND kind='full' AND state IN `+terminalScanStates+` ORDER BY started_at DESC, id DESC LIMIT -1 OFFSET ?`, workspaceID, keep)
 	if err != nil {
 		return nil, nil, err
 	}
-	var reportPaths []string
 	for rows.Next() {
 		var id, reportPath string
 		if err = rows.Scan(&id, &reportPath); err != nil {
 			_ = rows.Close()
 			return nil, nil, err
 		}
-		ids = append(ids, id)
-		reportPaths = append(reportPaths, reportPath)
+		queueDelete(id, reportPath)
 	}
 	if err = rows.Close(); err != nil {
 		return nil, nil, err
@@ -1140,6 +1169,47 @@ func (d *DB) PruneOldScans(ctx context.Context, workspaceID string, keep int) (i
 	if err = rows.Err(); err != nil {
 		return nil, nil, err
 	}
+
+	rows, err = tx.QueryContext(ctx, `SELECT id,COALESCE(base_scan_id,''),COALESCE(report_markdown_path,'') FROM (
+		SELECT id,base_scan_id,report_markdown_path,ROW_NUMBER() OVER (PARTITION BY diff_key ORDER BY started_at DESC,id DESC) AS recency
+		FROM scans WHERE workspace_id=? AND kind='diff' AND state IN `+terminalScanStates+` AND COALESCE(diff_key,'')<>''
+	) ranked WHERE recency>? ORDER BY id`, workspaceID, diffScansKeptPerDiffKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	type diffCandidate struct{ id, baseID, reportPath string }
+	var diffs []diffCandidate
+	for rows.Next() {
+		var candidate diffCandidate
+		if err = rows.Scan(&candidate.id, &candidate.baseID, &candidate.reportPath); err != nil {
+			_ = rows.Close()
+			return nil, nil, err
+		}
+		diffs = append(diffs, candidate)
+	}
+	if err = rows.Close(); err != nil {
+		return nil, nil, err
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	for _, candidate := range diffs {
+		queueDelete(candidate.id, candidate.reportPath)
+		if candidate.baseID == "" || queued[candidate.baseID] {
+			continue
+		}
+		var baseReport string
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(report_markdown_path,'') FROM scans WHERE id=? AND kind='diff_base' AND state IN `+terminalScanStates, candidate.baseID).Scan(&baseReport)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		queueDelete(candidate.baseID, baseReport)
+	}
+
 	if len(ids) == 0 {
 		return nil, nil, tx.Commit()
 	}
@@ -1164,20 +1234,21 @@ func (d *DB) PruneOldScans(ctx context.Context, workspaceID string, keep int) (i
 	return ids, orphanedReports, nil
 }
 
-// DeleteScan removes one scan by ID. Only terminal scans may be deleted; a
-// running scan must be cancelled first. Deletion cascades via foreign keys to
-// findings, metrics, scan_files, scan_file_hashes, scan_hash_meta, and
-// analyzer_runs. deleted is false when no terminal scan has this ID.
-// orphanedReport names the scan's Markdown report when no surviving scan
-// references it; the caller owns deleting that file.
+// DeleteScan removes one terminal scan by ID. Only terminal scans may be
+// deleted; a running scan must be cancelled first. Deleting a diff scan also
+// deletes its paired terminal diff_base row. Deletion cascades via foreign
+// keys to findings, metrics, scan_files, scan_file_hashes, scan_hash_meta,
+// and analyzer_runs. deleted is false when no terminal scan has this ID.
+// orphanedReport names the first Markdown report no surviving scan references;
+// the caller owns deleting that file.
 func (d *DB) DeleteScan(ctx context.Context, id string) (deleted bool, orphanedReport string, err error) {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return false, "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var workspaceID, reportPath string
-	err = tx.QueryRowContext(ctx, `SELECT workspace_id,COALESCE(report_markdown_path,'') FROM scans WHERE id=? AND state IN `+terminalScanStates, id).Scan(&workspaceID, &reportPath)
+	var workspaceID, reportPath, kind, baseScanID string
+	err = tx.QueryRowContext(ctx, `SELECT workspace_id,COALESCE(report_markdown_path,''),kind,COALESCE(base_scan_id,'') FROM scans WHERE id=? AND state IN `+terminalScanStates, id).Scan(&workspaceID, &reportPath, &kind, &baseScanID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 		return false, "", nil
@@ -1185,13 +1256,35 @@ func (d *DB) DeleteScan(ctx context.Context, id string) (deleted bool, orphanedR
 	if err != nil {
 		return false, "", err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM scans WHERE id=?`, id); err != nil {
+	ids := []string{id}
+	reportPaths := []string{reportPath}
+	if kind == "diff" && baseScanID != "" {
+		var baseReport string
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(report_markdown_path,'') FROM scans WHERE id=? AND kind='diff_base' AND state IN `+terminalScanStates, baseScanID).Scan(&baseReport)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, "", err
+		}
+		if err == nil {
+			ids = append(ids, baseScanID)
+			reportPaths = append(reportPaths, baseReport)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+	}
+	placeholders := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, scanID := range ids {
+		placeholders[i] = "?"
+		args[i] = scanID
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM scans WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...); err != nil {
 		return false, "", err
 	}
 	if err = recomputeWorkspaceLastScan(ctx, tx, workspaceID); err != nil {
 		return false, "", err
 	}
-	orphaned, err := unreferencedReports(ctx, tx, []string{reportPath})
+	orphaned, err := unreferencedReports(ctx, tx, reportPaths)
 	if err != nil {
 		return false, "", err
 	}
