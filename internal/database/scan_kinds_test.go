@@ -248,21 +248,32 @@ func TestScanKindsMigrationBackfillsExistingScans(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer raw.Close()
-	if _, err = raw.ExecContext(ctx, `CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+	entries, err := migrationFiles.ReadDir("migrations")
+	if err != nil {
 		t.Fatal(err)
 	}
-	for version := 1; version <= 10; version++ {
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	version := 0
+	for _, entry := range entries {
+		if entry.Name() >= "011" {
+			continue
+		}
+		data, err := migrationFiles.ReadFile("migrations/" + entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = raw.ExecContext(ctx, string(data)); err != nil {
+			t.Fatalf("apply legacy migration %s: %v", entry.Name(), err)
+		}
+		version++
 		if _, err = raw.ExecContext(ctx, `INSERT INTO schema_migrations(version,applied_at) VALUES(?,'legacy')`, version); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err = raw.ExecContext(ctx, `CREATE TABLE workspaces(id TEXT PRIMARY KEY, root_path TEXT NOT NULL, name TEXT NOT NULL)`); err != nil {
-		t.Fatal(err)
+	if version != 10 {
+		t.Fatalf("legacy fixture applied %d migrations, want 10", version)
 	}
-	if _, err = raw.ExecContext(ctx, `CREATE TABLE scans(id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, state TEXT NOT NULL, profile TEXT NOT NULL, started_at TEXT, finished_at TEXT)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = raw.ExecContext(ctx, `INSERT INTO workspaces(id,root_path,name) VALUES('w','/tmp/repo','Legacy')`); err != nil {
+	if _, err = raw.ExecContext(ctx, `INSERT INTO workspaces(id,name,root_path,created_at,updated_at,default_profile,settings_json) VALUES('w','Legacy','/tmp/repo','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','standard','{}')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = raw.ExecContext(ctx, `INSERT INTO scans(id,workspace_id,state,profile,started_at,finished_at) VALUES('existing','w','completed','standard','2026-01-01T00:00:00Z','2026-01-01T00:01:00Z')`); err != nil {

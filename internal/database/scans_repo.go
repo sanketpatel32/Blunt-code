@@ -113,7 +113,7 @@ func (d *DB) ScansPage(ctx context.Context, workspaceID string, page, pageSize i
 	return result, total, rows.Err()
 }
 
-// CountScansForWorkspace returns how many scan rows exist for the workspace (any date).
+// CountScansForWorkspace returns how many full scan rows exist for the workspace (any date).
 func (d *DB) CountScansForWorkspace(ctx context.Context, workspaceID string) (int, error) {
 	var n int
 	if err := d.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM scans WHERE workspace_id=? AND kind='full'`, workspaceID).Scan(&n); err != nil {
@@ -581,7 +581,7 @@ type ScanSummary struct {
 // counters first, then severity sums over the single latest completed scan of
 // each workspace. Only the producing terminal states ('completed',
 // 'completed_with_warnings') count as completed; failed, cancelled, and
-// interrupted scans never feed the totals, and active scans are any scan in a
+// interrupted scans never feed the totals, and active scans are full scans in a
 // non-terminal state.
 func (d *DB) ScanSummary(ctx context.Context) (ScanSummary, error) {
 	var summary ScanSummary
@@ -627,8 +627,8 @@ type GlobalStats struct {
 	LastAssessmentAt string `json:"last_assessment_at"`
 }
 
-// GlobalScans splits the scan history into the counters the overview shows:
-// every scan, the producing terminal states (completed plus
+// GlobalScans splits the full scan history into the counters the overview shows:
+// every full scan, the producing terminal states (completed plus
 // completed_with_warnings), and the in-flight states (anything non-terminal,
 // the same active set ScanSummary counts).
 type GlobalScans struct {
@@ -854,7 +854,7 @@ func (d *DB) CompleteScan(ctx context.Context, scanID, state, reportPath string)
 }
 
 // RecountWorkspaceScans recomputes the persisted severity counts and totals
-// of every finished scan in a workspace with the same rule CompleteScan uses:
+// of every finished full scan in a workspace with the same rule CompleteScan uses:
 // suppressed fingerprints do not count. Suppressing or restoring a finding
 // calls it so the scan header, grade, history and home totals change at once
 // instead of only after the next scan.
