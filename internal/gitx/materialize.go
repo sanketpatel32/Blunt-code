@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,6 +28,8 @@ const (
 	// MaxDependencyInputBytes gives dependency manifests and lockfiles the larger cap.
 	MaxDependencyInputBytes = int64(64 << 20)
 )
+
+var errCopyOversized = errors.New("worktree file exceeds materialize size limit")
 
 type UncoveredReason string
 
@@ -173,7 +176,7 @@ func validateInputPaths(paths []string) ([]string, []UncoveredPath) {
 
 	lowerGroups := make(map[string][]int, len(candidates))
 	for i, relPath := range candidates {
-		lower := strings.ToLower(relPath)
+		lower := foldRepoPathCase(relPath)
 		lowerGroups[lower] = append(lowerGroups[lower], i)
 	}
 	colliding := make(map[int]bool)
@@ -188,7 +191,7 @@ func validateInputPaths(paths []string) ([]string, []UncoveredPath) {
 	// A file such as FOO and a nested path such as foo/bar also collide on a
 	// case-insensitive filesystem: FOO cannot be both the file and the directory.
 	for i, relPath := range candidates {
-		lower := strings.ToLower(relPath)
+		lower := foldRepoPathCase(relPath)
 		parts := strings.Split(lower, "/")
 		prefix := ""
 		for j := 0; j < len(parts)-1; j++ {
@@ -239,36 +242,40 @@ func validRepoPath(relPath string) bool {
 	return true
 }
 
+func foldRepoPathCase(value string) string {
+	return strings.ToLower(value)
+}
+
 func windowsDeviceName(component string) bool {
 	stem := component
 	if index := strings.IndexByte(stem, '.'); index >= 0 {
 		stem = stem[:index]
 	}
-	if len(stem) < 3 || len(stem) > 4 {
-		return false
-	}
-	switch strings.ToUpper(stem) {
-	case "CON", "PRN", "AUX", "NUL",
-		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+	switch foldRepoPathCase(stem) {
+	case "con", "prn", "aux", "nul",
+		"com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+		"com¹", "com²", "com³",
+		"lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+		"lpt¹", "lpt²", "lpt³":
 		return true
 	}
 	return false
 }
 
 func gitAliasComponent(component string) bool {
-	normalized := strings.ToLower(strings.TrimRight(component, ". "))
+	normalized := foldRepoPathCase(strings.TrimRight(component, ". "))
 	return normalized == ".git" || normalized == "git~1" || normalized == ".git~1"
 }
 
 func isUntrustedControlPath(relPath string) bool {
-	switch path.Base(relPath) {
+	folded := foldRepoPathCase(relPath)
+	switch path.Base(folded) {
 	case ".bluntcodeignore", ".gitignore", ".semgrepignore":
 		return true
 	}
 	// pyproject.toml deliberately does not match here: it is a dependency
 	// manifest and Ruff's untrusted mode ignores its tool section instead.
-	return analyzers.IsRepoAnalyzerConfig("", relPath)
+	return analyzers.IsRepoAnalyzerConfig("", folded)
 }
 
 func materializeObjects(ctx context.Context, repo, source, dest string, paths []string, result *MaterializeResult) error {
@@ -500,15 +507,26 @@ func materializeWorktree(repo, dest string, paths []string, result *MaterializeR
 		if err != nil {
 			return err
 		}
-		if err := copyRegularFile(full, dst); err != nil {
-			return fmt.Errorf("copy worktree path %s: %w", relPath, err)
+		if err := copyWorktreeInput(full, dst, relPath, limit, result); err != nil {
+			return err
 		}
-		result.Written = append(result.Written, relPath)
 	}
 	return nil
 }
 
-func copyRegularFile(source, dest string) error {
+func copyWorktreeInput(source, dest, relPath string, limit int64, result *MaterializeResult) error {
+	if err := copyRegularFile(source, dest, limit); err != nil {
+		if errors.Is(err, errCopyOversized) {
+			addUncovered(result, relPath, UncoveredOversized)
+			return nil
+		}
+		return fmt.Errorf("copy worktree path %s: %w", relPath, err)
+	}
+	result.Written = append(result.Written, relPath)
+	return nil
+}
+
+func copyRegularFile(source, dest string, limit int64) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
 	}
@@ -521,16 +539,36 @@ func copyRegularFile(source, dest string) error {
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(out, in)
+	copyErr := copyBounded(out, in, limit)
 	closeErr := out.Close()
 	if copyErr != nil || closeErr != nil {
-		_ = os.Remove(dest)
+		if removeErr := os.Remove(dest); removeErr != nil && !os.IsNotExist(removeErr) {
+			return fmt.Errorf("remove partial output: %w", removeErr)
+		}
 		if copyErr != nil {
 			return copyErr
 		}
 		return closeErr
 	}
 	return nil
+}
+
+func copyBounded(dst io.Writer, src io.Reader, limit int64) error {
+	if _, err := io.CopyN(dst, src, limit); err != nil {
+		if err == io.EOF {
+			return nil
+		}
+		return err
+	}
+	var extra [1]byte
+	_, err := io.ReadFull(src, extra[:])
+	if err == io.EOF {
+		return nil
+	}
+	if err == nil {
+		return errCopyOversized
+	}
+	return err
 }
 
 func destinationPath(dest, relPath string) (string, error) {
