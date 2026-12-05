@@ -4,10 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"bluntcode/internal/core"
 )
+
+func retrySQLiteBusy(ctx context.Context, operation func() error) error {
+	var err error
+	for attempt := 0; attempt < 120; attempt++ {
+		err = operation()
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "database is locked") && !strings.Contains(strings.ToLower(err.Error()), "sqlite_busy") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	return err
+}
 
 // DiffFindingClassUpdate is one persisted classification decision. FindingID
 // is the stored row id; the fingerprint fields stay exactly as analyzer output
@@ -38,6 +55,12 @@ type DiffScanResultInput struct {
 // because their public queued row exists before Prepare and materialization
 // run inside the queue slot.
 func (d *DB) UpdateScanPreparation(ctx context.Context, scanID, profile string, candidateCount, selectedCount int, snapshot *core.ScanSnapshot, files []core.FileEntry) error {
+	return retrySQLiteBusy(ctx, func() error {
+		return d.updateScanPreparation(ctx, scanID, profile, candidateCount, selectedCount, snapshot, files)
+	})
+}
+
+func (d *DB) updateScanPreparation(ctx context.Context, scanID, profile string, candidateCount, selectedCount int, snapshot *core.ScanSnapshot, files []core.FileEntry) error {
 	if snapshot == nil {
 		return fmt.Errorf("scan snapshot is required")
 	}
@@ -72,6 +95,12 @@ func (d *DB) UpdateScanPreparation(ctx context.Context, scanID, profile string, 
 // either scan: lifecycle state stays in the scan completion path, while this
 // atomic write is the ordering boundary observers rely on before events.
 func (d *DB) PersistDiffResult(ctx context.Context, input DiffScanResultInput) error {
+	return retrySQLiteBusy(ctx, func() error {
+		return d.persistDiffResult(ctx, input)
+	})
+}
+
+func (d *DB) persistDiffResult(ctx context.Context, input DiffScanResultInput) error {
 	if input.DiffSummaryJSON == "" {
 		input.DiffSummaryJSON = "{}"
 	}
@@ -115,6 +144,12 @@ func (d *DB) PersistDiffResult(ctx context.Context, input DiffScanResultInput) e
 // touching counts or workspace last-scan state. It is the error/cancellation
 // backstop for diff orchestration; successful rows still use CompleteScan.
 func (d *DB) FinalizeDiffScanIfActive(ctx context.Context, scanID, state, summary string) error {
+	return retrySQLiteBusy(ctx, func() error {
+		return d.finalizeDiffScanIfActive(ctx, scanID, state, summary)
+	})
+}
+
+func (d *DB) finalizeDiffScanIfActive(ctx context.Context, scanID, state, summary string) error {
 	if state != "failed" && state != "cancelled" {
 		return fmt.Errorf("diff failure state must be failed or cancelled, got %q", state)
 	}
