@@ -148,8 +148,9 @@ func (s *Service) startWithPolicy(ctx context.Context, work core.Workspace, prof
 		snapshot.TargetURL = opts.TargetURL
 		// The DAST probe is expected coverage only when a target was named;
 		// snapshot() leaves target-driven analyzers out by default.
+		excludedAnalyzers := policy.excludedAnalyzerIDs()
 		for _, adapter := range s.registry.All() {
-			if analyzers.RequiresTarget(adapter.ID()) && analyzers.ProfileAllows(profile, adapter.ID()) {
+			if analyzers.RequiresTarget(adapter.ID()) && analyzers.ProfileAllows(profile, adapter.ID()) && !excludedAnalyzers[adapter.ID()] {
 				snapshot.EnabledAnalyzers = append(snapshot.EnabledAnalyzers, adapter.ID())
 			}
 		}
