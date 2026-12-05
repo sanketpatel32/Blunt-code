@@ -858,7 +858,7 @@ func (d *DB) completeScan(ctx context.Context, scanID, state, reportPath string)
 	// Suppressed findings stay stored, but they must not feed the scan record's
 	// totals or severity counts. The workspace join resolves the scan's
 	// workspace so the NOT EXISTS probe needs no extra bind parameter.
-	rows, err := tx.QueryContext(ctx, `SELECT findings.severity, COUNT(*) FROM findings JOIN scans ON scans.id=findings.scan_id WHERE findings.scan_id=? AND NOT EXISTS (SELECT 1 FROM suppressed_findings suppressed WHERE suppressed.workspace_id=scans.workspace_id AND ((scans.kind='diff' AND findings.diff_class='existing' AND suppressed.fingerprint=findings.matched_base_fingerprint) OR (scans.kind<>'diff' AND suppressed.fingerprint=findings.fingerprint))) GROUP BY severity`, scanID)
+	rows, err := tx.QueryContext(ctx, `SELECT findings.severity, COUNT(*) FROM findings JOIN scans ON scans.id=findings.scan_id WHERE findings.scan_id=? AND NOT EXISTS (SELECT 1 FROM suppressed_findings suppressed WHERE suppressed.workspace_id=scans.workspace_id AND ((scans.kind='full' AND suppressed.fingerprint=findings.fingerprint) OR (scans.kind IN ('diff','diff_base') AND findings.diff_class='existing' AND suppressed.fingerprint=findings.matched_base_fingerprint))) GROUP BY severity`, scanID)
 	if err == nil {
 		for rows.Next() {
 			var severity string
@@ -896,7 +896,7 @@ func (d *DB) RecountWorkspaceScans(ctx context.Context, workspaceID string) erro
 	}
 	defer func() { _ = tx.Rollback() }()
 	count := func(severity string) string {
-		return `(SELECT COUNT(*) FROM findings f WHERE f.scan_id=scans.id AND f.severity='` + severity + `' AND NOT EXISTS (SELECT 1 FROM suppressed_findings s WHERE s.workspace_id=scans.workspace_id AND s.fingerprint=f.fingerprint AND (scans.kind='full' OR COALESCE(f.diff_class,'')='existing')))`
+		return `(SELECT COUNT(*) FROM findings f WHERE f.scan_id=scans.id AND f.severity='` + severity + `' AND NOT EXISTS (SELECT 1 FROM suppressed_findings s WHERE s.workspace_id=scans.workspace_id AND ((scans.kind='full' AND s.fingerprint=f.fingerprint) OR (scans.kind IN ('diff','diff_base') AND COALESCE(f.diff_class,'')='existing' AND s.fingerprint=f.matched_base_fingerprint))))`
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE scans SET critical_count=`+count("critical")+`,high_count=`+count("high")+`,medium_count=`+count("medium")+`,low_count=`+count("low")+`,info_count=`+count("info")+` WHERE workspace_id=? AND kind IN ('full','diff','diff_base') AND finished_at IS NOT NULL`, workspaceID)
 	if err == nil {
