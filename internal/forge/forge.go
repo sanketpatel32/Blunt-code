@@ -61,6 +61,13 @@ type RepositoryValidator interface {
 	ValidateRepository(ctx context.Context, repo RepoRef) error
 }
 
+// PullRequestReadValidator is the minimum pull-request probe used when a
+// credential's repository scope is not enough to prove PR read access.
+// Implementations bound the read to one small page.
+type PullRequestReadValidator interface {
+	ValidatePullRequestRead(ctx context.Context, repo RepoRef) error
+}
+
 // PR is the host-neutral subset of pull request metadata needed for scanning,
 // staleness checks, and inbox display.
 type PR struct {

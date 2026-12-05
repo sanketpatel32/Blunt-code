@@ -102,3 +102,34 @@ func TestValidateRepositoryRejectsMismatchedRepositoryPayload(t *testing.T) {
 		t.Fatalf("ValidateRepository() = %v, want ErrProtocol", err)
 	}
 }
+
+func TestValidatePullRequestReadUsesOneBoundedOpenPageWithoutIdentity(t *testing.T) {
+	client, transport := newTestForge(t, HostBitbucket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/2.0/repositories/acme/api/pullrequests" {
+			writeJSON(w, http.StatusNotFound, `{"error":"wrong path"}`)
+			return
+		}
+		writeJSON(w, http.StatusOK, `{"values":[]}`)
+	}), Credential{Kind: CredentialBearer, Token: "bitbucket-access-token"})
+	validator, ok := client.(PullRequestReadValidator)
+	if !ok {
+		t.Fatalf("%T does not implement PullRequestReadValidator", client)
+	}
+	repo := RepoRef{Host: HostBitbucket, Owner: "acme", Repo: "api"}
+	if err := validator.ValidatePullRequestRead(context.Background(), repo); err != nil {
+		t.Fatalf("ValidatePullRequestRead() = %v", err)
+	}
+	requests := transport.snapshot()
+	if len(requests) != 1 {
+		t.Fatalf("requests = %d, want one bounded pull-request request", len(requests))
+	}
+	if requests[0].RawQuery != "pagelen=1&state=OPEN" {
+		t.Fatalf("query = %q, want pagelen=1&state=OPEN", requests[0].RawQuery)
+	}
+	if requests[0].Authorization != "Bearer bitbucket-access-token" {
+		t.Fatalf("Authorization = %q", requests[0].Authorization)
+	}
+	if strings.Contains(strings.ToLower(requests[0].Path), "user") {
+		t.Fatalf("pull-request validation used an identity endpoint: %s", requests[0].Path)
+	}
+}
