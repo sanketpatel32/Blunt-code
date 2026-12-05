@@ -240,6 +240,12 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 		s.emit(scan.ID, "analyzer.skipped", map[string]any{"analyzer_id": adapter.ID(), "reason": reason})
 		return analyzerSkipped
 	}
+	if scan.Snapshot != nil && scan.Snapshot.Untrusted {
+		if reason, excluded := analyzers.UntrustedExclusion(adapter.ID()); excluded {
+			s.emit(scan.ID, "analyzer.skipped", map[string]any{"analyzer_id": adapter.ID(), "reason": reason})
+			return analyzerSkipped
+		}
+	}
 	started := time.Now()
 	s.emit(scan.ID, "analyzer.started", map[string]any{"analyzer_id": adapter.ID(), "name": adapter.DisplayName()})
 	if err := s.setState(scan.ID, "running", ""); err != nil {
@@ -520,7 +526,14 @@ func (s *Service) policyCoverage(ctx context.Context, scan core.Scan, work core.
 			applicable = len(adapterFiles) > 0 || (analyzers.TakesDependencyInputs(adapter.ID()) && len(scanDependencyInputs(scan)) > 0)
 		}
 		coverage := AnalyzerCoverage{AnalyzerID: adapter.ID(), Applicable: applicable, Outcome: "skipped"}
-		if applicable {
+		if scan.Snapshot != nil && scan.Snapshot.Untrusted {
+			if reason, excluded := analyzers.UntrustedExclusion(adapter.ID()); excluded {
+				coverage.Excluded = true
+				coverage.Detail = reason
+				coverage.Outcome = "skipped"
+			}
+		}
+		if applicable && !coverage.Excluded {
 			coverage.Outcome = "failed"
 			if index, ok := byID[adapter.ID()]; ok {
 				coverage.Outcome = runs[index].State

@@ -50,3 +50,14 @@ func flagValue(args []string, flag string) string {
 	}
 	return ""
 }
+
+func TestPlanUntrustedFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	_, err := New("trivy", "0.74.0").Plan(context.Background(), analyzers.ScanRequest{
+		WorkspaceRoot: root, Files: []string{filepath.Join(root, "main.tf")}, Languages: []analyzers.Language{analyzers.LanguageTerraform},
+		Profile: analyzers.ProfileDeep, Untrusted: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "IaC not checked in untrusted mode") {
+		t.Fatalf("untrusted trivy plan error = %v", err)
+	}
+}

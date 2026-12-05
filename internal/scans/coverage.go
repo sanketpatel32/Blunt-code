@@ -25,6 +25,8 @@ type AnalyzerCoverage struct {
 	AnalyzerID       string   `json:"analyzer_id"`
 	Applicable       bool     `json:"applicable"`
 	Outcome          string   `json:"outcome"`
+	Excluded         bool     `json:"excluded,omitempty"`
+	Detail           string   `json:"detail,omitempty"`
 	EvaluatedPaths   []string `json:"evaluated_paths,omitempty"`
 	UnevaluatedPaths []string `json:"unevaluated_paths,omitempty"`
 }

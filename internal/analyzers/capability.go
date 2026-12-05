@@ -336,3 +336,12 @@ func ReuseScopeFor(analyzerID string) ReuseScope {
 func ReusesWorkspaceScope(analyzerID string) bool {
 	return ReuseScopeFor(analyzerID) == ReuseScopeWorkspace
 }
+
+const UntrustedTrivyNotChecked = "IaC not checked in untrusted mode: Trivy cannot disable remote Terraform module downloads, so container-trivy is excluded rather than merely suppressing downloaded-module findings."
+
+func UntrustedExclusion(analyzerID string) (string, bool) {
+	if analyzerID == "container-trivy" {
+		return UntrustedTrivyNotChecked, true
+	}
+	return "", false
+}
