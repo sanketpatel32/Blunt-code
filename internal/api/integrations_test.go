@@ -393,6 +393,21 @@ func TestDeleteIntegrationTokenRemovesOnlyVaultEntry(t *testing.T) {
 	}
 }
 
+func TestIntegrationValidationErrorSeparatesRepositoryAccessFromCredentialRejection(t *testing.T) {
+	repository := integrationValidationError(&forge.Error{Host: forge.HostGitHub, Op: "validate repository", StatusCode: http.StatusForbidden})
+	if repository.code != "INTEGRATION_REPOSITORY_INACCESSIBLE" {
+		t.Fatalf("repository 403 code = %s", repository.code)
+	}
+	rejected := integrationValidationError(&forge.Error{Host: forge.HostGitHub, Op: "identity", StatusCode: http.StatusUnauthorized})
+	if rejected.code != "INTEGRATION_CREDENTIAL_REJECTED" {
+		t.Fatalf("identity 401 code = %s", rejected.code)
+	}
+	upstream := integrationValidationError(&forge.Error{Host: forge.HostGitHub, Op: "identity", StatusCode: http.StatusForbidden})
+	if upstream.code != "INTEGRATION_VALIDATION_FAILED" {
+		t.Fatalf("non-auth identity 403 code = %s", upstream.code)
+	}
+}
+
 func TestIntegrationValidationFailureUsesTypedError(t *testing.T) {
 	fixture := newIntegrationFixture(t)
 	fixture.lookup = func(context.Context, auth.Credential) (forge.Identity, error) {

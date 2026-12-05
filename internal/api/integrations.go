@@ -428,11 +428,11 @@ func integrationValidationError(err error) *integrationRequestError {
 	if errors.As(err, &forgeErr) {
 		statusCode = forgeErr.StatusCode
 	}
-	if errors.Is(err, forge.ErrAuth) || statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
-		return &integrationRequestError{status: http.StatusUnprocessableEntity, code: "INTEGRATION_CREDENTIAL_REJECTED", message: "The integration host rejected this credential."}
-	}
-	if errors.Is(err, forge.ErrNotFound) || statusCode == http.StatusNotFound {
+	if errors.Is(err, forge.ErrNotFound) || statusCode == http.StatusNotFound || (statusCode == http.StatusForbidden && forgeErr != nil && forgeErr.Op == "validate repository") {
 		return &integrationRequestError{status: http.StatusUnprocessableEntity, code: "INTEGRATION_REPOSITORY_INACCESSIBLE", message: "The repository was not found or this credential cannot read it."}
+	}
+	if errors.Is(err, forge.ErrAuth) || statusCode == http.StatusUnauthorized {
+		return &integrationRequestError{status: http.StatusUnprocessableEntity, code: "INTEGRATION_CREDENTIAL_REJECTED", message: "The integration host rejected this credential."}
 	}
 	return &integrationRequestError{status: http.StatusBadGateway, code: "INTEGRATION_VALIDATION_FAILED", message: "The integration host could not validate this credential."}
 }
