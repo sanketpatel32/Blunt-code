@@ -1,0 +1,349 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"bluntcode/internal/analyzers"
+	"bluntcode/internal/api"
+	"bluntcode/internal/config"
+	"bluntcode/internal/scans"
+)
+
+// proxyFake is the smallest stand-in for the app's loopback API that still
+// exercises the real proxy HTTP flow: workspace creation, scan start/409,
+// scan detail polling, findings pages, fixed-count lookup, events, and cancel.
+type proxyFake struct {
+	mu               sync.Mutex
+	conflict         bool
+	kind             string
+	profile          string
+	state            string
+	completeAfterGet int
+	findings         []analyzers.Finding
+	scanPosts        []string
+	scanGets         int
+	cancelCalls      int
+}
+
+func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/meta":
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": "test", "api_version": api.APIVersion})
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces":
+		var input map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&input)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": "work-1", "name": "Demo", "root_path": input["root_path"]})
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces/work-1/scans":
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.scanPosts = append(f.scanPosts, string(body))
+		conflict := f.conflict
+		profile := f.profile
+		f.mu.Unlock()
+		if conflict {
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprint(w, `{"error":{"code":"SCAN_ALREADY_ACTIVE","message":"A scan is already active.","details":{"scan_id":"scan-1"}}}`)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(proxyScanDetail("scan-1", "running", profile, "full"))
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/scans/scan-1":
+		f.mu.Lock()
+		f.scanGets++
+		gets := f.scanGets
+		state := f.state
+		if f.completeAfterGet > 0 && gets >= f.completeAfterGet {
+			state = "completed"
+		}
+		kind, profile := f.kind, f.profile
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(proxyScanDetail("scan-1", state, profile, kind))
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/scans/scan-1/findings":
+		f.mu.Lock()
+		items := append([]analyzers.Finding(nil), f.findings...)
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "has_next": false})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/scans/scan-1/fixed":
+		_ = json.NewEncoder(w).Encode(map[string]any{"comparison_available": false, "total_fixed": 0})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/scans/scan-1/events":
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, ": connected\n\n")
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/scans/scan-1/cancel":
+		f.mu.Lock()
+		f.cancelCalls++
+		f.state = "cancelled"
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]string{"state": "cancelling"})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func proxyScanDetail(id, state, profile, kind string) map[string]any {
+	payload := map[string]any{
+		"id": id, "workspace_id": "work-1", "state": state, "profile": profile,
+		"started_at": "2026-12-05T10:00:00Z", "new_count": 0, "analyzer_runs": []any{},
+	}
+	if kind != "" {
+		payload["kind"] = kind
+	}
+	if state == "completed" || state == "completed_with_warnings" || state == "failed" || state == "cancelled" || state == "interrupted" {
+		payload["finished_at"] = "2026-12-05T10:01:00Z"
+	}
+	return payload
+}
+
+func (f *proxyFake) counts() (scanGets, cancelCalls int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.scanGets, f.cancelCalls
+}
+
+func (f *proxyFake) scanPostCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.scanPosts)
+}
+
+func (f *proxyFake) currentState() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.state
+}
+
+func pointProxyAt(t *testing.T, server *httptest.Server) {
+	t.Helper()
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	paths, err := config.DefaultPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	portFile := filepath.Join(paths.DataDir, "server.port")
+	if err := os.WriteFile(portFile, []byte(strconv.Itoa(portOfServer(t, server))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newProxyFakeServer(t *testing.T, fake *proxyFake) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// TestProxyConflictRefusesMismatchedOrOptionedScan pins the 409 contract:
+// attach only happens after the fetched scan proves kind=full, the same
+// effective profile, and a request carrying no execution-shaping options.
+func TestProxyConflictRefusesMismatchedOrOptionedScan(t *testing.T) {
+	cases := []struct {
+		name    string
+		kind    string
+		profile string
+		mutate  func(*scanConfig)
+	}{
+		{name: "diff kind", kind: "diff", profile: "standard"},
+		{name: "missing kind proof", kind: "", profile: "standard"},
+		{name: "profile mismatch", kind: "full", profile: "deep"},
+		{name: "target option", kind: "full", profile: "pentest", mutate: func(cfg *scanConfig) {
+			cfg.profile = "pentest"
+			cfg.target = "http://127.0.0.1:3000"
+		}},
+		{name: "jobs option", kind: "full", profile: "standard", mutate: func(cfg *scanConfig) { cfg.jobs = 2 }},
+		{name: "incremental option", kind: "full", profile: "standard", mutate: func(cfg *scanConfig) { cfg.incremental = true }},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			fake := &proxyFake{conflict: true, kind: item.kind, profile: item.profile, state: "running"}
+			pointProxyAt(t, newProxyFakeServer(t, fake))
+			cfg := scanConfig{path: t.TempDir(), profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10}
+			if item.mutate != nil {
+				item.mutate(&cfg)
+			}
+			var stdout, stderr bytes.Buffer
+			code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+			if !handled || code != 3 {
+				t.Fatalf("run = (%d, %v), want exit 3 handled", code, handled)
+			}
+			if got, want := stderr.String(), "bluntcode scan: another scan is running\n"; got != want {
+				t.Fatalf("stderr = %q, want %q", got, want)
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout = %q", stdout.String())
+			}
+			scanGets, cancelCalls := fake.counts()
+			if scanGets != 1 {
+				t.Fatalf("scan detail GETs = %d, want exactly the attach proof", scanGets)
+			}
+			if cancelCalls != 0 {
+				t.Fatalf("refused attach must never cancel, got %d cancel calls", cancelCalls)
+			}
+		})
+	}
+}
+
+// TestProxyAttachInterruptDetachesWithoutCancelling pins the ownership rule:
+// Ctrl+C on a client that only followed a 409 scan stops that client while
+// the server-side scan is left running and no cancel request is posted.
+func TestProxyAttachInterruptDetachesWithoutCancelling(t *testing.T) {
+	fake := &proxyFake{conflict: true, kind: "full", profile: "standard", state: "running"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	interrupts := make(chan os.Signal, 1)
+	cfg := scanConfig{path: t.TempDir(), profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10}
+	var stdout, stderr bytes.Buffer
+	type result struct {
+		code    int
+		handled bool
+	}
+	results := make(chan result, 1)
+	go func() {
+		code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, interrupts)
+		results <- result{code: code, handled: handled}
+	}()
+	waitUntil(t, "the proxy attach proof", func() bool {
+		scanGets, _ := fake.counts()
+		return scanGets >= 1
+	})
+	interrupts <- os.Interrupt
+	select {
+	case got := <-results:
+		if !got.handled || got.code != 130 {
+			t.Fatalf("run = (%d, %v), want interrupt exit 130 handled", got.code, got.handled)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("attached client did not detach after interrupt")
+	}
+	_, cancelCalls := fake.counts()
+	if cancelCalls != 0 {
+		t.Fatalf("attached client posted %d cancel requests", cancelCalls)
+	}
+	if state := fake.currentState(); state != "running" {
+		t.Fatalf("server scan state = %q, want still running", state)
+	}
+	if fake.scanPostCount() != 1 {
+		t.Fatalf("scan start POSTs = %d, want 1", fake.scanPostCount())
+	}
+}
+
+// TestProxyAttachTimeoutDetachesWithoutCancelling covers the other path that
+// used to let an attached client cancel someone else's scan: --timeout bounds
+// only how long this client follows the run.
+func TestProxyAttachTimeoutDetachesWithoutCancelling(t *testing.T) {
+	fake := &proxyFake{conflict: true, kind: "full", profile: "standard", state: "running"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	cfg := scanConfig{path: t.TempDir(), profile: "standard", timeout: 5 * time.Millisecond, quiet: true, githubCap: 10}
+	var stdout, stderr bytes.Buffer
+	code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+	if !handled || code != 3 {
+		t.Fatalf("run = (%d, %v), want timeout detach exit 3 handled", code, handled)
+	}
+	_, cancelCalls := fake.counts()
+	if cancelCalls != 0 {
+		t.Fatalf("attached timeout posted %d cancel requests", cancelCalls)
+	}
+	if state := fake.currentState(); state != "running" {
+		t.Fatalf("server scan state = %q, want still running", state)
+	}
+}
+
+// TestProxyAttachGitHubFormatRendersClientSideAndGates proves --format github
+// works while proxied even though the API has no github export route: the
+// bytes come from fetched finalized findings and the shared reports renderer,
+// --output keeps stdout free for the human summary, and the CI gate still
+// resolves the process exit.
+func TestProxyAttachGitHubFormatRendersClientSideAndGates(t *testing.T) {
+	finding := analyzers.Finding{
+		AnalyzerID: "ruff", RuleID: "F401", Severity: analyzers.SeverityHigh, Category: analyzers.CategoryCorrectness,
+		Message: "unused import", RelativePath: "src/a.py", StartLine: 3, StartColumn: 7,
+	}
+	fake := &proxyFake{
+		conflict: true, kind: "full", profile: "standard", state: "running", completeAfterGet: 2,
+		findings: []analyzers.Finding{finding},
+	}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	failOn, err := scans.ParseSeveritySpec("high+")
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(t.TempDir(), "annotations.txt")
+	cfg := scanConfig{
+		path: t.TempDir(), profile: "standard", timeout: time.Minute, quiet: true,
+		format: scanFormatGitHub, output: output, githubCap: 10,
+		gate: scans.GateConfig{FailOn: failOn},
+	}
+	var stdout, stderr bytes.Buffer
+	code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+	if !handled || code != 1 {
+		t.Fatalf("run = (%d, %v), want gate exit 1 handled; stderr %q", code, handled, stderr.String())
+	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "::error file=src/a.py,line=3,col=7,title=ruff/F401::unused import\n" +
+		"Blunt Code scan of Demo (scan scan-1): 0 critical, 1 high, 0 medium, 0 low, 0 info - 1 total.\n"
+	if string(data) != want {
+		t.Fatalf("annotations = %q, want %q", data, want)
+	}
+	if !strings.Contains(stdout.String(), "Blunt Code scan of Demo") {
+		t.Fatalf("--output must leave the human summary on stdout: %q", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "fail: 1 finding(s) at or above high") {
+		t.Fatalf("gate failure missing from stderr: %q", stderr.String())
+	}
+	scanGets, cancelCalls := fake.counts()
+	if scanGets < 2 {
+		t.Fatalf("scan detail GETs = %d, want attach proof plus terminal poll", scanGets)
+	}
+	if cancelCalls != 0 {
+		t.Fatalf("attached client must never cancel, got %d cancel calls", cancelCalls)
+	}
+}
+
+// TestProxyClientStartedInterruptCancelsAndExitsFour keeps the ownership
+// split honest: when this invocation created the scan, Ctrl+C still posts one
+// cancel and the terminal cancelled state maps to the documented exit code 4.
+func TestProxyClientStartedInterruptCancelsAndExitsFour(t *testing.T) {
+	fake := &proxyFake{kind: "full", profile: "standard", state: "running"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	interrupts := make(chan os.Signal, 1)
+	cfg := scanConfig{path: t.TempDir(), profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10}
+	var stdout, stderr bytes.Buffer
+	type result struct {
+		code    int
+		handled bool
+	}
+	results := make(chan result, 1)
+	go func() {
+		code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, interrupts)
+		results <- result{code: code, handled: handled}
+	}()
+	waitUntil(t, "the client-started scan POST", func() bool { return fake.scanPostCount() == 1 })
+	interrupts <- os.Interrupt
+	select {
+	case got := <-results:
+		if !got.handled || got.code != 4 {
+			t.Fatalf("run = (%d, %v), want cancelled scan exit 4 handled; stderr %q", got.code, got.handled, stderr.String())
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("client-started scan did not finish after interrupt cancellation")
+	}
+	_, cancelCalls := fake.counts()
+	if cancelCalls != 1 {
+		t.Fatalf("client-started interrupt posted %d cancels, want 1", cancelCalls)
+	}
+}

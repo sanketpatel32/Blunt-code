@@ -26,9 +26,9 @@ func TestRemoteUnsupportedPassesExpressibleFlags(t *testing.T) {
 	}
 }
 
-func TestRemoteUnsupportedRejectsGitHubFormat(t *testing.T) {
-	if got := remoteUnsupported(scanConfig{format: scanFormatGitHub}); !contains(got, "--format github") {
-		t.Fatalf("github format must be unproxyable: %v", got)
+func TestRemoteUnsupportedAllowsGitHubFormat(t *testing.T) {
+	if got := remoteUnsupported(scanConfig{format: scanFormatGitHub}); len(got) != 0 {
+		t.Fatalf("github format must be proxyable through client-side rendering: %v", got)
 	}
 }
 
