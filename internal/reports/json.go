@@ -215,7 +215,7 @@ func JSON(m Model) []byte {
 			StartLine: f.StartLine, StartColumn: f.StartColumn, EndLine: f.EndLine, EndColumn: f.EndColumn,
 			Status: derivedStatus(f, persistent, appeared), RawSeverity: scrubControls(f.RawSeverity),
 			Remediation: scrubControls(strings.TrimSpace(f.Remediation)), DocumentationURL: scrubControls(strings.TrimSpace(f.DocumentationURL)),
-			Fingerprint: scrubControls(strings.TrimSpace(f.Fingerprint)),
+			Fingerprint: scrubControls(strings.TrimSpace(f.Fingerprint)), DiffClass: scrubControls(f.DiffClass),
 		})
 	}
 	for _, metric := range sortedMetrics(m.Metrics) {
