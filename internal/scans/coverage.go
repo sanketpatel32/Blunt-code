@@ -29,6 +29,9 @@ type AnalyzerCoverage struct {
 	Detail           string   `json:"detail,omitempty"`
 	EvaluatedPaths   []string `json:"evaluated_paths,omitempty"`
 	UnevaluatedPaths []string `json:"unevaluated_paths,omitempty"`
+	// IgnoredPaths lists routed paths deliberately excluded by user-controlled
+	// analyzer ignore rules. They are neither evaluated nor coverage loss.
+	IgnoredPaths []string `json:"ignored_paths,omitempty"`
 }
 
 var batchWarningRE = regexp.MustCompile(`^batch ([0-9]+)/[0-9]+ produced unparseable `)
@@ -242,6 +245,11 @@ func sortedUniquePaths(paths []string) []string {
 // and routed paths known to be partially read or unevaluated. Reporter evidence
 // outside the routed input set stays out of both sides.
 func refineCoveragePaths(analyzerID string, paths []string, unevaluated []string) (evaluated, partiallyRead []string) {
+	evaluated, partiallyRead, _ = refineCoveragePathsWithIgnored(analyzerID, paths, unevaluated, nil)
+	return evaluated, partiallyRead
+}
+
+func refineCoveragePathsWithIgnored(analyzerID string, paths []string, unevaluated, ignored []string) (evaluated, partiallyRead, ignoredOut []string) {
 	remove := map[string]bool{}
 	for _, path := range unevaluated {
 		remove[filepath.Clean(path)] = true
@@ -260,7 +268,12 @@ func refineCoveragePaths(analyzerID string, paths []string, unevaluated []string
 		}
 	}
 	evaluatedPaths, partialPaths := partitionPathSet(paths, remove)
-	return sortedUniquePaths(evaluatedPaths), sortedUniquePaths(partialPaths)
+	ignoredSet := map[string]bool{}
+	for _, path := range ignored {
+		ignoredSet[filepath.Clean(path)] = true
+	}
+	evaluatedPaths, ignoredPaths := partitionPathSet(evaluatedPaths, ignoredSet)
+	return sortedUniquePaths(evaluatedPaths), sortedUniquePaths(partialPaths), sortedUniquePaths(ignoredPaths)
 }
 
 func refineEvaluatedPaths(analyzerID string, paths []string, unevaluated []string) []string {

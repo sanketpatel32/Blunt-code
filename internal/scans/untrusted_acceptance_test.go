@@ -3,7 +3,9 @@ package scans
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -46,6 +48,7 @@ func writeC6AcceptanceFixture(t *testing.T) (string, []string) {
 		"src/app.py":          "import os  # noqa: F401\nimport sys\n\nprint(eval('1'))  # nosemgrep\n",
 		"src/nosem.py":        "print(eval('2'))  # nosemgrep\n",
 		"src/ignored_eval.py": "print(eval('3'))\n",
+		"src/kept_eval.py":    "print(eval('4'))\n",
 		"src/secret.py":       "aws_key = 'AKIAIMNOJQBFDVXYZ" + "KEA' # bluntcode:ignore\n",
 		"src/todo.py":         "# TODO: replace fixture shim # bluntcode:ignore\n",
 		"src/app.js":          "// biome-ignore lint/suspicious/noConsoleLog: fixture\nconsole.log('fixture')\nelement.innerHTML = userInput; // bluntcode:ignore\n",
@@ -201,16 +204,20 @@ func TestC6AcceptanceFixtureUntrustedAndNormalControl(t *testing.T) {
 	}
 
 	semgrepAdapter := semgrep.New(mockExecutable, "1.172.0", rulesDir)
-	pythonFiles := []string{"src/app.py", "src/nosem.py", "src/ignored_eval.py"}
+	pythonFiles := []string{"src/app.py", "src/nosem.py", "src/ignored_eval.py", "src/kept_eval.py"}
 	untrustedSemgrep := c6RuleCounts(runProduction(semgrepAdapter, untrustedDest, pythonFiles, []analyzers.Language{analyzers.LanguagePython}, false, true))
-	if untrustedSemgrep["blunt-code.python.eval"] != 3 {
-		t.Fatalf("untrusted mocked semgrep findings = %#v, want three eval findings", untrustedSemgrep)
+	if untrustedSemgrep["blunt-code.python.eval"] != 4 {
+		t.Fatalf("untrusted mocked semgrep findings = %#v, want four eval findings", untrustedSemgrep)
 	}
-	if trustOffSemgrep := runProduction(semgrepAdapter, normalDest, pythonFiles, []analyzers.Language{analyzers.LanguagePython}, false, false); len(trustOffSemgrep) != 0 {
-		t.Fatalf("normal trust-off mocked semgrep did not honor nosemgrep: %#v", trustOffSemgrep)
-	}
-	if trustedSemgrep := runProduction(semgrepAdapter, normalDest, pythonFiles, []analyzers.Language{analyzers.LanguagePython}, true, false); len(trustedSemgrep) != 0 {
-		t.Fatalf("trusted mocked semgrep did not honor ignore and nosemgrep suppressions: %#v", trustedSemgrep)
+	for name, trusted := range map[string]bool{"normal trust-off": false, "trusted": true} {
+		findings := runProduction(semgrepAdapter, normalDest, pythonFiles, []analyzers.Language{analyzers.LanguagePython}, trusted, false)
+		byPath := map[string]int{}
+		for _, finding := range findings {
+			byPath[finding.RelativePath]++
+		}
+		if byPath["src/kept_eval.py"] != 1 || byPath["src/app.py"] != 0 || byPath["src/nosem.py"] != 0 || byPath["src/ignored_eval.py"] != 0 {
+			t.Fatalf("%s mocked semgrep paths = %#v, want only src/kept_eval.py", name, findings)
+		}
 	}
 
 	gitleaksAdapter := gitleaks.New(mockExecutable, "8.30.1")
@@ -394,6 +401,29 @@ func c6MockSemgrep(args []string) int {
 	for _, line := range strings.Split(string(ignoreData), "\n") {
 		ignored[strings.TrimSpace(line)] = true
 	}
+	if c6HasArg(args, "--x-ls-long") {
+		trailing := c6TrailingFiles(args)
+		if len(trailing) == 0 {
+			return 2
+		}
+		root := trailing[len(trailing)-1]
+		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return nil
+			}
+			rel, relErr := filepath.Rel(root, path)
+			if relErr != nil {
+				return nil
+			}
+			if ignored[filepath.ToSlash(rel)] {
+				_, _ = fmt.Fprintf(os.Stdout, "ignored %s [semgrepignored]\n", path)
+			} else {
+				_, _ = fmt.Fprintf(os.Stdout, "selected %s\n", path)
+			}
+			return nil
+		})
+		return 0
+	}
 	results := make([]map[string]any, 0)
 	for _, file := range c6TrailingFiles(args) {
 		rel, err := filepath.Rel(cwd, file)
@@ -407,7 +437,7 @@ func c6MockSemgrep(args []string) int {
 		}
 		for index, line := range strings.Split(string(data), "\n") {
 			column := strings.Index(line, "eval(")
-			if column < 0 || ignored[rel] || (!disableNosem && strings.Contains(line, "nosemgrep")) {
+			if column < 0 || (!disableNosem && strings.Contains(line, "nosemgrep")) {
 				continue
 			}
 			row := index + 1
@@ -547,7 +577,7 @@ func TestC6PinnedExternalAdapters(t *testing.T) {
 		}
 		return findings
 	}
-	pythonFiles := []string{"src/app.py", "src/nosem.py", "src/ignored_eval.py"}
+	pythonFiles := []string{"src/app.py", "src/nosem.py", "src/ignored_eval.py", "src/kept_eval.py"}
 	if ruffExe != "" {
 		adapter := ruff.New(ruffExe, "0.16.0")
 		untrusted := c6RuleCounts(runPinned(adapter, untrustedDest, []string{"src/app.py"}, []analyzers.Language{analyzers.LanguagePython}, false, true))
@@ -565,23 +595,45 @@ func TestC6PinnedExternalAdapters(t *testing.T) {
 	if semgrepExe != "" {
 		adapter := semgrep.New(semgrepExe, "1.172.0", rulesDir)
 		untrusted := c6RuleCounts(runPinned(adapter, untrustedDest, pythonFiles, []analyzers.Language{analyzers.LanguagePython}, false, true))
-		if untrusted["blunt-code.python.eval"] != 3 {
-			t.Fatalf("pinned untrusted semgrep findings = %#v, want three eval findings", untrusted)
+		if untrusted["blunt-code.python.eval"] != 4 {
+			t.Fatalf("pinned untrusted semgrep findings = %#v, want four eval findings", untrusted)
 		}
-		for name, trusted := range map[string]bool{"normal trust-off": false, "trusted": true} {
-			findings := runPinned(adapter, normalDest, pythonFiles, []analyzers.Language{analyzers.LanguagePython}, trusted, false)
-			byPath := map[string]int{}
-			for _, finding := range findings {
-				byPath[finding.RelativePath]++
-			}
-			if byPath["src/app.py"] != 0 || byPath["src/nosem.py"] != 0 {
-				t.Fatalf("pinned %s semgrep did not honor nosemgrep: %#v", name, findings)
-			}
-			if byPath["src/ignored_eval.py"] != 0 {
-				t.Logf("pinned %s semgrep explicit-target integration gap: .semgrepignore did not suppress src/ignored_eval.py", name)
+		normalRoots := []struct {
+			name string
+			root string
+		}{{"non-git", normalDest}}
+		gitExe, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatalf("pinned Semgrep Git-fixture proof requires git on PATH: %v", err)
+		}
+		gitDest := filepath.Join(t.TempDir(), "head")
+		if _, err := gitx.Materialize(ctx, root, gitx.SourceWorktree, paths, gitDest, gitx.MaterializeOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		init := exec.Command(gitExe, "init", "-q")
+		init.Dir = gitDest
+		if output, err := init.CombinedOutput(); err != nil {
+			t.Fatalf("git init for pinned Semgrep fixture failed: %v: %s", err, output)
+		}
+		normalRoots = append(normalRoots, struct {
+			name string
+			root string
+		}{"git", gitDest})
+		for _, fixture := range normalRoots {
+			for mode, trusted := range map[string]bool{"normal trust-off": false, "trusted": true} {
+				findings := runPinned(adapter, fixture.root, pythonFiles, []analyzers.Language{analyzers.LanguagePython}, trusted, false)
+				byPath := map[string]int{}
+				for _, finding := range findings {
+					byPath[finding.RelativePath]++
+				}
+				label := fixture.name + " " + mode
+				if byPath["src/kept_eval.py"] != 1 || byPath["src/app.py"] != 0 || byPath["src/nosem.py"] != 0 || byPath["src/ignored_eval.py"] != 0 {
+					t.Fatalf("pinned %s semgrep paths = %#v, want only src/kept_eval.py", label, findings)
+				}
 			}
 		}
 	}
+
 	if gitleaksExe != "" {
 		adapter := gitleaks.New(gitleaksExe, "8.30.1")
 		untrusted := c6RuleCounts(runPinned(adapter, untrustedDest, []string{"src/secrets.txt"}, []analyzers.Language{analyzers.LanguageText}, false, true))

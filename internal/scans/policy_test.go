@@ -471,3 +471,42 @@ func TestForceUntrustedExcludesTrivyAndSurfacesIaCNotChecked(t *testing.T) {
 		t.Fatalf("untrusted trivy coverage = %#v", coverage)
 	}
 }
+
+func TestPolicyCoverageSeparatesDeliberateIgnoreFromCoverageLoss(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"kept.py", "ignored.py", "lost.py"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte("x=1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ignored := filepath.Join(root, "ignored.py")
+	lost := filepath.Join(root, "lost.py")
+	adapter := &policyCaptureAnalyzer{id: "semgrep", result: analyzers.AnalyzerResult{
+		IgnoredPaths:     []string{ignored},
+		UnevaluatedPaths: []string{lost},
+	}}
+	fixture := newScanFixtureWithRoot(t, root, adapter)
+	scan, _, _, _, err := fixture.service.preparePolicyScan(context.Background(), fixture.work, "standard", nil, ScanPolicy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := fixture.service.executePolicy(context.Background(), scan, ScanPolicy{})
+	if execution.err != nil {
+		t.Fatal(execution.err)
+	}
+	var coverage AnalyzerCoverage
+	for _, item := range execution.coverage {
+		if item.AnalyzerID == adapter.ID() {
+			coverage = item
+		}
+	}
+	if strings.Join(coverage.EvaluatedPaths, ",") != "kept.py" {
+		t.Fatalf("evaluated paths = %v, want only kept.py", coverage.EvaluatedPaths)
+	}
+	if strings.Join(coverage.UnevaluatedPaths, ",") != "lost.py" {
+		t.Fatalf("unevaluated paths = %v, want only lost.py", coverage.UnevaluatedPaths)
+	}
+	if strings.Join(coverage.IgnoredPaths, ",") != "ignored.py" {
+		t.Fatalf("ignored paths = %v, want only ignored.py", coverage.IgnoredPaths)
+	}
+}
