@@ -69,7 +69,7 @@ bluntcode llm | llms                                      # cat this file to std
 - `bluntcode auth login github|bitbucket [--email <email>]` reads the token from stdin only; never pass a token in argv.
 - `bluntcode auth status [github|bitbucket]` shows only source and credential kind; it never prints tokens.
 - `bluntcode auth logout github|bitbucket` removes only Blunt Code's encrypted vault entry and never changes git config, gh, GCM, or environment variables.
-- Chain: GitHub `GH_TOKEN`/`GITHUB_TOKEN` -> vault -> `gh` -> GCM -> anonymous. Bitbucket user API token pair or access token env -> vault -> anonymous. Vault is Windows-only; Bitbucket GCM is disabled pending REST proof.
+- Chain: GitHub `GH_TOKEN`/`GITHUB_TOKEN` -> vault -> `gh` -> GCM -> anonymous. Bitbucket user API token pair or access token env -> vault -> GCM -> anonymous. Vault is Windows-only; Bitbucket GCM requires linked-repository plus bounded PR validation, so `auth status` does not claim it without a repo.
 - Repository access validation is separate from optional user identity; access tokens can be valid without identity.
 
 ### `bluntcode scan` exit codes

@@ -320,14 +320,17 @@ bluntcode auth logout github
 ```
 
 Resolution order is environment -> encrypted vault -> `gh` (GitHub only) -> Git Credential
-Manager (GitHub only) -> anonymous. Environment variables are `GH_TOKEN` then `GITHUB_TOKEN`;
+Manager -> anonymous. Environment variables are `GH_TOKEN` then `GITHUB_TOKEN`;
 for Bitbucket either `BITBUCKET_EMAIL` + `BITBUCKET_API_TOKEN` or `BITBUCKET_ACCESS_TOKEN`.
-The vault is Windows-only and is skipped elsewhere. Bitbucket GCM is disabled until its exact
-REST credential shape and pull-request scopes are proven; see `docs/auth-bitbucket-gcm.md`.
+The vault is Windows-only and is skipped elsewhere. Bitbucket GCM is repo-aware: because the
+helper does not label OAuth and Basic credential shapes, a candidate is used only after a
+read-only check of the linked repository and one bounded pull-request page. Without a linked
+repository, `auth status` does not claim it; see `docs/auth-bitbucket-gcm.md`.
 
-Credential validation is a repository request against the linked repository. Identity is a
-separate optional capability; Bitbucket access tokens have no user identity, so Mine/Review
-filters are hidden when identity is unavailable.
+Credential validation starts with a repository request against the linked repository; ambiguous
+Bitbucket GCM candidates also require the bounded pull-request read described above. Identity is a
+separate optional capability; Bitbucket repository/workspace access tokens have no user identity,
+so Mine/Review filters are hidden when identity is unavailable.
 
 ---
 

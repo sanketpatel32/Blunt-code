@@ -1,95 +1,85 @@
 # Bitbucket Git Credential Manager REST capability
 
-Status: **not confirmed; Bitbucket GCM is intentionally outside the default credential chain**.
+Status: **confirmed for the recorded public fixture; enabled only through repo-aware validation**.
 
-This note is the P2 evidence handoff for the roadmap requirement to verify whether the
-credential returned by `git credential fill` for `bitbucket.org` can also satisfy Blunt Code's
-Bitbucket REST reads. It is not a user credential-storage document and must never contain a real
-token, response body, or vault contents.
+This note records the P2 evidence for using a Bitbucket credential returned by Git Credential
+Manager (GCM) without copying or persisting it. It must never contain a real token, response body,
+account value, or vault contents.
 
-## Official capability evidence
+## Recorded live evidence
 
-- Git Credential Manager's Bitbucket development documentation says Bitbucket OAuth can be used
-  for both REST API access and Git interactions. It also describes refresh-token behavior for
-  Bitbucket OAuth credentials: <https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/bitbucket-development.md>
-- GCM configuration documents two Bitbucket authentication modes, `oauth` and `basic`, through
-  `credential.bitbucketAuthModes` / `GCM_BITBUCKET_AUTHMODES`: <https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/configuration.md>
-- Atlassian documents that OAuth access tokens can authenticate to Bitbucket Cloud REST APIs:
-  <https://support.atlassian.com/bitbucket-cloud/docs/use-oauth-on-bitbucket-cloud/>
-- Atlassian documents scoped user API tokens for API and Git use, including static Git usernames
-  such as `x-bitbucket-api-token-auth` and `x-token-auth`, and says cloning requires
-  `read:repository:bitbucket`: <https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/>
-- Atlassian's API-token permission documentation explicitly says `read:repository:bitbucket`
-  does **not** grant access to a repository's pull requests: <https://support.atlassian.com/bitbucket-cloud/docs/api-token-permissions/>
+Environment: Windows, Git Credential Manager 2.7.3, using the user's normal git configuration.
 
-## Why the evidence is insufficient
+A targeted noninteractive `git credential fill` request for `protocol=https` and
+`host=bitbucket.org` succeeded. The returned password was kept in memory and tested as an
+`Authorization: Bearer` credential against the public `atlassian/aui` fixture:
 
-The documentation proves that Bitbucket OAuth tokens can work on REST in general. It does not
-prove the exact credential shape GCM will return on a given machine is sufficient for Blunt Code:
+| Probe | Result |
+| :--- | :--- |
+| Repository read | HTTP 200 |
+| Open pull-request list | HTTP 200 |
+| Existing pull-request detail | HTTP 200 |
+| `/2.0/user` | HTTP 200 |
+| Deliberate invalid Bearer control for the same repository, PR list, and PR detail | HTTP 401 each |
 
-1. GCM may be configured for OAuth mode, Basic/API-token mode, or both.
-2. `git credential fill` returns only `username` and `password`; it does not identify whether the
-   password is an OAuth access token or a user API token.
-3. Blunt Code needs both repository reads and pull-request reads. A token with only
-   `read:repository:bitbucket` can pass a repository probe and still fail pull-request APIs.
-4. The REST contract for a Bitbucket user API token is Basic `email:<token>`. GCM may return a
-   Bitbucket username rather than the Atlassian account email, so even a valid Git credential may
-   not provide enough information to construct Blunt Code's REST credential.
+No credential value, response body, or account value was emitted or retained by the probe.
 
-Because the returned credential kind and REST scopes are ambiguous, the safe documented fallback is
-active: the Bitbucket GCM row is skipped in the default chain. The fake acceptance tests pin that
-fallback and verify that no Bitbucket GCM helper invocation occurs.
+Scope boundary: the fixture is public. This evidence proves the current GCM REST OAuth path and the
+negative control, but it does **not** prove private-repository or private-workspace scope. Blunt
+Code therefore does not globally trust Bitbucket GCM; it validates each candidate against the
+caller's linked repository before use.
 
-## Live validation procedure for the repository owner
+## Why validation must disambiguate the credential
 
-Use a dedicated disposable private repository and pull request. Do not use a production repository.
-Do not paste helper output into chat, logs, screenshots, shell history, or a file. The probe should
-print only endpoint names and HTTP statuses.
+GCM 2.7.3's `BitbucketHostProvider` stores OAuth access tokens and literal username/password
+credentials under the same service shape. Its OAuth flow returns an ordinary username plus an
+OAuth access token, while Basic mode can return a username plus an API token. `git credential fill`
+returns only `username` and `password`; it does not label which kind it returned.
 
-1. Create a private test repository under a test workspace, commit one file, and open one pull
-   request. Note only the workspace slug, repository slug, and PR number.
-2. Ensure Git Credential Manager is already configured the way the target user normally configures
-   it. Do not install GCM and do not edit `credential.bitbucketAuthModes` for this test.
-3. In a short-lived shell, invoke:
+Blunt Code therefore does not infer the REST shape from the OAuth username and does not require the
+optional identity capability. Resolution tries only documented shapes, in this order:
 
-   ```text
-   protocol=https
-   host=bitbucket.org
+1. **Bearer access token:** the helper password is the token. REST uses `Authorization: Bearer`;
+   the git wire form uses the static `x-token-auth` username.
+2. **Bitbucket user API token:** possible only when the helper username is an actual email address.
+   REST uses Basic `email:token`; the git wire form uses the static
+   `x-bitbucket-api-token-auth` username.
 
-   ```
+A candidate is selected only after read-only validation against the caller's linked repository:
+first the repository endpoint, then one bounded open-pull-request page (`pagelen=1`). No identity
+endpoint is queried and identity is not required. If the helper output is malformed, the username
+is too ambiguous for Basic and Bearer fails, or either validation read fails, the candidate is
+skipped with redacted diagnostics and the chain falls through to anonymous.
 
-   through `git credential fill`, with `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`. Capture
-   stdout in memory only. If the helper prompts or blocks, stop: noninteractive use is not proven.
-4. Parse `username` and `password` in memory. Never print either value. Overwrite the local variables
-   or close the shell when finished.
-5. Treat the password as a possible OAuth/access token and request, using `Authorization: Bearer`:
+## Chain and safety contract
 
-   - `GET https://api.bitbucket.org/2.0/repositories/{workspace}/{repo}`
-   - `GET https://api.bitbucket.org/2.0/repositories/{workspace}/{repo}/pullrequests?state=OPEN&pagelen=1`
+- Bitbucket order remains environment, encrypted vault, GCM, anonymous. GitHub's existing env,
+  vault, `gh`, GCM, anonymous chain is unchanged.
+- Environment and vault hits win before the helper is invoked.
+- The helper runs as `git credential fill` with the query on stdin, the user's normal git config,
+  `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, a timeout, and bounded output.
+- GCM credentials are held in memory only. Blunt Code does not copy them into its vault, write them
+  to git config, place them in argv or URLs, or persist them in diagnostics.
+- Validation is read-only and bounded. It proves repository and pull-request read access for the
+  linked repository; Blunt Code's validation requests do not mutate the repository, PR, helper
+  store, or git configuration. Any credential refresh inside GCM remains owned by GCM.
+- `auth status` has no linked repository, so it does not claim an unvalidated Bitbucket GCM
+  credential. It reports the repo-unaware fallback honestly instead.
 
-   Record only status codes and whether the repository response's `full_name` matches the requested
-   repository. Discard response bodies without copying token-bearing or user data.
-6. If Bearer does not return 200 for both endpoints, treat the password as a possible user API token.
-   Test Basic authentication using the exact account email only if it is already known to the tester
-   or the returned username is an email address. Repeat the same two endpoints. Do not infer success
-   from Git clone/fetch behavior alone.
-7. Test the specific PR endpoint used by the forge client as well:
+## References
 
-   - `GET https://api.bitbucket.org/2.0/repositories/{workspace}/{repo}/pullrequests/{id}`
+- GCM 2.7.3 `BitbucketHostProvider` source, including the shared OAuth/Basic storage shape:
+  <https://raw.githubusercontent.com/git-ecosystem/git-credential-manager/v2.7.3/src/shared/Atlassian.Bitbucket/BitbucketHostProvider.cs>
+- GCM Bitbucket authentication mode documentation:
+  <https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/bitbucket-development.md>
+- Bitbucket Cloud REST authentication, access-token Bearer use, and `x-token-auth` cloning form:
+  <https://developer.atlassian.com/cloud/bitbucket/rest/intro/>
+- Bitbucket user API tokens and static git usernames:
+  <https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/>
 
-   Repository access and pull-request-list access alone are not enough if this endpoint fails.
-8. Revoke/delete the test credential or OAuth grant after the test and delete the disposable
-   repository.
+## Remaining evidence limits
 
-## Decision matrix
-
-- **Enable Bitbucket GCM only if** one unambiguous credential shape returns 200 for the repository,
-  pull-request list, and pull-request detail endpoints, and Blunt Code can construct that exact REST
-  shape from the credential-fill result without extra secrets. For Basic user API tokens, that means
-  the result must also supply the account email in a usable form.
-- **Keep the current fallback** if the mode is ambiguous, only Git operations succeed, only the
-  repository endpoint succeeds, the username is not usable as the REST Basic identity, either PR
-  endpoint returns 401/403, or the helper cannot operate noninteractively.
-- Any future enabling change must add fake coverage for both the enabled path and failure redaction,
-  update the chain table in user documentation, and repeat validation on Windows with the user's
-  normal git configuration.
+The live fixture does not establish private scope, every possible OAuth consent scope, or every
+GCM configuration. Those cases are intentionally handled by the per-repository validation and
+anonymous fallback rather than by a global assumption. Future expansion beyond this behavior needs
+new live evidence and fake acceptance coverage first.
