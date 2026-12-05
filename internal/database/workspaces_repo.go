@@ -654,6 +654,28 @@ func (d *DB) CreateScanWithFiles(ctx context.Context, scan core.Scan, files []co
 	return scan, nil
 }
 
+// ScanFiles returns the immutable per-scan file manifest in insertion
+// order. It is primarily for policy execution and scan-local maintenance;
+// workspace-facing history remains filtered by scan kind elsewhere.
+func (d *DB) ScanFiles(ctx context.Context, scanID string) ([]core.FileEntry, error) {
+	rows, err := d.SQL.QueryContext(ctx, `SELECT relative_path,COALESCE(language,''),selected,COALESCE(skip_reason,''),size_bytes FROM scan_files WHERE scan_id=? ORDER BY rowid`, scanID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	files := make([]core.FileEntry, 0)
+	for rows.Next() {
+		var file core.FileEntry
+		var selected int
+		if err := rows.Scan(&file.RelativePath, &file.Language, &selected, &file.SkipReason, &file.SizeBytes); err != nil {
+			return nil, err
+		}
+		file.Selected = selected != 0
+		files = append(files, file)
+	}
+	return files, rows.Err()
+}
+
 // scanSelectColumns lists every scans column hydrated into core.Scan, in the
 // exact order hydrateScanRow reads them. The optional alias qualifies the
 // table on joined queries (e.g. "scans").

@@ -282,6 +282,11 @@ type ScanRequest struct {
 	// pins every external analyzer to Blunt Code-owned configuration so the
 	// repository under audit cannot disable rules or exclude paths.
 	TrustRepoConfig bool
+	// Untrusted is set only when scan policy explicitly forces untrusted input
+	// handling. It is not the inverse of TrustRepoConfig: ordinary workspaces
+	// already run untrusted-by-default for repo config while continuing to
+	// honor inline suppressions. Later analyzer hardening keys off this flag.
+	Untrusted bool
 	// TargetURL is the live endpoint the scan was asked to probe (pentest
 	// profile only). Empty means no dynamic probing; target-driven analyzers
 	// (capability input kind target-url) are skipped before Plan.
@@ -316,6 +321,11 @@ type AnalyzerResult struct {
 	// it (analyzer_runs.warning_count, completed_with_warnings, CLI exit 3)
 	// instead of presenting a full-coverage result.
 	Warnings []string
+	// UnevaluatedPaths lists input paths whose analysis was attempted but
+	// whose results could not be evaluated (for example a file parse failure
+	// or an unparseable output batch). Paths are absolute when the adapter
+	// knows them; orchestration uses them only for coverage accounting.
+	UnevaluatedPaths []string
 }
 
 // MaxCommandArgumentCharacters stays well below the Windows 32,767-character
