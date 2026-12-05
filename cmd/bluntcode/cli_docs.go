@@ -40,6 +40,8 @@ func runCLIDocs(args []string, stdout, stderr io.Writer) int {
 		printConfigDoc(stdout)
 	case "clean":
 		printCleanDoc(stdout)
+	case "auth":
+		printAuthDoc(stdout)
 	case "agent", "llm":
 		printAgentDoc(stdout)
 	default:
@@ -87,7 +89,8 @@ func printAllCLIDocs(w io.Writer) {
 	fmt.Fprintln(w, "  8. Dynamic Pentest & DAST     `pentest probe <url>`")
 	fmt.Fprintln(w, "  9. Stats, Trends & Risk       `stats`, `trends`, `risk`")
 	fmt.Fprintln(w, "  10. Diagnostics, Clean & Update `doctor`, `config`, `clean`, `update`")
-	fmt.Fprintln(w, "  11. AI Agents & Scripts       `agent docs`, `agent scan`, `llm`")
+	fmt.Fprintln(w, "  11. Forge Authentication      `auth login|status|logout`")
+	fmt.Fprintln(w, "  12. AI Agents & Scripts       `agent docs`, `agent scan`, `llm`")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Run `bluntcode cli <command>` for detailed command manual and recipes.")
 	fmt.Fprintln(w, "For the web documentation, navigate to http://127.0.0.1:<port>/cli")
@@ -351,4 +354,32 @@ func printCleanDoc(w io.Writer) {
 	fmt.Fprintln(w, "  bluntcode clean")
 	fmt.Fprintln(w, "  bluntcode clean --logs")
 	fmt.Fprintln(w, "  bluntcode clean --cache")
+}
+
+func printAuthDoc(w io.Writer) {
+	fmt.Fprintln(w, "NAME:")
+	fmt.Fprintln(w, "  bluntcode auth - Manage forge credentials for GitHub and Bitbucket")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "SUBCOMMANDS:")
+	fmt.Fprintln(w, "  login github                 Store a GitHub token read from stdin")
+	fmt.Fprintln(w, "  login bitbucket [--email]    Store a Bitbucket token read from stdin")
+	fmt.Fprintln(w, "  status [github|bitbucket]    Show credential source and kind, never the token")
+	fmt.Fprintln(w, "  logout github|bitbucket      Remove Blunt Code's stored vault credential")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "CHAIN:")
+	fmt.Fprintln(w, "  GitHub: env (GH_TOKEN, GITHUB_TOKEN), vault, gh, Git Credential Manager, anonymous.")
+	fmt.Fprintln(w, "  Bitbucket: env (BITBUCKET_EMAIL+BITBUCKET_API_TOKEN or BITBUCKET_ACCESS_TOKEN),")
+	fmt.Fprintln(w, "  vault, anonymous. The vault is skipped off Windows. Bitbucket GCM stays disabled")
+	fmt.Fprintln(w, "  until a live check proves its REST credential shape and scopes.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "SECURITY:")
+	fmt.Fprintln(w, "  Tokens are accepted only on stdin, never as arguments. They are not printed by")
+	fmt.Fprintln(w, "  login/status/logout. Repository validation is separate from optional identity:")
+	fmt.Fprintln(w, "  access tokens can validate a repo even when no user identity exists.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "EXAMPLES:")
+	fmt.Fprintln(w, "  $env:GH_PAT | bluntcode auth login github")
+	fmt.Fprintln(w, "  $env:BB_TOKEN | bluntcode auth login bitbucket --email you@company.com")
+	fmt.Fprintln(w, "  bluntcode auth status")
+	fmt.Fprintln(w, "  bluntcode auth logout bitbucket")
 }
