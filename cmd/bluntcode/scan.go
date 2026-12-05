@@ -351,7 +351,7 @@ func buildScanSummary(ctx context.Context, db *database.DB, work core.Workspace,
 	if err != nil {
 		return scanSummary{}, err
 	}
-	findings, err := db.Findings(ctx, scanID)
+	findings, err := db.FindingsForReport(ctx, scan)
 	if err != nil {
 		return scanSummary{}, err
 	}
@@ -359,7 +359,7 @@ func buildScanSummary(ctx context.Context, db *database.DB, work core.Workspace,
 	if err != nil {
 		return scanSummary{}, err
 	}
-	findings = scans.FilterSuppressed(findings, suppressed)
+	findings = scans.FilterSuppressedForScan(findings, suppressed, scan.Kind)
 	runs, err := db.AnalyzerRuns(ctx, scanID)
 	if err != nil {
 		return scanSummary{}, err

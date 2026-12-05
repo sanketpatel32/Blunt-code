@@ -444,6 +444,7 @@ func findingQueryFilter(r *http.Request) (database.FindingFilter, error) {
 		Path:       read("path"),
 		PathPrefix: read("path_prefix"),
 		Status:     strings.ToLower(read("status")),
+		DiffClass:  strings.ToLower(read("diff_class")),
 		Query:      read("q"),
 		Sort:       sortParam,
 		Order:      orderParam,
