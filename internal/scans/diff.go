@@ -268,6 +268,10 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 	if ctx.Err() != nil {
 		return
 	}
+	if err := s.db.UpdateDiffScanProfile(context.Background(), scan.ID, req.Profile); err != nil {
+		log.Printf("diff scan %s could not persist effective profile: %v", scan.ID, err)
+		return
+	}
 	if scan.DiffKey == "" && req.DiffKey != "" {
 		if err := s.db.UpdateDiffScanKey(context.Background(), scan.ID, req.DiffKey); err != nil {
 			log.Printf("diff scan %s could not persist derived diff key: %v", scan.ID, err)

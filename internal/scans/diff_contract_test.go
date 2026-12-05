@@ -88,6 +88,32 @@ func TestDiffScanLazyPrepareSuppliesInputsInsideSlot(t *testing.T) {
 	}
 }
 
+func TestDiffScanLazyPrepareProfileSurvivesPreparationFailure(t *testing.T) {
+	repo, _, headSHA := newDiffRepo(t, "print('base')\n", "print('head')\n", false)
+	fixture := newScanFixtureWithRoot(t, repo, &diffContentAnalyzer{})
+	scan, err := fixture.service.StartDiff(context.Background(), fixture.work, DiffRequest{
+		DiffSource: "pr",
+		DiffKey:    "lazy-failed-preparation",
+		Prepare: func(_ context.Context, _ string, req *DiffRequest) error {
+			req.Repo = repo
+			req.Base = "missing-ref"
+			req.Head = headSHA
+			req.Profile = analyzers.ProfileDeep
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := fixture.waitForTerminal(t, scan.ID)
+	if final.State != "failed" {
+		t.Fatalf("diff scan with an unresolvable lazy base state=%q", final.State)
+	}
+	if final.Profile != analyzers.ProfileDeep {
+		t.Fatalf("failed lazy preparation persisted profile=%q, want %q", final.Profile, analyzers.ProfileDeep)
+	}
+}
+
 func TestDiffScanQueuedCancelSkipsPrepareAndNextDiffDrains(t *testing.T) {
 	repo, baseSHA, headSHA := newDiffRepo(t, "print('base')\n", "print('head')\n", false)
 	release := make(chan struct{})
