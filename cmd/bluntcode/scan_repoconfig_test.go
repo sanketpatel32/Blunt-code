@@ -222,3 +222,21 @@ func TestDirectDiffScanCommandUsesWorkspaceProfileWithoutRepoConfig(t *testing.T
 		})
 	}
 }
+
+func TestApplyScanRepoConfigSanitizesUnknownKeyWarning(t *testing.T) {
+	root := t.TempDir()
+	writeScanRepoConfig(t, root, "version: 1\n\"evil\\x1b[2J\\x07key\": true\n")
+	var warnings bytes.Buffer
+	if _, err := applyScanRepoConfig(scanConfig{}, root, "", &warnings); err != nil {
+		t.Fatal(err)
+	}
+	text := warnings.String()
+	for _, banned := range []string{"\x1b", "\x07"} {
+		if strings.Contains(text, banned) {
+			t.Fatalf("control character %q reached unknown-key warning: %q", banned, text)
+		}
+	}
+	if !strings.Contains(text, "evil [2J key") {
+		t.Fatalf("sanitized unknown key missing from warning: %q", text)
+	}
+}

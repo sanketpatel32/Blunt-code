@@ -342,7 +342,7 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 func applyScanRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr io.Writer) (scanConfig, error) {
 	repoCfg, warnings, err := repoconfig.LoadRoot(root)
 	for _, key := range warnings {
-		fmt.Fprintf(stderr, "bluntcode scan: warning: ignoring unknown .bluntcode.yml key %s\n", key)
+		fmt.Fprintf(stderr, "bluntcode scan: warning: ignoring unknown .bluntcode.yml key %s\n", terminalSafe(key))
 	}
 	if err != nil {
 		return scanConfig{}, err
