@@ -95,15 +95,24 @@ func TestLayoutPathsMirrorsInternalConfig(t *testing.T) {
 	}
 }
 
-// resolveReportPaths must derive the data directory from LOCALAPPDATA without
-// creating anything, even on a machine where Blunt Code has never run.
-func TestResolveReportPathsUsesLocalAppDataWithoutCreating(t *testing.T) {
+// resolveReportPaths must derive the data directory from the platform
+// environment without creating anything, even on a machine where Blunt Code
+// has never run.
+func TestResolveReportPathsUsesPlatformDataDirWithoutCreating(t *testing.T) {
 	base := t.TempDir()
-	paths, err := resolveReportPaths(fakeEnv(map[string]string{"LOCALAPPDATA": base}))
+	env := map[string]string{}
+	appDir := "bluntcode"
+	if runtime.GOOS == "windows" {
+		env["LOCALAPPDATA"] = base
+		appDir = config.AppName
+	} else {
+		env["XDG_DATA_HOME"] = base
+	}
+	paths, err := resolveReportPaths(fakeEnv(env))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(base, config.AppName)
+	want := filepath.Join(base, appDir)
 	if paths.DataDir != want {
 		t.Fatalf("data dir = %q, want %q", paths.DataDir, want)
 	}

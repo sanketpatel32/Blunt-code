@@ -17,7 +17,6 @@ import (
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/api"
-	"bluntcode/internal/config"
 	"bluntcode/internal/scans"
 )
 
@@ -128,11 +127,7 @@ func (f *proxyFake) currentState() string {
 
 func pointProxyAt(t *testing.T, server *httptest.Server) {
 	t.Helper()
-	t.Setenv("LOCALAPPDATA", t.TempDir())
-	paths, err := config.DefaultPaths()
-	if err != nil {
-		t.Fatal(err)
-	}
+	paths := isolateDataDir(t)
 	portFile := filepath.Join(paths.DataDir, "server.port")
 	if err := os.WriteFile(portFile, []byte(strconv.Itoa(portOfServer(t, server))), 0o600); err != nil {
 		t.Fatal(err)
