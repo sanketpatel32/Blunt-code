@@ -284,6 +284,49 @@ func isUntrustedControlPath(relPath string) bool {
 	return analyzers.IsRepoAnalyzerConfig("", folded)
 }
 
+// ListFiles returns the repository-relative file list at source. Commit and
+// index sources answer Git's tracked entries; the worktree source additionally
+// filters index entries that no longer exist in the filesystem. It does not
+// walk untracked files: diff orchestration already receives those through
+// ChangedFiles.
+func ListFiles(ctx context.Context, repo, source string) ([]string, error) {
+	var out []byte
+	var err error
+	index := source == SourceIndex
+	switch {
+	case source == SourceWorktree || index:
+		out, err = runGitChecked(ctx, repo, defaultGitOutputLimit, "ls-files", "-s", "-z")
+	default:
+		if validateErr := validateRev("revision", source); validateErr != nil {
+			return nil, validateErr
+		}
+		out, err = runGitChecked(ctx, repo, defaultGitOutputLimit, "ls-tree", "-r", "-z", source)
+	}
+	if err != nil {
+		return nil, err
+	}
+	entries, err := parseListedEntries(out, index || source == SourceWorktree)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if (index || source == SourceWorktree) && entry.Stage != "0" {
+			continue
+		}
+		if source == SourceWorktree {
+			if !validRepoPath(entry.Path) {
+				continue
+			}
+			if _, statErr := os.Lstat(filepath.Join(repo, filepath.FromSlash(entry.Path))); statErr != nil {
+				continue
+			}
+		}
+		paths = append(paths, entry.Path)
+	}
+	return paths, nil
+}
+
 func materializeObjects(ctx context.Context, repo, source, dest string, paths []string, result *MaterializeResult) error {
 	listed, err := listSourceEntries(ctx, repo, source, paths)
 	if err != nil {

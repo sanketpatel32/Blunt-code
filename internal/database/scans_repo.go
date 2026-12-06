@@ -757,6 +757,16 @@ type AnalyzerRunInput struct {
 }
 
 func (d *DB) SaveAnalyzerResult(ctx context.Context, scanID string, run AnalyzerRunInput, findings []analyzers.Finding, metrics []analyzers.Metric) (string, error) {
+	var id string
+	err := retrySQLiteBusy(ctx, func() error {
+		var saveErr error
+		id, saveErr = d.saveAnalyzerResult(ctx, scanID, run, findings, metrics)
+		return saveErr
+	})
+	return id, err
+}
+
+func (d *DB) saveAnalyzerResult(ctx context.Context, scanID string, run AnalyzerRunInput, findings []analyzers.Finding, metrics []analyzers.Metric) (string, error) {
 	// Persistence is the last trust boundary for analyzer diagnostics: even a
 	// future caller that forgot to scrub its error must not store credential
 	// material copied out of stderr or a malformed report.
@@ -826,6 +836,12 @@ func nullInt(value int) any {
 }
 
 func (d *DB) CompleteScan(ctx context.Context, scanID, state, reportPath string) error {
+	return retrySQLiteBusy(ctx, func() error {
+		return d.completeScan(ctx, scanID, state, reportPath)
+	})
+}
+
+func (d *DB) completeScan(ctx context.Context, scanID, state, reportPath string) error {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return err
