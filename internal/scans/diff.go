@@ -413,7 +413,7 @@ func (s *Service) finishDiffAbnormal(scanID, baseScanID, state, summary string) 
 	durableState := ""
 	stored, readErr := s.db.Scan(context.Background(), scanID)
 	switch {
-	case readErr == nil && isTerminalDiffScanState(stored.State):
+	case readErr == nil && terminalScanState(stored.State):
 		durableState = stored.State
 	case readErr == nil:
 		readErr = fmt.Errorf("diff scan remains in non-terminal state %q", stored.State)
@@ -433,7 +433,7 @@ func (s *Service) finishDiffAbnormal(scanID, baseScanID, state, summary string) 
 	s.emit(scanID, eventType, data)
 }
 
-func isTerminalDiffScanState(state string) bool {
+func terminalScanState(state string) bool {
 	switch state {
 	case "completed", "completed_with_warnings", "failed", "cancelled", "interrupted":
 		return true
@@ -461,7 +461,7 @@ func (s *Service) completeDiffRow(scanID, state string) (string, error) {
 		}
 		return "", fmt.Errorf("read finalized diff row: %w", err)
 	}
-	if !isTerminalDiffScanState(stored.State) {
+	if !terminalScanState(stored.State) {
 		return "", fmt.Errorf("diff row remains in non-terminal state %q", stored.State)
 	}
 	if completeErr != nil {
