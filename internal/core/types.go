@@ -61,6 +61,18 @@ const (
 	ScanKindDiffBase = "diff_base"
 )
 
+// PRScanMeta is the forge-supplied provenance of a pull-request diff scan.
+// It is persisted only when the scan's Prepare callback supplied it; local
+// diff scans never invent or fetch these values.
+type PRScanMeta struct {
+	Host       string `json:"pr_host,omitempty"`
+	Repo       string `json:"pr_repo,omitempty"`
+	Number     int    `json:"pr_number,omitempty"`
+	URL        string `json:"pr_url,omitempty"`
+	HeadSHA    string `json:"head_sha,omitempty"`
+	BaseTipSHA string `json:"base_tip_sha,omitempty"`
+}
+
 type Scan struct {
 	ID                 string     `json:"id"`
 	WorkspaceID        string     `json:"workspace_id"`

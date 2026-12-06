@@ -605,6 +605,16 @@ func (d *DB) CreateScan(ctx context.Context, scan core.Scan) (core.Scan, error) 
 // CreateScanWithFiles persists the immutable scan snapshot and selected-file
 // manifest in the same transaction as the scan row.
 func (d *DB) CreateScanWithFiles(ctx context.Context, scan core.Scan, files []core.FileEntry) (core.Scan, error) {
+	var created core.Scan
+	err := retrySQLiteBusy(ctx, func() error {
+		var createErr error
+		created, createErr = d.createScanWithFiles(ctx, scan, files)
+		return createErr
+	})
+	return created, err
+}
+
+func (d *DB) createScanWithFiles(ctx context.Context, scan core.Scan, files []core.FileEntry) (core.Scan, error) {
 	if scan.ID == "" {
 		scan.ID = NewID()
 	}

@@ -3,6 +3,7 @@ package scans
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -64,6 +65,7 @@ type queuedScan struct {
 	opts     ScanOptions
 	policy   ScanPolicy
 	deselect func(string) bool
+	diff     *DiffRequest
 	ctx      context.Context
 }
 
@@ -248,7 +250,11 @@ func (s *Service) drainQueue() {
 		// run keeps entry.ctx: the cancels wrapper still in place cancels the
 		// context run actually uses, so a Cancel landing between pop and launch
 		// cannot be lost to a discarded context.
-		go s.run(entry.ctx, entry.scan, entry.work, entry.files, entry.opts, entry.policy, entry.deselect)
+		if entry.diff != nil {
+			go s.runDiff(entry.ctx, entry.scan, entry.work, *entry.diff)
+		} else {
+			go s.run(entry.ctx, entry.scan, entry.work, entry.files, entry.opts, entry.policy, entry.deselect)
+		}
 		return
 	}
 }
@@ -372,6 +378,10 @@ func (s *Service) Cancel(ctx context.Context, scanID string) error {
 	cancel := s.cancels[scanID]
 	s.mu.Unlock()
 	if cancel == nil {
+		return fmt.Errorf("scan is not active")
+	}
+	scan, err := s.db.Scan(context.WithoutCancel(ctx), scanID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && terminalScanState(scan.State)) {
 		return fmt.Errorf("scan is not active")
 	}
 	cancel()
