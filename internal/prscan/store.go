@@ -205,10 +205,15 @@ func (s *Store) FetchPRRefs(ctx context.Context, repo forge.RepoRef, pr forge.PR
 	}
 	unlock := s.lock(repo)
 	defer unlock()
+	// Return statements overwrite the named headRef/baseRef results before
+	// defers run, so cleanup must close over independent copies.
+	cleanupStorePath, cleanupHeadRef, cleanupBaseRef := storePath, headRef, baseRef
 	success := false
 	defer func() {
 		if !success {
-			_ = gitx.DeleteRefs(context.Background(), storePath, headRef, baseRef)
+			if cleanupErr := gitx.DeleteRefs(context.Background(), cleanupStorePath, cleanupHeadRef, cleanupBaseRef); cleanupErr != nil && err != nil {
+				err = errors.Join(err, fmt.Errorf("clean partial pull request refs: %w", cleanupErr))
+			}
 		}
 	}()
 	env := credentialEnv(credential)

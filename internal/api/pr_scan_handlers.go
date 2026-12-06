@@ -34,7 +34,7 @@ func (s *Server) startPRScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.offlineEnabled(r) {
-		fail(w, http.StatusConflict, "PR_SCAN_OFFLINE", "Offline mode is enabled; turn it off in Settings to scan a pull request.")
+		fail(w, http.StatusConflict, "OFFLINE", "Offline mode is enabled; turn it off in Settings to scan a pull request.")
 		return
 	}
 	unlock := s.lockWorkspace(work.ID)
@@ -42,7 +42,7 @@ func (s *Server) startPRScan(w http.ResponseWriter, r *http.Request) {
 	if s.failRootUnavailable(w, work) {
 		return
 	}
-	if s.scans == nil || s.prScans == nil {
+	if s.prScans == nil {
 		fail(w, 503, "SCAN_ENGINE_UNAVAILABLE", "The scan engine is unavailable.")
 		return
 	}
@@ -58,6 +58,10 @@ func (s *Server) startPRScan(w http.ResponseWriter, r *http.Request) {
 		default:
 			fail(w, 400, "INVALID_PR_REQUEST", err.Error())
 		}
+		return
+	}
+	if s.scans == nil {
+		fail(w, 503, "SCAN_ENGINE_UNAVAILABLE", "The scan engine is unavailable.")
 		return
 	}
 	scan, err := s.scans.StartDiff(r.Context(), work, req)
@@ -88,7 +92,7 @@ func (s *Server) cleanPRScanRefs(ctx context.Context, scanIDs []string) {
 }
 
 func (s *Server) prScanIDsForWorkspace(ctx context.Context, workspaceID string) ([]string, error) {
-	rows, err := s.db.SQL.QueryContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND kind='diff' AND diff_source='pr'`, workspaceID)
+	rows, err := s.db.SQL.QueryContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND kind='diff'`, workspaceID)
 	if err != nil {
 		return nil, err
 	}

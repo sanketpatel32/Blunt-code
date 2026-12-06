@@ -58,6 +58,10 @@ type Service struct {
 	// diffRefCleanup removes app-owned external scan refs after retention has
 	// deleted their rows. It is installed once during server construction.
 	diffRefCleanup func(context.Context, []string)
+	// retentionMu serializes terminal transitions that can change diff-scan
+	// retention membership, so the pre-terminal external-ref cleanup computes
+	// against a stable ordering.
+	retentionMu sync.Mutex
 }
 
 // queuedScan is everything run() needs, captured at accept time.
@@ -687,18 +691,43 @@ func (s *Service) run(ctx context.Context, scan core.Scan, work core.Workspace, 
 	s.emit(scan.ID, "scan.completed", completed)
 }
 
-// pruneOldScans applies the scan retention limit and deletes the Markdown
-// reports of the pruned scans with them, so retention bounds disk usage and
-// not just database rows.
-// SetDiffRefCleaner installs the app-owned scan-ref cleanup hook used after
-// automatic retention deletes scan rows. The hook is synchronous in intent but
-// best-effort in result: retention has already committed, so cleanup failures
-// are logged rather than making completed scans fail retroactively.
+// SetDiffRefCleaner installs the app-owned scan-ref cleanup hook used around
+// automatic retention. The hook is synchronous in intent but best-effort in
+// result: retention has already committed in the post-delete pass, so cleanup
+// failures are logged rather than making completed scans fail retroactively.
 func (s *Service) SetDiffRefCleaner(fn func(context.Context, []string)) {
 	s.diffRefCleanup = fn
 }
 
+// cleanIncomingDiffScanRefs removes external refs for the rows that will be
+// pruned once scan becomes terminal. Retention deletion still happens after
+// the terminal write; this pre-pass exists because an external git ref is not
+// transactional with SQLite and a terminal scan must never become observable
+// before that cleanup has completed.
+func (s *Service) cleanIncomingDiffScanRefs(scan core.Scan) {
+	if s.diffRefCleanup == nil || scan.Kind != core.ScanKindDiff || scan.DiffKey == "" {
+		return
+	}
+	ids, err := s.db.DiffScanIDsPrunedWithIncoming(context.Background(), scan.WorkspaceID, scan.DiffKey, scan.ID)
+	if err != nil {
+		log.Printf("diff scan %s: could not predict retention ref cleanup: %v", scan.ID, err)
+		return
+	}
+	if len(ids) > 0 {
+		s.diffRefCleanup(context.Background(), ids)
+	}
+}
+
+// pruneOldScans applies the scan retention limit and deletes the Markdown
+// reports of the pruned scans with them, so retention bounds disk usage and
+// not just database rows.
 func (s *Service) pruneOldScans(workspaceID string, keep int) error {
+	s.retentionMu.Lock()
+	defer s.retentionMu.Unlock()
+	return s.pruneOldScansLocked(workspaceID, keep)
+}
+
+func (s *Service) pruneOldScansLocked(workspaceID string, keep int) error {
 	deletedIDs, orphanedReports, err := s.db.PruneOldScans(context.Background(), workspaceID, keep)
 	if err != nil {
 		return fmt.Errorf("could not prune old scans of workspace %s: %w", workspaceID, err)

@@ -422,6 +422,12 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 
 	baseState := diffExecutionState(baseExecution)
 	diffState := combinedDiffExecutionState(baseExecution, headExecution)
+	keep := config.MaxScansPerWorkspace()
+	s.retentionMu.Lock()
+	defer s.retentionMu.Unlock()
+	if keep > 0 && req.DiffSource == "pr" {
+		s.cleanIncomingDiffScanRefs(scan)
+	}
 	if _, err := s.completeDiffRow(prepared.base.scan.ID, baseState); err != nil {
 		log.Printf("diff base scan %s finalization failed: %v", prepared.base.scan.ID, err)
 		return
@@ -431,8 +437,8 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 		log.Printf("diff scan %s finalization failed: %v", scan.ID, err)
 		return
 	}
-	if keep := config.MaxScansPerWorkspace(); keep > 0 {
-		if err := s.pruneOldScans(scan.WorkspaceID, keep); err != nil {
+	if keep > 0 {
+		if err := s.pruneOldScansLocked(scan.WorkspaceID, keep); err != nil {
 			log.Printf("diff scan %s retention failed: %v", scan.ID, err)
 		}
 	}

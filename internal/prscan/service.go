@@ -228,7 +228,17 @@ func (s *Service) prepare(ctx context.Context, scanID string, work core.Workspac
 		return ctx.Err()
 	}
 
-	baseInput, err := repoconfig.ReadBase(ctx, storePath, baseSHA)
+	mergeBaseSHA, err := gitx.MergeBase(ctx, storePath, baseRef, headRef)
+	if err != nil {
+		_ = s.store.DeleteRefsForRepo(context.Background(), repo, scanID)
+		return fmt.Errorf("compute pull request merge-base: %w", err)
+	}
+	mergeBaseSHA, err = validPinnedSHA(mergeBaseSHA)
+	if err != nil {
+		_ = s.store.DeleteRefsForRepo(context.Background(), repo, scanID)
+		return err
+	}
+	baseInput, err := repoconfig.ReadBase(ctx, storePath, mergeBaseSHA)
 	if err != nil {
 		_ = s.store.DeleteRefsForRepo(context.Background(), repo, scanID)
 		return fmt.Errorf("read pinned base configuration: %w", err)
@@ -290,6 +300,10 @@ func pinnedSHA(ctx context.Context, repo, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return validPinnedSHA(sha)
+}
+
+func validPinnedSHA(sha string) (string, error) {
 	if len(sha) != 40 {
 		return "", fmt.Errorf("pinned PR ref did not resolve to a 40-character SHA")
 	}

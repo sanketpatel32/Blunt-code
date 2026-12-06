@@ -1168,6 +1168,33 @@ func ValidateTag(tag string) error {
 // never independent pruning candidates.
 const diffScansKeptPerDiffKey = 5
 
+// DiffScanIDsPrunedWithIncoming returns the diff scan IDs that will fall
+// outside the per-key retention window once incomingScanID (already persisted
+// with its final started_at) becomes terminal; incomingScanID itself is
+// included when it would be pruned immediately. Other non-terminal
+// scans do not participate: each one recomputes this set when it reaches its
+// own completion point. The ordering exactly mirrors PruneOldScans.
+func (d *DB) DiffScanIDsPrunedWithIncoming(ctx context.Context, workspaceID, diffKey, incomingScanID string) ([]string, error) {
+	rows, err := d.SQL.QueryContext(ctx, `SELECT id FROM (
+		SELECT id,ROW_NUMBER() OVER (ORDER BY started_at DESC,id DESC) AS recency
+		FROM scans
+		WHERE workspace_id=? AND kind='diff' AND COALESCE(diff_key,'')=? AND (state IN `+terminalScanStates+` OR id=?)
+	) ranked WHERE recency>? ORDER BY id`, workspaceID, diffKey, incomingScanID, diffScansKeptPerDiffKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // PruneOldScans keeps the N most recent terminal full scans for a workspace,
 // plus the newest five terminal diff scans for each diff_key. Non-terminal
 // scans are never deleted, and diff_base rows never prune on their own: a
