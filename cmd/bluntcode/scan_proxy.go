@@ -176,9 +176,10 @@ type remoteScan struct {
 }
 
 type remoteWorkspace struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	RootPath string `json:"root_path"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	RootPath       string `json:"root_path"`
+	DefaultProfile string `json:"default_profile"`
 }
 
 type remoteFindingsPage struct {
@@ -325,6 +326,16 @@ func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, inter
 	}
 	if err := json.Unmarshal(data, &work); err != nil || work.ID == "" {
 		fmt.Fprintf(stderr, "bluntcode scan: the running app returned an unreadable workspace reply\n")
+		return 3, true
+	}
+	cfg, err = applyScanRepoConfig(cfg, work.RootPath, work.DefaultProfile, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "bluntcode scan: %v\n", err)
+		fmt.Fprintln(stderr, scanUsage)
+		return 2, true
+	}
+	if unsupported := remoteUnsupported(cfg); len(unsupported) > 0 {
+		fmt.Fprintf(stderr, "bluntcode scan: the app is already running and holds the data directory; remote scans cannot honor %s — close the app or drop those flags\n", strings.Join(unsupported, ", "))
 		return 3, true
 	}
 	if !cfg.quiet {

@@ -24,6 +24,7 @@ import (
 	"bluntcode/internal/database"
 	"bluntcode/internal/events"
 	"bluntcode/internal/instance"
+	"bluntcode/internal/repoconfig"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
 )
@@ -63,8 +64,9 @@ const (
 
 // scanConfig is the validated command line of `bluntcode scan`.
 type scanConfig struct {
-	path    string
-	profile string
+	path       string
+	profile    string
+	profileSet bool
 	// target is the live endpoint the pentest profile's DAST probe requests
 	// (--target); empty keeps the scan static-only.
 	target string
@@ -115,8 +117,13 @@ type scanConfig struct {
 	diff string
 	head string
 	// gate is the CI fail-gate assembled from --fail-on and --max-findings;
-	// the zero value keeps the historical gate-free exit codes.
-	gate scans.GateConfig
+	// the zero value keeps the historical gate-free exit codes. failOnSet
+	// preserves the explicit empty --fail-on form the flag historically
+	// accepted, so it can clear a configured severity gate instead of looking
+	// like an omitted flag.
+	gate        scans.GateConfig
+	failOnSet   bool
+	baselineSet bool
 }
 
 // parseScanFlags parses and validates the scan command line. Parse and
@@ -168,11 +175,7 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 		flags.PrintDefaults()
 	}
 	var positional []string
-	maxFindingsSet := false
-	baselineSet := false
-	jobsSet := false
-	diffSet := false
-	headSet := false
+	explicit := map[string]bool{}
 	remaining := args
 	for {
 		if err := flags.Parse(remaining); err != nil {
@@ -184,21 +187,7 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 		// an omitted --baseline from an explicit (invalid) --baseline "", and
 		// an omitted --jobs from an explicit (invalid) --jobs 0.
 		flags.Visit(func(f *flag.Flag) {
-			if f.Name == "max-findings" {
-				maxFindingsSet = true
-			}
-			if f.Name == "baseline" {
-				baselineSet = true
-			}
-			if f.Name == "jobs" {
-				jobsSet = true
-			}
-			if f.Name == "diff" {
-				diffSet = true
-			}
-			if f.Name == "head" {
-				headSet = true
-			}
+			explicit[f.Name] = true
 		})
 		if flags.NArg() == 0 {
 			break
@@ -217,9 +206,9 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 	if len(positional) != 1 {
 		return usageError("exactly one workspace path is required")
 	}
-	cfg := scanConfig{path: positional[0], profile: *profile, json: *jsonOut, format: *format, timeout: *timeout, quiet: *quiet, baseline: *baseline, jobs: *jobs, incremental: *incremental, watch: *watch, output: *output, saveBaseline: *saveBaseline, diff: strings.TrimSpace(*diffBase), head: strings.TrimSpace(*headRef)}
-	if cfg.profile != analyzers.ProfileQuick && cfg.profile != analyzers.ProfileStandard && cfg.profile != analyzers.ProfileDeep && cfg.profile != analyzers.ProfilePentest {
-		return usageError("profile must be quick, standard, deep, or pentest")
+	cfg := scanConfig{path: positional[0], profile: *profile, profileSet: explicit["profile"], json: *jsonOut, format: *format, timeout: *timeout, quiet: *quiet, baseline: *baseline, baselineSet: explicit["baseline"], jobs: *jobs, incremental: *incremental, watch: *watch, output: *output, saveBaseline: *saveBaseline, diff: strings.TrimSpace(*diffBase), head: strings.TrimSpace(*headRef)}
+	if _, err := analyzers.ParseProfile(cfg.profile); err != nil {
+		return usageError(err.Error())
 	}
 	normalizedTarget, targetErr := scans.NormalizeScanTarget(cfg.profile, strings.TrimSpace(*target))
 	if errors.Is(targetErr, scans.ErrTargetNeedsPentest) {
@@ -289,32 +278,35 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 	if cfg.timeout <= 0 {
 		return usageError("timeout must be a positive duration such as 5m")
 	}
-	if baselineSet && cfg.baseline == "" {
+	if explicit["baseline"] && cfg.baseline == "" {
 		return usageError("baseline must be a scan ID or the path of a SARIF file")
 	}
-	if *failOn != "" {
-		spec, specErr := scans.ParseSeveritySpec(*failOn)
-		if specErr != nil {
-			return usageError(specErr.Error())
+	if explicit["fail-on"] {
+		cfg.failOnSet = true
+		if strings.TrimSpace(*failOn) != "" {
+			spec, specErr := scans.ParseSeveritySpec(*failOn)
+			if specErr != nil {
+				return usageError(specErr.Error())
+			}
+			cfg.gate.FailOn = spec
 		}
-		cfg.gate.FailOn = spec
 	}
-	if maxFindingsSet {
+	if explicit["max-findings"] {
 		if *maxFindings <= 0 {
 			return usageError("max-findings must be a positive integer")
 		}
 		cfg.gate.MaxFindings = *maxFindings
 	}
-	if jobsSet && cfg.jobs <= 0 {
+	if explicit["jobs"] && cfg.jobs <= 0 {
 		return usageError("jobs must be a positive integer")
 	}
-	if diffSet && cfg.diff == "" {
+	if explicit["diff"] && cfg.diff == "" {
 		return usageError("diff must name a git base ref")
 	}
-	if headSet && cfg.head == "" {
+	if explicit["head"] && cfg.head == "" {
 		return usageError("head must name a git ref or worktree")
 	}
-	if !diffSet && headSet {
+	if !explicit["diff"] && explicit["head"] {
 		return usageError("--head requires --diff")
 	}
 	if cfg.diff != "" {
@@ -343,10 +335,46 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 	return cfg, nil
 }
 
+// applyScanRepoConfig resolves the committed config exactly once per scan
+// invocation. The workspace layer is supplied by the caller because direct
+// scans read it from SQLite while proxied scans receive it from the running
+// app. Unknown keys warn; invalid values are usage errors before a scan starts.
+func applyScanRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr io.Writer) (scanConfig, error) {
+	repoCfg, warnings, err := repoconfig.LoadRoot(root)
+	for _, key := range warnings {
+		fmt.Fprintf(stderr, "bluntcode scan: warning: ignoring unknown .bluntcode.yml key %s\n", terminalSafe(key))
+	}
+	if err != nil {
+		return scanConfig{}, err
+	}
+	overrides := repoconfig.ScanOverrides{
+		Profile: cfg.profile, ProfileSet: cfg.profileSet,
+		Gate: cfg.gate, FailOnSet: cfg.failOnSet,
+		Baseline: cfg.baseline, BaselineSet: cfg.baselineSet,
+	}
+	workspace := repoconfig.WorkspaceSettings{Profile: workspaceProfile}
+	if cfg.diff != "" {
+		resolved := repoconfig.ResolveDiffScan(repoCfg, overrides, workspace)
+		cfg.profile = resolved.Profile
+		cfg.gate = resolved.Gate
+		cfg.baseline = ""
+		return cfg, nil
+	}
+	resolved := repoconfig.ResolveFullScan(root, repoCfg, overrides, workspace)
+	cfg.profile = resolved.Profile
+	cfg.gate = resolved.Gate
+	cfg.baseline = resolved.Baseline
+	return cfg, nil
+}
+
 // runScan is the process entry point; runScanCommand is the testable core.
 func runScan(args []string) {
 	os.Exit(runScanCommand(args, os.Stdout, os.Stderr))
 }
+
+// openScanCore is the production core constructor; tests replace it so the
+// normal scan command entry point can run hermetic analyzer fixtures.
+var openScanCore = openCore
 
 // scanSummary is everything the CLI prints after a scan reaches a terminal
 // state. It is kept as plain data so output rendering can be tested without
@@ -498,7 +526,7 @@ func runScanCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	app, release, err := openCore()
+	app, release, err := openScanCore()
 	if err != nil {
 		if errors.Is(err, instance.ErrAlreadyRunning) {
 			// The app holds the data directory, but it serves the same scan
@@ -518,6 +546,12 @@ func runScanCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode scan: %v\n", err)
 		return 3
+	}
+	cfg, err = applyScanRepoConfig(cfg, work.RootPath, work.DefaultProfile, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "bluntcode scan: %v\n", err)
+		fmt.Fprintln(stderr, scanUsage)
+		return 2
 	}
 	// The baseline resolves before the scan starts: an unknown scan ID or an
 	// unreadable/invalid SARIF file is a usage error (exit 2), not a failed
@@ -763,7 +797,7 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 }
 
 func cliDiffGate(cfg scanConfig) scans.GateConfig {
-	if cfg.gate.Enabled() {
+	if cfg.gate.Enabled() || cfg.failOnSet {
 		return cfg.gate
 	}
 	return scans.DefaultDiffGateConfig()
@@ -1028,13 +1062,16 @@ func scanEventData(event events.Event) map[string]any {
 // is written to the terminal. Analyzer error summaries embed untrusted tool
 // output from the scanned workspace (for example `ruff exited 1: <stderr>`),
 // and raw ESC sequences, BEL, or embedded newlines could otherwise manipulate
-// the hosting terminal or forge additional log lines. The JSON output path is
-// unaffected: encoding/json always escapes control characters itself.
+// the hosting terminal or forge additional log lines. C1 controls
+// (U+0080-U+009F) are stripped too: U+009B is the single-byte CSI introducer
+// some UTF-8 terminals honor, so control sequences do not need an ESC byte.
+// The JSON output path is unaffected: encoding/json always escapes control
+// characters itself.
 func terminalSafe(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			r = ' '
 		}
 		b.WriteRune(r)
