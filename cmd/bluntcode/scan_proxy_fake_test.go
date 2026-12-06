@@ -392,7 +392,7 @@ func TestProxiedDiffScanExitZeroOneAndThree(t *testing.T) {
 func TestProxiedDiffScanRequestShape(t *testing.T) {
 	fake := &proxyFake{kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
 	pointProxyAt(t, newProxyFakeServer(t, fake))
-	cfg := scanConfig{path: t.TempDir(), profile: "deep", timeout: time.Minute, quiet: true, githubCap: 10, diff: "origin/main", head: "HEAD"}
+	cfg := scanConfig{path: t.TempDir(), profile: "deep", profileSet: true, timeout: time.Minute, quiet: true, githubCap: 10, diff: "origin/main", head: "HEAD"}
 	var stdout, stderr bytes.Buffer
 	if code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil); !handled || code != 0 {
 		t.Fatalf("run=(%d,%v), want proxy success; stderr=%q", code, handled, stderr.String())
