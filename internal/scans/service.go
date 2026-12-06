@@ -388,15 +388,6 @@ func (s *Service) Cancel(ctx context.Context, scanID string) error {
 	return nil
 }
 
-func terminalScanState(state string) bool {
-	switch state {
-	case "completed", "completed_with_warnings", "failed", "cancelled", "interrupted":
-		return true
-	default:
-		return false
-	}
-}
-
 // Shutdown refuses new scans, cancels every running scan, and waits until
 // their goroutines have recorded a terminal state, so callers can stop
 // managed analyzers and close the database afterwards without late writes
