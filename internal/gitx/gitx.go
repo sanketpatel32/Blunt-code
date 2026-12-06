@@ -18,6 +18,9 @@ import (
 // EmptyTree is git's well-known empty tree object. An unborn HEAD resolves to it.
 const EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
+var ErrRevisionNotFound = errors.New("revision not found")
+var ErrNoMergeBase = errors.New("no common merge base")
+
 // Special source names accepted by ChangedFiles and Materialize. Any other
 // source passed to Materialize must be a full hexadecimal object ID.
 const (
@@ -240,14 +243,34 @@ func revParse(ctx context.Context, repo, rev string) (string, error) {
 	if err := validateRev("revision", rev); err != nil {
 		return "", err
 	}
-	out, err := runGitChecked(ctx, repo, 1<<20, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
-	if err == nil {
-		return strings.TrimSpace(string(out)), nil
+	result, err := runGit(ctx, repo, 1<<20, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
+	if err != nil {
+		return "", err
 	}
-	if (rev == "HEAD" || rev == "@") && unbornHEAD(ctx, repo) {
-		return EmptyTree, nil
+	if result.ExitCode == 0 {
+		if result.Truncated {
+			return "", fmt.Errorf("git rev-parse: output exceeded %d bytes", 1<<20)
+		}
+		return strings.TrimSpace(string(result.Stdout)), nil
 	}
-	return "", err
+	if revParseNotFound(result) {
+		if (rev == "HEAD" || rev == "@") && unbornHEAD(ctx, repo) {
+			return EmptyTree, nil
+		}
+		return "", ErrRevisionNotFound
+	}
+	return "", gitExitError([]string{"rev-parse"}, result)
+}
+
+func revParseNotFound(result process.Result) bool {
+	if result.Truncated {
+		return false
+	}
+	detail := strings.ToLower(string(result.Stderr) + "\n" + string(result.Stdout))
+	return strings.Contains(detail, "needed a single revision") ||
+		strings.Contains(detail, "unknown revision") ||
+		strings.Contains(detail, "ambiguous argument") ||
+		strings.Contains(detail, "bad revision")
 }
 
 // WorktreeRoot returns the top-level directory of the working tree containing
@@ -346,11 +369,24 @@ func mergeBase(ctx context.Context, repo, base, head string) (string, error) {
 	if err := validateRev("head", head); err != nil {
 		return "", err
 	}
-	out, err := runGitChecked(ctx, repo, 1<<20, "merge-base", "--", base, head)
+	result, err := runGit(ctx, repo, 1<<20, "merge-base", "--", base, head)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(out)), nil
+	if result.ExitCode == 0 {
+		if result.Truncated {
+			return "", fmt.Errorf("git merge-base: output exceeded %d bytes", 1<<20)
+		}
+		oid := strings.TrimSpace(string(result.Stdout))
+		if oid == "" {
+			return "", ErrNoMergeBase
+		}
+		return oid, nil
+	}
+	if result.ExitCode == 1 && !result.Truncated && strings.TrimSpace(string(result.Stdout)) == "" && strings.TrimSpace(string(result.Stderr)) == "" {
+		return "", ErrNoMergeBase
+	}
+	return "", gitExitError([]string{"merge-base"}, result)
 }
 
 // DeleteRefs deletes refs best-effort and returns their joined errors.
