@@ -20,6 +20,7 @@ import (
 	"bluntcode/internal/diffclassify"
 	"bluntcode/internal/discovery"
 	"bluntcode/internal/gitx"
+	"bluntcode/internal/workspace"
 )
 
 // DiffRequest requests one asynchronous diff scan. Head accepts a revision or
@@ -41,6 +42,7 @@ type DiffRequest struct {
 	Profile      string
 	Untrusted    bool
 	IgnoreRules  []string
+	Gate         GateConfig
 	Prepare      func(ctx context.Context, scanID string, req *DiffRequest) error
 	PRMeta       *core.PRScanMeta
 }
@@ -69,6 +71,11 @@ func (s *Service) StartDiff(ctx context.Context, work core.Workspace, req DiffRe
 	if !lazyPrepare {
 		if err := validateDiffRefs(req); err != nil {
 			return core.Scan{}, err
+		}
+		if req.DiffSource == "local" {
+			if err := validateLocalDiffWorkspaceRoot(ctx, work, req.Repo); err != nil {
+				return core.Scan{}, err
+			}
 		}
 		applyDiffRequestDefaults(&req)
 	}
@@ -155,6 +162,29 @@ func validateDiffRefs(req DiffRequest) error {
 	}
 	if req.Base == "" {
 		return fmt.Errorf("diff base is required")
+	}
+	return nil
+}
+
+// validateLocalDiffWorkspaceRoot keeps a workspace-scoped local diff from
+// silently becoming a whole-repository scan when the workspace is registered
+// below the repository root. PR and hook scans resolve their own repositories
+// and keep their separate contracts.
+func validateLocalDiffWorkspaceRoot(ctx context.Context, work core.Workspace, repo string) error {
+	topLevel, err := gitx.WorktreeRoot(ctx, repo)
+	if err != nil {
+		return fmt.Errorf("diff scans require the workspace root to be the repository root: %w", err)
+	}
+	workspaceRoot, err := workspace.NormalizeRoot(work.RootPath)
+	if err != nil {
+		return fmt.Errorf("diff workspace root: %w", err)
+	}
+	repositoryRoot, err := workspace.NormalizeRoot(topLevel)
+	if err != nil {
+		return fmt.Errorf("diff repository root: %w", err)
+	}
+	if workspace.CanonicalKey(workspaceRoot) != workspace.CanonicalKey(repositoryRoot) {
+		return fmt.Errorf("diff scans require the workspace root to be the repository root (workspace root: %s, repository root: %s)", workspaceRoot, repositoryRoot)
 	}
 	return nil
 }
@@ -349,7 +379,7 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 			introduced = append(introduced, headFindings[i])
 		}
 	}
-	gate := EvaluateGate(introduced, diffGateConfig())
+	gate := EvaluateGate(introduced, configuredDiffGate(req.Gate))
 	verdict := classified.Verdict(gate.Failed)
 
 	summaryJSON, err := diffSummaryJSON(classified, coverage, prepared, verdict)
@@ -360,6 +390,7 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 		ScanID:          scan.ID,
 		BaseScanID:      prepared.base.scan.ID,
 		HeadSHA:         prepared.headSHA,
+		HeadSource:      prepared.headSourceKind,
 		BaseSHA:         prepared.baseSHA,
 		DiffSource:      req.DiffSource,
 		DiffVerdict:     string(verdict),
@@ -490,6 +521,7 @@ type preparedDiff struct {
 	hunks            []gitx.FileHunks
 	baseSHA          string
 	headSHA          string
+	headSourceKind   string
 	prMeta           *core.PRScanMeta
 	changes          []gitx.FileChange
 	manifestsChanged bool
@@ -503,6 +535,12 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 	headSHA := ""
 	headSource := req.Head
 	mergeBaseHead := ""
+	headSourceKind := gitx.SourceWorktree
+	if headSource == gitx.SourceIndex {
+		headSourceKind = gitx.SourceIndex
+	} else if headSource != gitx.SourceWorktree {
+		headSourceKind = "ref"
+	}
 	if headSource != gitx.SourceIndex && headSource != gitx.SourceWorktree {
 		headSHA, err = gitx.RevParse(ctx, req.Repo, headSource)
 		if err != nil {
@@ -607,7 +645,7 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 
 		baseScan: baseScan, baseWork: basePrep.work, baseFiles: basePrep.files, basePolicy: basePolicy, baseDeselect: basePrep.deselect, baseMaterialize: baseMaterialize,
 		headScan: headScan, headWork: headPrep.work, headFiles: headPrep.files, headPolicy: headPolicy, headDeselect: headPrep.deselect, headMaterialize: headMaterialize,
-		hunks: hunks, baseSHA: baseSHA, headSHA: headSHA, prMeta: prMeta, changes: changes, manifestsChanged: diffManifestsChanged(changes),
+		hunks: hunks, baseSHA: baseSHA, headSHA: headSHA, headSourceKind: headSourceKind, prMeta: prMeta, changes: changes, manifestsChanged: diffManifestsChanged(changes),
 	}, nil
 }
 
@@ -843,6 +881,17 @@ func diffGateConfig() GateConfig {
 		panic(err)
 	}
 	return GateConfig{FailOn: failOn}
+}
+
+// DefaultDiffGateConfig is the shared diff-scan blocking rule: high and
+// critical Introduced findings block unless the caller configured another rule.
+func DefaultDiffGateConfig() GateConfig { return diffGateConfig() }
+
+func configuredDiffGate(gate GateConfig) GateConfig {
+	if !gate.Enabled() {
+		return diffGateConfig()
+	}
+	return gate
 }
 
 func diffExecutionState(execution policyExecution) string {

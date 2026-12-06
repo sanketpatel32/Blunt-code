@@ -31,3 +31,25 @@ func FilterSuppressed(findings []analyzers.Finding, suppressed map[string]bool) 
 	}
 	return out
 }
+
+// FilterSuppressedForScan applies the scan-kind suppression contract. Full
+// scans suppress by the row fingerprint. Diff scans suppress only Existing
+// rows whose matched base fingerprint is suppressed; Introduced and Related
+// rows are never suppressed, and Fixed/NotEvaluated rows are evidence rather
+// than open findings.
+func FilterSuppressedForScan(findings []analyzers.Finding, suppressed map[string]bool, kind string) []analyzers.Finding {
+	if kind != "diff" {
+		return FilterSuppressed(findings, suppressed)
+	}
+	if len(suppressed) == 0 {
+		return findings
+	}
+	out := make([]analyzers.Finding, 0, len(findings))
+	for _, finding := range findings {
+		if finding.DiffClass == "existing" && suppressed[finding.MatchedBaseFingerprint] {
+			continue
+		}
+		out = append(out, finding)
+	}
+	return out
+}
