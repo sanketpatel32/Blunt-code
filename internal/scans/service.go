@@ -3,6 +3,7 @@ package scans
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -379,8 +380,21 @@ func (s *Service) Cancel(ctx context.Context, scanID string) error {
 	if cancel == nil {
 		return fmt.Errorf("scan is not active")
 	}
+	scan, err := s.db.Scan(context.WithoutCancel(ctx), scanID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && terminalScanState(scan.State)) {
+		return fmt.Errorf("scan is not active")
+	}
 	cancel()
 	return nil
+}
+
+func terminalScanState(state string) bool {
+	switch state {
+	case "completed", "completed_with_warnings", "failed", "cancelled", "interrupted":
+		return true
+	default:
+		return false
+	}
 }
 
 // Shutdown refuses new scans, cancels every running scan, and waits until
