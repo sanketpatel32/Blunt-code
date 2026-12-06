@@ -26,7 +26,7 @@ var (
 )
 
 type CredentialResolver interface {
-	ResolveForRepository(ctx context.Context, host forge.Host, repo forge.RepoRef) auth.Resolution
+	ResolveForRepository(ctx context.Context, host forge.Host, repo forge.RepoRef) (auth.Resolution, error)
 }
 
 type forgeFactory func(auth.Credential) (forge.Forge, error)
@@ -39,6 +39,7 @@ type Service struct {
 	newForge   forgeFactory
 	readOrigin func(context.Context, string) (string, error)
 	checkRef   func(context.Context, string) error
+	offline    func(context.Context) bool
 }
 
 func NewService(store *Store, resolver CredentialResolver) *Service {
@@ -54,6 +55,11 @@ func NewService(store *Store, resolver CredentialResolver) *Service {
 }
 
 func (s *Service) Store() *Store { return s.store }
+
+// SetOfflineChecker lets the API re-check the user's offline setting inside
+// the queue slot; enabling offline after acceptance must still prevent forge
+// and fetch network activity.
+func (s *Service) SetOfflineChecker(fn func(context.Context) bool) { s.offline = fn }
 
 // BuildRequest validates the synchronous trust boundary and returns the lazy
 // D3 diff request. Queue capacity is accepted before forge I/O starts.
@@ -165,7 +171,13 @@ func (s *Service) prepare(ctx context.Context, scanID string, work core.Workspac
 	if s.resolver == nil || s.store == nil {
 		return fmt.Errorf("PR scan service is not configured")
 	}
-	resolution := s.resolver.ResolveForRepository(ctx, repo.Host, repo)
+	if s.offline != nil && s.offline(ctx) {
+		return fmt.Errorf("offline mode is enabled; pull request scans require forge access")
+	}
+	resolution, err := s.resolver.ResolveForRepository(ctx, repo.Host, repo)
+	if err != nil {
+		return err
+	}
 	credential := resolution.Credential
 	client, err := s.newForge(credential)
 	if err != nil {

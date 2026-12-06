@@ -55,6 +55,9 @@ type Service struct {
 	// finishes and frees a slot. Each entry's cancels[] wrapper cancels it
 	// out of the queue as well, so Cancel and Shutdown need no second path.
 	queue []queuedScan
+	// diffRefCleanup removes app-owned external scan refs after retention has
+	// deleted their rows. It is installed once during server construction.
+	diffRefCleanup func(context.Context, []string)
 }
 
 // queuedScan is everything run() needs, captured at accept time.
@@ -687,10 +690,21 @@ func (s *Service) run(ctx context.Context, scan core.Scan, work core.Workspace, 
 // pruneOldScans applies the scan retention limit and deletes the Markdown
 // reports of the pruned scans with them, so retention bounds disk usage and
 // not just database rows.
+// SetDiffRefCleaner installs the app-owned scan-ref cleanup hook used after
+// automatic retention deletes scan rows. The hook is synchronous in intent but
+// best-effort in result: retention has already committed, so cleanup failures
+// are logged rather than making completed scans fail retroactively.
+func (s *Service) SetDiffRefCleaner(fn func(context.Context, []string)) {
+	s.diffRefCleanup = fn
+}
+
 func (s *Service) pruneOldScans(workspaceID string, keep int) error {
-	_, orphanedReports, err := s.db.PruneOldScans(context.Background(), workspaceID, keep)
+	deletedIDs, orphanedReports, err := s.db.PruneOldScans(context.Background(), workspaceID, keep)
 	if err != nil {
 		return fmt.Errorf("could not prune old scans of workspace %s: %w", workspaceID, err)
+	}
+	if len(deletedIDs) > 0 && s.diffRefCleanup != nil {
+		s.diffRefCleanup(context.Background(), deletedIDs)
 	}
 	if err := reports.RemoveFiles(s.reportsDir, orphanedReports); err != nil {
 		return fmt.Errorf("pruned old scans of workspace %s, but could not remove their reports: %w", workspaceID, err)
