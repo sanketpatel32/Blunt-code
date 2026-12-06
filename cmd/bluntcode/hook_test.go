@@ -490,13 +490,3 @@ func TestHookScanExitTimeoutPolicy(t *testing.T) {
 		t.Fatalf("non-timeout gate exit = %d, want 1", code)
 	}
 }
-
-func TestHookPrePushIsExplicitlyDeferred(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := runHook([]string{"run", "pre-push"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("pre-push placeholder exit = %d, want 0", code)
-	}
-	if !strings.Contains(stderr.String(), "not implemented yet") {
-		t.Fatalf("pre-push placeholder did not explain deferral:\n%s", stderr.String())
-	}
-}

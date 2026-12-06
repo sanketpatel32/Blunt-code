@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -12,7 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
+	"bluntcode/internal/core"
 	"bluntcode/internal/gitx"
 	"bluntcode/internal/instance"
 	"bluntcode/internal/repoconfig"
@@ -23,6 +26,21 @@ import (
 const hookUsage = "usage: bluntcode hook <install|uninstall|run> [args]"
 const hookInstallUsage = "usage: bluntcode hook install [--pre-commit] [--pre-push] [--force] [path]"
 const hookMarker = "# bluntcode-hook: v1"
+
+const (
+	prePushMaxRefs      = 1024
+	prePushMaxLineBytes = 64 << 10
+)
+
+var errPrePushNoBase = errors.New("no pre-push merge-base candidate resolved")
+var hookStdin io.Reader = os.Stdin
+
+type prePushRef struct {
+	localRef  string
+	localOID  string
+	remoteRef string
+	remoteOID string
+}
 
 type hookInstallConfig struct {
 	path      string
@@ -244,13 +262,20 @@ func shQuote(value string) string {
 }
 
 func runHookRunCommand(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 || (args[0] != "pre-commit" && args[0] != "pre-push") {
+	if len(args) == 0 || (args[0] != "pre-commit" && args[0] != "pre-push") {
 		fmt.Fprintln(stderr, "usage: bluntcode hook run <pre-commit|pre-push>")
 		return 2
 	}
 	if args[0] == "pre-push" {
-		fmt.Fprintln(stderr, "bluntcode hook: pre-push scanning is not implemented yet; allowing push")
-		return 0
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "usage: bluntcode hook run pre-push <remote> [url]")
+			return 2
+		}
+		return runPrePushHook(args[1], stdout, stderr)
+	}
+	if len(args) != 1 {
+		fmt.Fprintln(stderr, "usage: bluntcode hook run pre-commit")
+		return 2
 	}
 	return runPreCommitHook(stdout, stderr)
 }
@@ -365,7 +390,221 @@ func runPreCommitHook(stdout, stderr io.Writer) int {
 	return hookScanExit(result, cfg.hookOnTimeout, stderr)
 }
 
+func runPrePushHook(remote string, stdout, stderr io.Writer) int {
+	if !validPrePushRemoteName(remote) {
+		fmt.Fprintf(stderr, "bluntcode hook: remote name %q is invalid\n", remote)
+		return 2
+	}
+	refs, err := readPrePushRefs(hookStdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "bluntcode hook: %v\n", err)
+		return 3
+	}
+	actionable := make([]prePushRef, 0, len(refs))
+	for _, ref := range refs {
+		if !isZeroObjectID(ref.localOID) {
+			actionable = append(actionable, ref)
+		}
+	}
+	if len(actionable) == 0 {
+		return 0
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(stderr, "bluntcode hook: resolve working directory: %v\n", err)
+		return 3
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	root, err := gitx.WorktreeRoot(ctx, cwd)
+	cancel()
+	if err != nil {
+		fmt.Fprintf(stderr, "bluntcode hook: resolve repository root: %v\n", err)
+		return 3
+	}
+	cfg := scanConfig{
+		path:            root,
+		profile:         "standard",
+		timeout:         time.Minute,
+		quiet:           true,
+		githubCap:       10,
+		diffNoMergeBase: true,
+		hookPrePush:     true,
+	}
+	app, release, err := openScanCore()
+	remoteMode := false
+	var work core.Workspace
+	if err != nil {
+		if !errors.Is(err, instance.ErrAlreadyRunning) {
+			fmt.Fprintf(stderr, "bluntcode hook: %v\n", err)
+			return 3
+		}
+		remoteMode = true
+	} else {
+		defer release()
+		work, err = ensureWorkspace(context.Background(), app.db, root)
+		if err != nil {
+			fmt.Fprintf(stderr, "bluntcode hook: %v\n", err)
+			return 3
+		}
+		cfg, err = applyPrePushHookRepoConfig(cfg, work.RootPath, work.DefaultProfile, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "bluntcode hook: %v\n", err)
+			fmt.Fprintln(stderr, "usage: .bluntcode.yml hooks.pre_push values must be valid")
+			return 2
+		}
+	}
+	interrupt := make(chan os.Signal, 2)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	worst := 0
+	for _, ref := range actionable {
+		base, err := resolvePrePushBase(context.Background(), root, remote, ref)
+		if err != nil {
+			if errors.Is(err, errPrePushNoBase) {
+				fmt.Fprintf(stderr, "bluntcode hook: warning: no merge-base candidate resolved for %s; allowing this ref\n", ref.localRef)
+				continue
+			}
+			fmt.Fprintf(stderr, "bluntcode hook: %s: %v\n", ref.localRef, err)
+			worst = worstHookExit(worst, 3)
+			continue
+		}
+		scanCfg := cfg
+		scanCfg.diff = base
+		scanCfg.head = ref.localOID
+		var result scanRunResult
+		effective := scanCfg
+		if remoteMode {
+			var handled bool
+			result, handled, effective = runRemoteScanDetailedWithInterrupts(scanCfg, stdout, stderr, interrupt)
+			if !handled {
+				fmt.Fprintln(stderr, "bluntcode hook: another Blunt Code process is using the data directory and did not accept the API handoff; close it and retry")
+				return 3
+			}
+		} else {
+			result = runSingleScan(app, scanCfg, work, scans.Baseline{}, stdout, stderr, interrupt)
+		}
+		code := hookScanExitFor(result, effective.hookOnTimeout, stderr, "push", "hooks.pre_push")
+		if code == 2 {
+			return 2
+		}
+		worst = worstHookExit(worst, code)
+	}
+	return worst
+}
+
+func readPrePushRefs(r io.Reader) ([]prePushRef, error) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 4096), prePushMaxLineBytes)
+	refs := make([]prePushRef, 0)
+	lineNumber := 0
+	for scanner.Scan() {
+		lineNumber++
+		if len(refs) >= prePushMaxRefs {
+			return nil, fmt.Errorf("pre-push input exceeds %d refs", prePushMaxRefs)
+		}
+		parts := strings.Fields(scanner.Text())
+		if len(parts) != 4 {
+			return nil, fmt.Errorf("malformed pre-push input line %d", lineNumber)
+		}
+		if !validPrePushObjectID(parts[1]) || !validPrePushObjectID(parts[3]) {
+			return nil, fmt.Errorf("invalid object id on pre-push input line %d", lineNumber)
+		}
+		refs = append(refs, prePushRef{localRef: parts[0], localOID: parts[1], remoteRef: parts[2], remoteOID: parts[3]})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read pre-push input: %w", err)
+	}
+	return refs, nil
+}
+
+func validPrePushObjectID(oid string) bool {
+	if len(oid) != 40 && len(oid) != 64 {
+		return false
+	}
+	for _, c := range oid {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func isZeroObjectID(oid string) bool {
+	if !validPrePushObjectID(oid) {
+		return false
+	}
+	for _, c := range oid {
+		if c != '0' {
+			return false
+		}
+	}
+	return true
+}
+
+func validPrePushRemoteName(remote string) bool {
+	if remote == "" || strings.HasPrefix(remote, "-") || strings.Contains(remote, "..") || strings.Contains(remote, "@{") || strings.HasSuffix(remote, ".lock") || strings.HasPrefix(remote, "/") || strings.HasSuffix(remote, "/") || strings.Contains(remote, "//") {
+		return false
+	}
+	for _, r := range remote {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) || strings.ContainsRune(" ~^:?*[\\", r) {
+			return false
+		}
+	}
+	for _, segment := range strings.Split(remote, "/") {
+		if segment == "" || strings.HasPrefix(segment, ".") || strings.HasSuffix(segment, ".") {
+			return false
+		}
+	}
+	return true
+}
+
+func resolvePrePushBase(ctx context.Context, repo, remote string, ref prePushRef) (string, error) {
+	if !isZeroObjectID(ref.remoteOID) {
+		_, err := gitx.RevParse(ctx, repo, ref.remoteOID)
+		if err == nil {
+			return ref.remoteOID, nil
+		}
+		if !errors.Is(err, gitx.ErrRevisionNotFound) {
+			return "", fmt.Errorf("verify remote tip: %w", err)
+		}
+	}
+	for _, candidate := range []string{"refs/remotes/" + remote + "/HEAD", "main", "master"} {
+		if _, err := gitx.RevParse(ctx, repo, candidate); err != nil {
+			if errors.Is(err, gitx.ErrRevisionNotFound) {
+				continue
+			}
+			return "", fmt.Errorf("resolve merge-base candidate %s: %w", candidate, err)
+		}
+		base, err := gitx.MergeBase(ctx, repo, candidate, ref.localOID)
+		if err != nil {
+			if errors.Is(err, gitx.ErrNoMergeBase) {
+				continue
+			}
+			return "", fmt.Errorf("compute merge-base with %s: %w", candidate, err)
+		}
+		if base != "" {
+			return base, nil
+		}
+	}
+	return "", errPrePushNoBase
+}
+
+func worstHookExit(current, next int) int {
+	if next > current {
+		return next
+	}
+	return current
+}
+
 func applyHookRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr io.Writer) (scanConfig, error) {
+	return applyConfiguredHookRepoConfig(cfg, root, workspaceProfile, stderr, false)
+}
+
+func applyPrePushHookRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr io.Writer) (scanConfig, error) {
+	return applyConfiguredHookRepoConfig(cfg, root, workspaceProfile, stderr, true)
+}
+
+func applyConfiguredHookRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr io.Writer, prePush bool) (scanConfig, error) {
 	repoCfg, warnings, err := repoconfig.LoadRoot(root)
 	for _, key := range warnings {
 		fmt.Fprintf(stderr, "bluntcode hook: warning: ignoring unknown .bluntcode.yml key %s\n", terminalSafe(key))
@@ -373,7 +612,11 @@ func applyHookRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr i
 	if err != nil {
 		return scanConfig{}, err
 	}
-	resolved := repoconfig.ResolvePreCommitHook(repoCfg, repoconfig.WorkspaceSettings{Profile: workspaceProfile})
+	workspace := repoconfig.WorkspaceSettings{Profile: workspaceProfile}
+	resolved := repoconfig.ResolvePreCommitHook(repoCfg, workspace)
+	if prePush {
+		resolved = repoconfig.ResolvePrePushHook(repoCfg, workspace)
+	}
 	cfg.profile = resolved.Profile
 	cfg.gate = resolved.Gate
 	cfg.timeout = resolved.Timeout
@@ -385,12 +628,19 @@ func applyScanEntryRepoConfig(cfg scanConfig, root, workspaceProfile string, std
 	if cfg.hookPreCommit {
 		return applyHookRepoConfig(cfg, root, workspaceProfile, stderr)
 	}
+	if cfg.hookPrePush {
+		return applyPrePushHookRepoConfig(cfg, root, workspaceProfile, stderr)
+	}
 	return applyScanRepoConfig(cfg, root, workspaceProfile, stderr)
 }
 
 func hookScanExit(result scanRunResult, onTimeout string, stderr io.Writer) int {
+	return hookScanExitFor(result, onTimeout, stderr, "commit", "hooks.pre_commit")
+}
+
+func hookScanExitFor(result scanRunResult, onTimeout string, stderr io.Writer, operation, configKey string) int {
 	if result.timedOut && onTimeout == repoconfig.OnTimeoutAllow {
-		fmt.Fprintln(stderr, "bluntcode hook: scan timed out; allowing commit because hooks.pre_commit.on_timeout is allow")
+		fmt.Fprintf(stderr, "bluntcode hook: scan timed out; allowing %s because %s.on_timeout is allow\n", operation, configKey)
 		return 0
 	}
 	return result.code

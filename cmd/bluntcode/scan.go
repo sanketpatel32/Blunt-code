@@ -122,6 +122,7 @@ type scanConfig struct {
 	// hookPreCommit selects the hooks.pre_commit repo-config layer rather
 	// than the general scan layer, and hookOnTimeout carries its timeout policy.
 	hookPreCommit bool
+	hookPrePush   bool
 	hookOnTimeout string
 	indexContent  []byte
 	// gate is the CI fail-gate assembled from --fail-on and --max-findings;
@@ -635,7 +636,7 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 	var err error
 	if cfg.diff != "" {
 		diffSource := "local"
-		if cfg.hookPreCommit {
+		if cfg.hookPreCommit || cfg.hookPrePush {
 			diffSource = "hook"
 		}
 		scan, err = app.scans.StartDiff(ctx, work, scans.DiffRequest{
