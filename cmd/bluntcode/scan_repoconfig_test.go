@@ -117,6 +117,7 @@ func TestDirectDiffScanCommandResolvesRepoConfig(t *testing.T) {
 		{"repo severity gate replaces diff default", "print('head')\n# BC_HIGH\n", nil, "fail_on: critical, max_findings: 50", 0, true},
 		{"cli max finding piece stays independent", "print('head')\n# BC_HIGH\n# BC_HIGH\n", []string{"--max-findings", "1"}, "fail_on: critical, max_findings: 50", 1, true},
 		{"explicit empty fail-on keeps legacy form and clears repo piece", "print('head')\n# BC_HIGH\n", []string{"--fail-on", ""}, "fail_on: high+, max_findings: 50", 0, true},
+		{"explicit empty fail-on only piece clears repo gate without reviving diff default", "print('head')\n# BC_HIGH\n", []string{"--fail-on", ""}, "fail_on: critical", 0, true},
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
@@ -225,18 +226,18 @@ func TestDirectDiffScanCommandUsesWorkspaceProfileWithoutRepoConfig(t *testing.T
 
 func TestApplyScanRepoConfigSanitizesUnknownKeyWarning(t *testing.T) {
 	root := t.TempDir()
-	writeScanRepoConfig(t, root, "version: 1\n\"evil\\x1b[2J\\x07key\": true\n")
+	writeScanRepoConfig(t, root, "version: 1\n\"evil\\x1b[2J\\x07\\x9b[2J\\x85key\": true\n")
 	var warnings bytes.Buffer
 	if _, err := applyScanRepoConfig(scanConfig{}, root, "", &warnings); err != nil {
 		t.Fatal(err)
 	}
 	text := warnings.String()
-	for _, banned := range []string{"\x1b", "\x07"} {
+	for _, banned := range []string{"\x1b", "\x07", "\u009b", "\u0085"} {
 		if strings.Contains(text, banned) {
 			t.Fatalf("control character %q reached unknown-key warning: %q", banned, text)
 		}
 	}
-	if !strings.Contains(text, "evil [2J key") {
+	if !strings.Contains(text, "evil [2J  [2J key") {
 		t.Fatalf("sanitized unknown key missing from warning: %q", text)
 	}
 }
