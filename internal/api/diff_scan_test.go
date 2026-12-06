@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/core"
@@ -25,6 +26,72 @@ func apiDiffGit(t *testing.T, repo string, args ...string) string {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func TestStartDiffScanAcceptsRepositoryRootWorkspace(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required")
+	}
+	repo := t.TempDir()
+	apiDiffGit(t, repo, "init")
+	apiDiffGit(t, repo, "config", "user.email", "diff@example.test")
+	apiDiffGit(t, repo, "config", "user.name", "Diff Test")
+	if err := os.WriteFile(filepath.Join(repo, "main.py"), []byte("print('base')\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	apiDiffGit(t, repo, "add", "main.py")
+	apiDiffGit(t, repo, "commit", "-m", "base")
+	sha := apiDiffGit(t, repo, "rev-parse", "HEAD")
+
+	s := analyzersEndpointServer(t)
+	work, err := s.db.CreateWorkspace(context.Background(), core.Workspace{Name: "repo", RootPath: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/workspaces/"+work.ID+"/diff-scans", strings.NewReader(`{"base":"`+sha+`"}`))
+	response := httptest.NewRecorder()
+	testHandler(s).ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("repository-root diff status=%d body=%s, want 202", response.Code, response.Body.String())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.scans.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartDiffScanRejectsWorkspaceBelowRepositoryRoot(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is required")
+	}
+	repo := t.TempDir()
+	apiDiffGit(t, repo, "init")
+	nested := filepath.Join(repo, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := analyzersEndpointServer(t)
+	work, err := s.db.CreateWorkspace(context.Background(), core.Workspace{Name: "nested", RootPath: nested})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/workspaces/"+work.ID+"/diff-scans", strings.NewReader(`{"base":"HEAD"}`))
+	response := httptest.NewRecorder()
+	testHandler(s).ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("nested workspace diff status=%d body=%s, want 400", response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "INVALID_DIFF_REQUEST") || !strings.Contains(response.Body.String(), "diff scans require the workspace root to be the repository root") {
+		t.Fatalf("repository-root rejection missing from response: %s", response.Body.String())
+	}
+	var scanCount int
+	if err := s.db.SQL.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM scans`).Scan(&scanCount); err != nil {
+		t.Fatal(err)
+	}
+	if scanCount != 0 {
+		t.Fatalf("rejected diff created %d scan rows", scanCount)
+	}
 }
 
 func TestDiffFixedRowsAndPinnedPreviewUseHeadScanID(t *testing.T) {

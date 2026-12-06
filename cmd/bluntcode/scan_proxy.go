@@ -488,13 +488,14 @@ func cancelRemoteScan(client *remoteClient, scanID string) {
 
 // fetchRemoteFindings pages through every finding of the finished scan.
 // Suppressed rows are dropped so counts, gate input, and the printed summary
-// match the local path's unsuppressed-only rule.
-func fetchRemoteFindings(ctx context.Context, client *remoteClient, scanID string) []analyzers.Finding {
+// match the local path's unsuppressed-only rule. Any page failure is fatal:
+// partial findings must not satisfy a blocking gate by accident.
+func fetchRemoteFindings(ctx context.Context, client *remoteClient, scanID string) ([]analyzers.Finding, error) {
 	var findings []analyzers.Finding
 	for page := 1; ; page++ {
 		var result remoteFindingsPage
 		if err := client.getJSON(ctx, fmt.Sprintf("api/v1/scans/%s/findings?page=%d&page_size=200", scanID, page), &result); err != nil {
-			break
+			return nil, fmt.Errorf("fetch findings page %d: %w", page, err)
 		}
 		for _, finding := range result.Items {
 			if finding.Status == scans.StatusSuppressed {
@@ -506,14 +507,18 @@ func fetchRemoteFindings(ctx context.Context, client *remoteClient, scanID strin
 			break
 		}
 	}
-	return findings
+	return findings, nil
 }
 
 // reportRemoteScan assembles the same scanSummary the local path prints —
 // analyzer runs, severity counts, and previous-scan comparison — then writes
 // the requested output and resolves the exit code through the shared gate.
 func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig, work remoteWorkspace, scan remoteScan, timedOut bool, stdout, stderr io.Writer) (int, bool) {
-	findings := fetchRemoteFindings(ctx, client, scan.ID)
+	findings, err := fetchRemoteFindings(ctx, client, scan.ID)
+	if err != nil {
+		fmt.Fprintf(stderr, "bluntcode scan: could not fetch scan findings: %v\n", err)
+		return 3, true
+	}
 	perAnalyzer := map[string]int{}
 	summary := scanSummary{
 		scanID:        scan.ID,

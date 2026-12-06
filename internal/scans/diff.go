@@ -20,6 +20,7 @@ import (
 	"bluntcode/internal/diffclassify"
 	"bluntcode/internal/discovery"
 	"bluntcode/internal/gitx"
+	"bluntcode/internal/workspace"
 )
 
 // DiffRequest requests one asynchronous diff scan. Head accepts a revision or
@@ -70,6 +71,11 @@ func (s *Service) StartDiff(ctx context.Context, work core.Workspace, req DiffRe
 	if !lazyPrepare {
 		if err := validateDiffRefs(req); err != nil {
 			return core.Scan{}, err
+		}
+		if req.DiffSource == "local" {
+			if err := validateLocalDiffWorkspaceRoot(ctx, work, req.Repo); err != nil {
+				return core.Scan{}, err
+			}
 		}
 		applyDiffRequestDefaults(&req)
 	}
@@ -156,6 +162,29 @@ func validateDiffRefs(req DiffRequest) error {
 	}
 	if req.Base == "" {
 		return fmt.Errorf("diff base is required")
+	}
+	return nil
+}
+
+// validateLocalDiffWorkspaceRoot keeps a workspace-scoped local diff from
+// silently becoming a whole-repository scan when the workspace is registered
+// below the repository root. PR and hook scans resolve their own repositories
+// and keep their separate contracts.
+func validateLocalDiffWorkspaceRoot(ctx context.Context, work core.Workspace, repo string) error {
+	topLevel, err := gitx.WorktreeRoot(ctx, repo)
+	if err != nil {
+		return fmt.Errorf("diff scans require the workspace root to be the repository root: %w", err)
+	}
+	workspaceRoot, err := workspace.NormalizeRoot(work.RootPath)
+	if err != nil {
+		return fmt.Errorf("diff workspace root: %w", err)
+	}
+	repositoryRoot, err := workspace.NormalizeRoot(topLevel)
+	if err != nil {
+		return fmt.Errorf("diff repository root: %w", err)
+	}
+	if workspace.CanonicalKey(workspaceRoot) != workspace.CanonicalKey(repositoryRoot) {
+		return fmt.Errorf("diff scans require the workspace root to be the repository root (workspace root: %s, repository root: %s)", workspaceRoot, repositoryRoot)
 	}
 	return nil
 }
