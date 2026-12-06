@@ -1,8 +1,16 @@
 # Privacy
 
 Blunt Code analyzes source locally. It has no account, telemetry, analytics,
-AI provider, or Blunt Code cloud backend. Source, findings, reports, and your
-dependency inventory are never uploaded.
+cloud AI provider, or Blunt Code cloud backend. Source, findings, reports, and
+your dependency inventory are never uploaded.
+
+An optional local AI remediation feature is off by default. If you explicitly
+configure a loopback OpenAI-compatible endpoint, enable it, and then request
+remediation on one pinned diff finding, Blunt Code sends only that rule, its
+title, and a redacted excerpt of up to 20 lines before and after the finding
+to that loopback endpoint. Secret findings are never sent, free-form prompts
+are not accepted, redirects and proxies are refused, and responses are shown
+read-only rather than applied or executed.
 
 ## Outbound network requests
 

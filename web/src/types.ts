@@ -33,6 +33,7 @@ export interface Scan {
   workspace_id: string;
   state: string;
   profile?: string;
+  kind?: string;
   started_at?: string | null;
   finished_at?: string | null;
   total_findings?: number;

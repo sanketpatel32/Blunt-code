@@ -68,7 +68,8 @@ export type CreatedWorkspace = Workspace & { existing: boolean };
 
 export type FindingNote = { id: string; text: string; createdAt: string };
 /** Persisted app settings. update_check is the opt-in for the automatic release check on load. */
-export type AppSettings = { offline: boolean; open_browser: boolean; update_check?: boolean };
+export type AppSettings = { offline: boolean; open_browser: boolean; update_check?: boolean; local_ai_enabled?: boolean; local_ai_endpoint?: string; local_ai_model?: string };
+export type LocalAIResult = { text: string; inert: boolean };
 
 export const api = {
   findingNotes: async (id: string, fingerprint: string, opts?: ReadOptions) => list<FindingNote>(await request<{ items: FindingNote[] }>(`/workspaces/${encodeURIComponent(id)}/notes/${encodeURIComponent(fingerprint)}`, opts)),
@@ -174,6 +175,7 @@ export const api = {
     return request<FindingPage>(`/scans/${encodeURIComponent(id)}/findings?${query}`, opts);
   },
   findingPreview: (scanId: string, findingId: string, opts?: ReadOptions) => request<SourcePreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/preview`, opts),
+  findingLocalAI: (scanId: string, findingId: string) => request<LocalAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/ai-remediation`, { method: 'POST' }),
   report: (id: string, opts?: ReadOptions) => request<Report>(`/scans/${encodeURIComponent(id)}/report`, opts),
   fixedFindings: (scanId: string, opts?: ReadOptions) => request<FixedFindingsResponse>(`/scans/${encodeURIComponent(scanId)}/fixed`, opts),
   /** Diff one scan against another; pass (newer, older) so "new"/"fixed" read correctly. `available:false` means no diff could be computed. */

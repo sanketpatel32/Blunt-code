@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FolderOpen, HardDrive, Power, ScanSearch, ShieldCheck, SlidersHorizontal } from 'lucide-react';
-import { api, ApiError } from '../api';
+import { api, ApiError, type AppSettings } from '../api';
 import type { Notice } from '../lib/notice';
 import { message } from '../lib/notice';
 import { useLoad } from '../hooks/useLoad';
@@ -32,6 +32,16 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
   const [cleanOpen, setCleanOpen] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [opening, setOpening] = useState<DataFolder['kind'] | null>(null);
+  const [localAIEnabled, setLocalAIEnabled] = useState(false);
+  const [localAIEndpoint, setLocalAIEndpoint] = useState('');
+  const [localAIModel, setLocalAIModel] = useState('');
+
+  useEffect(() => {
+    if (!settings.data) return;
+    setLocalAIEnabled(settings.data.local_ai_enabled === true);
+    setLocalAIEndpoint(settings.data.local_ai_endpoint ?? '');
+    setLocalAIModel(settings.data.local_ai_model ?? '');
+  }, [settings.data]);
 
   async function cleanStorage() {
     setCleaning(true);
@@ -52,7 +62,7 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
     }
   }
 
-  async function save(input: { offline?: boolean; open_browser?: boolean; update_check?: boolean }) {
+  async function save(input: Partial<AppSettings>) {
     setSaving(true);
     try {
       await api.saveSettings(input);
@@ -187,6 +197,31 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
 
         <section>
           <h2><ShieldCheck className="settings-h2-icon" aria-hidden="true" />Privacy</h2>
+          <div className="setting local-ai-setting">
+            <div>
+              <h3>Local AI remediation</h3>
+              <p>Off by default. When enabled and explicitly requested on one finding, Blunt Code sends only the rule, title, and a redacted excerpt of up to 20 lines before and after the finding to this loopback OpenAI-compatible endpoint. Secret findings are never sent; responses are read-only.</p>
+            </div>
+            {settings.data ? (
+              <form className="local-ai-form" onSubmit={(event) => { event.preventDefault(); void save({ local_ai_enabled: localAIEnabled, local_ai_endpoint: localAIEndpoint.trim(), local_ai_model: localAIModel.trim() }); }}>
+                <label>
+                  <span>Loopback endpoint</span>
+                  <input type="url" value={localAIEndpoint} onChange={(event) => setLocalAIEndpoint(event.target.value)} placeholder="http://127.0.0.1:11434/v1/chat/completions" disabled={saving} />
+                </label>
+                <label>
+                  <span>Model</span>
+                  <input type="text" value={localAIModel} onChange={(event) => setLocalAIModel(event.target.value)} placeholder="local-model" disabled={saving} />
+                </label>
+                <label className="local-ai-enable">
+                  <input type="checkbox" checked={localAIEnabled} onChange={(event) => setLocalAIEnabled(event.target.checked)} disabled={saving} />
+                  <span>Enable local AI requests</span>
+                </label>
+                <Button type="submit" variant="outline" size="sm" disabled={saving}>{saving ? 'Saving...' : 'Save local AI settings'}</Button>
+              </form>
+            ) : (
+              <span className="muted" role="status">{settings.loading ? 'Loading…' : 'Unavailable'}</span>
+            )}
+          </div>
           <Setting
             label="Telemetry"
             description="Blunt Code does not send usage analytics or repository data to a cloud service. Bundled analyzers run with their own telemetry and version checks disabled."
