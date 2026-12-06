@@ -5974,17 +5974,23 @@ a.stat-tile:hover { border-color: var(--color-rule-strong); }
 .root-missing-copy h2 { margin: 0; font: 600 var(--text-base) var(--font-display); color: var(--color-ink); }
 .root-missing-copy p { margin: 2px 0 0; color: var(--color-ink-soft); font-size: var(--text-sm); overflow-wrap: anywhere; }
 
-/* G2 local AI: settings form and read-only finding suggestion. */
+/* G2/G3 AI remediation: settings forms, exact cloud payload review, and read-only finding suggestions. */
 .local-ai-form { display: grid; gap: var(--space-xs); width: min(100%, 28rem); }
 .local-ai-form label { display: grid; gap: var(--space-3xs); color: var(--color-ink-soft); font-size: var(--text-xs); font-weight: 600; }
-.local-ai-form input[type='url'], .local-ai-form input[type='text'] { min-height: 2.25rem; padding: 0 var(--space-sm); border: var(--rule) solid var(--color-field-edge); border-radius: var(--radius-button); background: var(--color-surface); color: var(--color-ink); }
-.local-ai-form input[type='url']:focus, .local-ai-form input[type='text']:focus { outline: var(--rule-focus) solid var(--color-focus); outline-offset: 2px; }
+.local-ai-form input[type='url'], .local-ai-form input[type='text'], .local-ai-form input[type='password'], .local-ai-form select { min-height: 2.25rem; padding: 0 var(--space-sm); border: var(--rule) solid var(--color-field-edge); border-radius: var(--radius-button); background: var(--color-surface); color: var(--color-ink); }
+.local-ai-form input[type='url']:focus, .local-ai-form input[type='text']:focus, .local-ai-form input[type='password']:focus, .local-ai-form select:focus { outline: var(--rule-focus) solid var(--color-focus); outline-offset: 2px; }
 .local-ai-form .local-ai-enable { display: flex; align-items: center; gap: var(--space-xs); color: var(--color-ink); }
 .local-ai-form .local-ai-enable input { flex: none; }
 .local-ai-form .button { justify-self: start; }
+.cloud-ai-actions { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
 .local-ai-panel { display: grid; gap: var(--space-xs); padding: var(--space-xs) var(--space-sm); border: var(--rule) solid var(--color-rule-faint); border-radius: var(--radius-xs); background: var(--color-surface-muted); }
 .local-ai-panel p { margin: var(--space-3xs) 0 0; line-height: 1.45; }
 .local-ai-panel > .button { justify-self: start; }
+.cloud-ai-preview { display: grid; gap: var(--space-2xs); }
+.cloud-ai-preview pre { margin: 0; max-height: 16rem; overflow: auto; padding: var(--space-xs) var(--space-sm); border: var(--rule) solid var(--color-rule-faint); border-radius: var(--radius-xs); background: var(--color-surface); font-size: var(--text-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cloud-ai-hash { overflow-wrap: anywhere; font-size: var(--text-xs); color: var(--color-ink-soft); }
+.cloud-ai-confirm { display: flex; align-items: flex-start; gap: var(--space-xs); line-height: 1.4; }
+.cloud-ai-confirm input { flex: none; margin-top: 0.2rem; }
 .local-ai-error { color: var(--color-danger, #b42318); }
 .local-ai-result { display: grid; gap: var(--space-2xs); }
 .local-ai-result-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); color: var(--color-ink-soft); }

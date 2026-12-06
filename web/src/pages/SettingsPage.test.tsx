@@ -18,7 +18,7 @@ function json(body: unknown, status = 200) {
 
 /** Settings fetch stub with a data directory and a switchable open-folder responder. */
 function settingsMock(respond: () => Response | Promise<Response> = () => new Response(null, { status: 204 })) {
-  return vi.fn((input: string) => {
+  return vi.fn((input: string, _init?: RequestInit) => {
     if (input.endsWith('/meta')) return Promise.resolve(json({ data_directory: 'C:\\Users\\you\\BluntCode' }));
     if (input.endsWith('/settings')) return Promise.resolve(json({ offline: false, open_browser: true }));
     if (input.endsWith('/system/open-folder')) return Promise.resolve(respond());
@@ -187,5 +187,33 @@ describe('SettingsPage local AI', () => {
         local_ai_model: 'local-fake',
       }),
     }));
+  });
+});
+
+
+describe('SettingsPage cloud AI', () => {
+  it('stores the provider key only through the vault endpoint and saves settings without it', async () => {
+    const fetchMock = settingsMock();
+    const { host, notify } = await renderPage(fetchMock);
+    const type = async (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+      await act(async () => {
+        setter.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    const form = host.querySelectorAll<HTMLFormElement>('.local-ai-form')[1]!;
+    await type(form.querySelector<HTMLInputElement>('input[type="url"]')!, 'https://api.openai.com/v1/chat/completions');
+    await type(form.querySelector<HTMLInputElement>('input[type="text"]')!, 'gpt-test');
+    await type(form.querySelector<HTMLInputElement>('input[type="password"]')!, 'sk-test-secret');
+    await act(async () => { form.querySelector<HTMLInputElement>('.local-ai-enable input[type="checkbox"]')!.click(); });
+    await act(async () => { button(host, 'Save cloud AI settings')!.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/cloud-ai/credentials/openai-compatible', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ key: 'sk-test-secret' }) }));
+    const settingsCall = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/settings') && (init as RequestInit | undefined)?.method === 'PATCH');
+    expect(settingsCall).toBeTruthy();
+    const body = JSON.parse(String((settingsCall![1] as RequestInit).body));
+    expect(body).toEqual({ cloud_ai_enabled: true, cloud_ai_provider: 'openai-compatible', cloud_ai_endpoint: 'https://api.openai.com/v1/chat/completions', cloud_ai_model: 'gpt-test' });
+    expect(JSON.stringify(body)).not.toContain('sk-test-secret');
+    expect(notify).toHaveBeenCalledWith({ kind: 'success', text: 'Cloud AI settings and encrypted key saved.' });
   });
 });
