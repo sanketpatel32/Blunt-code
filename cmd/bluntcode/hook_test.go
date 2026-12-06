@@ -143,6 +143,33 @@ func TestHookInstallPreservesForeignHook(t *testing.T) {
 	}
 }
 
+
+func TestHookInstallForceOverwritesForeignHook(t *testing.T) {
+	repo := hookTestRepo(t, "")
+	hookPath := filepath.Join(repo, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh
+echo foreign
+"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runHook([]string{"install", "--force", repo}, &stdout, &stderr); code != 0 {
+		t.Fatalf("force install exit = %d
+stdout:
+%s
+stderr:
+%s", code, stdout.String(), stderr.String())
+	}
+	content, err := os.ReadFile(hookPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(content, []byte(hookMarker)) || bytes.Contains(content, []byte("echo foreign")) {
+		t.Fatalf("force install did not replace the foreign hook with an owned hook:
+%s", content)
+	}
+}
+
 func TestHookInstallUsesHooksPathQuotesExecutableAndUninstallsOwnedOnly(t *testing.T) {
 	repo := hookTestRepo(t, "")
 	cliDiffGit(t, repo, "config", "core.hooksPath", "custom-hooks")
