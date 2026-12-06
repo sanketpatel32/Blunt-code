@@ -347,12 +347,6 @@ func applyScanRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr i
 	if err != nil {
 		return scanConfig{}, err
 	}
-	if repoCfg == nil {
-		// A missing config keeps the pre-D5 command behavior byte-for-byte:
-		// in particular the CLI's standard default does not suddenly become
-		// the workspace default merely because resolution machinery exists.
-		return cfg, nil
-	}
 	overrides := repoconfig.ScanOverrides{
 		Profile: cfg.profile, ProfileSet: cfg.profileSet,
 		Gate: cfg.gate, FailOnSet: cfg.failOnSet,

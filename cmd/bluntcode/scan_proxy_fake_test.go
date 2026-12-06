@@ -481,6 +481,39 @@ func TestProxiedDiffScanResolvesRepoConfig(t *testing.T) {
 	}
 }
 
+func TestProxiedDiffScanUsesWorkspaceProfileWithoutRepoConfig(t *testing.T) {
+	cases := []struct {
+		name        string
+		extraArgs   []string
+		wantProfile string
+	}{
+		{"workspace default applies", nil, analyzers.ProfileDeep},
+		{"cli profile wins", []string{"--profile", "quick"}, analyzers.ProfileQuick},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			root := t.TempDir()
+			fake := &proxyFake{kind: "diff", profile: item.wantProfile, defaultProfile: analyzers.ProfileDeep, state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+			pointProxyAt(t, newProxyFakeServer(t, fake))
+			cfg := parseProxyDiffConfig(t, root, item.extraArgs...)
+			var stdout, stderr bytes.Buffer
+			code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+			if !handled || code != 0 {
+				t.Fatalf("run=(%d,%v), want proxy success; stdout=%q stderr=%q", code, handled, stdout.String(), stderr.String())
+			}
+			if fake.scanPostCount() != 1 {
+				t.Fatalf("diff scan posts=%d, want 1", fake.scanPostCount())
+			}
+			fake.mu.Lock()
+			body := fake.scanPosts[0]
+			fake.mu.Unlock()
+			if want := `"profile":"` + item.wantProfile + `"`; !strings.Contains(body, want) {
+				t.Fatalf("diff scan request missing %s: %s", want, body)
+			}
+		})
+	}
+}
+
 func TestProxiedDiffScanRepoSchemaErrorExitsTwo(t *testing.T) {
 	root := t.TempDir()
 	writeScanRepoConfig(t, root, "version: 1\ngate: { max_findings: 0 }\n")
