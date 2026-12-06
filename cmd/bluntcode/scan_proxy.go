@@ -298,45 +298,53 @@ func runRemoteScan(cfg scanConfig, stdout, stderr io.Writer) (int, bool) {
 // injected, keeping signal-driven Ctrl+C behavior testable without sending a
 // real signal to the test process. A nil channel uses os/signal as usual.
 func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, interrupts <-chan os.Signal) (int, bool) {
+	result, handled, _ := runRemoteScanDetailedWithInterrupts(cfg, stdout, stderr, interrupts)
+	return result.code, handled
+}
+
+// runRemoteScanDetailedWithInterrupts is the hook-aware form of the proxy
+// runner. It returns the effective config after repo-config resolution so
+// hooks can apply their on_timeout policy to the exact settings that ran.
+func runRemoteScanDetailedWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, interrupts <-chan os.Signal) (scanRunResult, bool, scanConfig) {
 	if unsupported := remoteUnsupported(cfg); len(unsupported) > 0 {
 		fmt.Fprintf(stderr, "bluntcode scan: the app is already running and holds the data directory; remote scans cannot honor %s — close the app or drop those flags\n", strings.Join(unsupported, ", "))
-		return 3, true
+		return scanRunResult{code: 3}, true, cfg
 	}
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	defer rootCancel()
 	client, ok := remoteClientFor(rootCtx)
 	if !ok {
-		return 0, false
+		return scanRunResult{}, false, cfg
 	}
 	root, err := workspace.NormalizeRoot(cfg.path)
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode scan: %v\n", err)
-		return 2, true
+		return scanRunResult{code: 2}, true, cfg
 	}
 	var work remoteWorkspace
 	workspaceBody, _ := json.Marshal(map[string]string{"root_path": root})
 	status, data, err := client.request(rootCtx, http.MethodPost, "api/v1/workspaces", string(workspaceBody))
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode scan: could not reach the running app: %v\n", err)
-		return 3, true
+		return scanRunResult{code: 3}, true, cfg
 	}
 	if status != http.StatusOK && status != http.StatusCreated {
 		fmt.Fprintf(stderr, "bluntcode scan: the running app refused the workspace: %s\n", apiErrorMessage(data, status))
-		return 3, true
+		return scanRunResult{code: 3}, true, cfg
 	}
 	if err := json.Unmarshal(data, &work); err != nil || work.ID == "" {
 		fmt.Fprintf(stderr, "bluntcode scan: the running app returned an unreadable workspace reply\n")
-		return 3, true
+		return scanRunResult{code: 3}, true, cfg
 	}
-	cfg, err = applyScanRepoConfig(cfg, work.RootPath, work.DefaultProfile, stderr)
+	cfg, err = applyScanEntryRepoConfig(cfg, work.RootPath, work.DefaultProfile, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode scan: %v\n", err)
 		fmt.Fprintln(stderr, scanUsage)
-		return 2, true
+		return scanRunResult{code: 2}, true, cfg
 	}
 	if unsupported := remoteUnsupported(cfg); len(unsupported) > 0 {
 		fmt.Fprintf(stderr, "bluntcode scan: the app is already running and holds the data directory; remote scans cannot honor %s — close the app or drop those flags\n", strings.Join(unsupported, ", "))
-		return 3, true
+		return scanRunResult{code: 3}, true, cfg
 	}
 	if !cfg.quiet {
 		fmt.Fprintf(stderr, "bluntcode scan: scanning via the running app at %s\n", client.base)
@@ -344,7 +352,7 @@ func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, inter
 	scanBody := `{"profile":` + jsonString(cfg.profile)
 	startPath := "api/v1/workspaces/" + work.ID + "/scans"
 	if cfg.diff != "" {
-		scanBody = `{"base":` + jsonString(cfg.diff) + `,"head":` + jsonString(cfg.head) + `,"merge_base":true,"profile":` + jsonString(cfg.profile)
+		scanBody = `{"base":` + jsonString(cfg.diff) + `,"head":` + jsonString(cfg.head) + `,"merge_base":` + fmt.Sprintf("%t", !cfg.diffNoMergeBase) + `,"profile":` + jsonString(cfg.profile)
 		gate := cliDiffGate(cfg)
 		if !gate.FailOn.Empty() {
 			scanBody += `,"fail_on":` + jsonString(gate.FailOn.Label)
@@ -372,12 +380,12 @@ func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, inter
 	switch {
 	case err != nil:
 		fmt.Fprintf(stderr, "bluntcode scan: could not start scan via the running app: %v\n", err)
-		return 3, true
+		return scanRunResult{code: 3}, true, cfg
 	case status == http.StatusOK || status == http.StatusCreated || status == http.StatusAccepted:
 		var started remoteScan
 		if json.Unmarshal(data, &started) != nil || started.ID == "" {
 			fmt.Fprintf(stderr, "bluntcode scan: the running app returned an unreadable scan reply\n")
-			return 3, true
+			return scanRunResult{code: 3}, true, cfg
 		}
 		scanID = started.ID
 	case status == http.StatusConflict && apiErrorCode(data) == "SCAN_ALREADY_ACTIVE":
@@ -391,7 +399,7 @@ func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, inter
 		}
 		if !attachable {
 			fmt.Fprintln(stderr, "bluntcode scan: another scan is running")
-			return 3, true
+			return scanRunResult{code: 3}, true, cfg
 		}
 		attached = true
 		if !cfg.quiet {
@@ -399,9 +407,10 @@ func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, inter
 		}
 	default:
 		fmt.Fprintf(stderr, "bluntcode scan: could not start scan via the running app: %s\n", apiErrorMessage(data, status))
-		return 3, true
+		return scanRunResult{code: 3}, true, cfg
 	}
-	return finishRemoteScan(rootCtx, client, cfg, work, scanID, attached, interrupts, stdout, stderr)
+	result, handled := finishRemoteScan(rootCtx, client, cfg, work, scanID, attached, interrupts, stdout, stderr)
+	return result, handled, cfg
 }
 
 // finishRemoteScan waits for the remote scan to reach a terminal state —
@@ -409,7 +418,7 @@ func runRemoteScanWithInterrupts(cfg scanConfig, stdout, stderr io.Writer, inter
 // invocation started keeps the local cancel contract: timeout or the first
 // Ctrl+C asks the server to cancel, and a second Ctrl+C exits 130. A scan it
 // only attached to is never cancelled here; Ctrl+C detaches instead.
-func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig, work remoteWorkspace, scanID string, attached bool, interruptOverride <-chan os.Signal, stdout, stderr io.Writer) (int, bool) {
+func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig, work remoteWorkspace, scanID string, attached bool, interruptOverride <-chan os.Signal, stdout, stderr io.Writer) (scanRunResult, bool) {
 	eventsCtx, stopEvents := context.WithCancel(ctx)
 	defer stopEvents()
 	if !cfg.quiet {
@@ -443,7 +452,7 @@ func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 				if !cfg.quiet {
 					fmt.Fprintf(stderr, "timeout after %s: detaching from scan; the scan keeps running in the app\n", cfg.timeout)
 				}
-				return 3, true
+				return scanRunResult{code: 3, timedOut: true}, true
 			}
 			cancelRemoteScan(client, scanID)
 			grace.Reset(scanCancelGrace)
@@ -454,16 +463,17 @@ func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 				scan.State = "timeout"
 				scan.ErrorSummary = "scan never reached a terminal state after cancellation"
 			}
-			return reportRemoteScan(ctx, client, cfg, work, scan, timedOut, stdout, stderr)
+			code, handled := reportRemoteScan(ctx, client, cfg, work, scan, timedOut, stdout, stderr)
+			return scanRunResult{code: code, timedOut: timedOut}, handled
 		case <-interrupt:
 			if attached {
 				if !cfg.quiet {
 					fmt.Fprintln(stderr, "interrupt received: detaching from scan; the scan keeps running in the app")
 				}
-				return 130, true
+				return scanRunResult{code: 130}, true
 			}
 			if interrupted {
-				return 130, true
+				return scanRunResult{code: 130}, true
 			}
 			interrupted = true
 			cancelRemoteScan(client, scanID)
@@ -475,7 +485,8 @@ func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 			if !terminalScanState(scan.State) {
 				continue
 			}
-			return reportRemoteScan(ctx, client, cfg, work, scan, timedOut, stdout, stderr)
+			code, handled := reportRemoteScan(ctx, client, cfg, work, scan, timedOut, stdout, stderr)
+			return scanRunResult{code: code, timedOut: timedOut}, handled
 		}
 	}
 }

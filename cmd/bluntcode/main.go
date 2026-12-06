@@ -53,6 +53,9 @@ func main() {
 		case "scan":
 			runScan(os.Args[2:])
 			return
+		case "hook", "hooks":
+			os.Exit(runHook(os.Args[2:], os.Stdout, os.Stderr))
+			return
 		case "prune":
 			runPrune(os.Args[2:])
 			return
@@ -562,6 +565,7 @@ func printHelp(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "  bluntcode [path] [--no-browser] [--port N]   start the web app (default command)")
 	fmt.Fprintln(w, "  "+scanUsage)
+	fmt.Fprintln(w, "  "+hookInstallUsage)
 	fmt.Fprintln(w, "  "+pruneUsage)
 	fmt.Fprintln(w, "  "+doctorUsage)
 	fmt.Fprintln(w, "  "+configUsage)

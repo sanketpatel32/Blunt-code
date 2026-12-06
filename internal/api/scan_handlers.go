@@ -299,12 +299,16 @@ func (s *Server) startDiffScan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Could not load exclusion rules.")
 		return
 	}
+	diffSource := "local"
+	if head == gitx.SourceIndex && !useMergeBase {
+		diffSource = "hook"
+	}
 	scan, err := s.scans.StartDiff(r.Context(), work, scans.DiffRequest{
 		Repo:         work.RootPath,
 		Base:         base,
 		Head:         head,
 		UseMergeBase: useMergeBase,
-		DiffSource:   "local",
+		DiffSource:   diffSource,
 		Profile:      input.Profile,
 		IgnoreRules:  patterns,
 		Gate:         gate,

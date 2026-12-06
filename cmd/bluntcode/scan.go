@@ -116,6 +116,13 @@ type scanConfig struct {
 	// worktree; merge-base behavior is fixed on for CLI diff scans.
 	diff string
 	head string
+	// diffNoMergeBase is set only by hook execution; the documented scan CLI
+	// always uses merge-base mode for --diff.
+	diffNoMergeBase bool
+	// hookPreCommit selects the hooks.pre_commit repo-config layer rather
+	// than the general scan layer, and hookOnTimeout carries its timeout policy.
+	hookPreCommit bool
+	hookOnTimeout string
 	// gate is the CI fail-gate assembled from --fail-on and --max-findings;
 	// the zero value keeps the historical gate-free exit codes. failOnSet
 	// preserves the explicit empty --fail-on form the flag historically
@@ -614,6 +621,7 @@ func runScanCommand(args []string, stdout, stderr io.Writer) int {
 type scanRunResult struct {
 	code          int
 	interruptSeen bool
+	timedOut      bool
 	// exitNow means a second Ctrl+C arrived: return 130 immediately, without
 	// printing a summary.
 	exitNow bool
@@ -627,19 +635,24 @@ type scanRunResult struct {
 // can keep watching after a failed scan.
 func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline scans.Baseline, stdout, stderr io.Writer, interrupts <-chan os.Signal) scanRunResult {
 	ctx := context.Background()
+	timedOut := false
 	var scan core.Scan
 	var err error
 	if cfg.diff != "" {
+		diffSource := "local"
+		if cfg.hookPreCommit {
+			diffSource = "hook"
+		}
 		scan, err = app.scans.StartDiff(ctx, work, scans.DiffRequest{
-			Repo: work.RootPath, Base: cfg.diff, Head: cfg.head, UseMergeBase: true,
-			DiffSource: "local", Profile: cfg.profile, IgnoreRules: userExcludePatterns(ctx, app.db, work.ID), Gate: cliDiffGate(cfg),
+			Repo: work.RootPath, Base: cfg.diff, Head: cfg.head, UseMergeBase: !cfg.diffNoMergeBase,
+			DiffSource: diffSource, Profile: cfg.profile, IgnoreRules: userExcludePatterns(ctx, app.db, work.ID), Gate: cliDiffGate(cfg),
 		})
 	} else {
 		scan, err = app.scans.DiscoverAndStartWithOptions(ctx, work, cfg.profile, userExcludePatterns(ctx, app.db, work.ID), scans.ScanOptions{Jobs: cfg.jobs, Incremental: cfg.incremental, TargetURL: cfg.target})
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode scan: could not start scan: %v\n", err)
-		return scanRunResult{code: 3}
+		return scanRunResult{code: 3, timedOut: timedOut}
 	}
 	if !cfg.quiet {
 		fmt.Fprintf(stderr, "scanning %s (profile %s, timeout %s)\n", work.RootPath, cfg.profile, cfg.timeout)
@@ -667,16 +680,17 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		pollEvery:    scanStatePollInterval,
 		cancelGrace:  scanCancelGrace,
 	})
+	timedOut = outcome.timedOut
 	if outcome.exitNow {
 		// Second Ctrl+C: exit immediately. The deferred unsubscribe above (and
 		// the caller's release) still run, cancelling analyzers and closing
 		// the database cleanly on the way out.
-		return scanRunResult{code: 130, exitNow: true}
+		return scanRunResult{code: 130, exitNow: true, timedOut: timedOut}
 	}
 	summary, err := buildScanSummary(ctx, app.db, work, scan.ID, outcome.timedOut)
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode scan: could not load scan result: %v\n", err)
-		return scanRunResult{code: 3}
+		return scanRunResult{code: 3, timedOut: timedOut}
 	}
 	summary.state = outcome.finalState
 	// Document formats share one report model; --save-baseline needs the same
@@ -687,7 +701,7 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		built, err := buildScanReportModel(ctx, app.db, work, summary)
 		if err != nil {
 			fmt.Fprintf(stderr, "bluntcode scan: could not load report: %v\n", err)
-			return scanRunResult{code: 3}
+			return scanRunResult{code: 3, timedOut: timedOut}
 		}
 		model = built
 	}
@@ -730,18 +744,18 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		if cfg.output != "" {
 			if err := reports.WriteBytesAtomic(cfg.output, document, 0o600); err != nil {
 				fmt.Fprintf(stderr, "bluntcode scan: could not write %s: %v\n", cfg.output, err)
-				return scanRunResult{code: 3}
+				return scanRunResult{code: 3, timedOut: timedOut}
 			}
 			fmt.Fprintf(stderr, "report written to %s\n", cfg.output)
 		} else if _, err := stdout.Write(document); err != nil {
 			fmt.Fprintf(stderr, "bluntcode scan: could not write report: %v\n", err)
-			return scanRunResult{code: 3}
+			return scanRunResult{code: 3, timedOut: timedOut}
 		}
 	}
 	if cfg.saveBaseline != "" && summary.state == "completed" {
 		if err := reports.WriteBytesAtomic(cfg.saveBaseline, reports.SARIFBytes(model), 0o600); err != nil {
 			fmt.Fprintf(stderr, "bluntcode scan: could not write baseline %s: %v\n", cfg.saveBaseline, err)
-			return scanRunResult{code: 3}
+			return scanRunResult{code: 3, timedOut: timedOut}
 		}
 		fmt.Fprintf(stderr, "baseline written to %s\n", cfg.saveBaseline)
 	}
@@ -753,13 +767,13 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 	case !documentFormats && cfg.json:
 		if err := writeScanJSON(stdout, summary); err != nil {
 			fmt.Fprintf(stderr, "bluntcode scan: could not write summary: %v\n", err)
-			return scanRunResult{code: 3}
+			return scanRunResult{code: 3, timedOut: timedOut}
 		}
 	case !documentFormats || cfg.output != "":
 		writeScanHuman(stdout, summary)
 	}
 	if outcome.interruptSeen {
-		return scanRunResult{code: 130, interruptSeen: true}
+		return scanRunResult{code: 130, interruptSeen: true, timedOut: timedOut}
 	}
 	code := scanExitCode(summary.state, summary.timedOut)
 	if summary.diffScan && summary.diffVerdict == "incomplete" {
@@ -796,10 +810,10 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 	if code == 0 && effectiveGate.Enabled() {
 		if gate := scans.EvaluateGate(gatedFindings, effectiveGate); gate.Failed {
 			fmt.Fprintln(stderr, gate.FailureMessage())
-			return scanRunResult{code: 1}
+			return scanRunResult{code: 1, timedOut: timedOut}
 		}
 	}
-	return scanRunResult{code: code}
+	return scanRunResult{code: code, timedOut: timedOut}
 }
 
 func cliDiffGate(cfg scanConfig) scans.GateConfig {
