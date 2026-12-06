@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -245,6 +246,51 @@ func unbornHEAD(ctx context.Context, repo string) bool {
 	}
 	result, err := runGit(ctx, repo, 1<<20, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	return err == nil && result.ExitCode == 1
+}
+
+// WorktreeRoot resolves the repository worktree root containing start.
+func WorktreeRoot(ctx context.Context, start string) (string, error) {
+	root, err := worktreeRoot(ctx, start)
+	return root, redactDiagnostic(err)
+}
+
+func worktreeRoot(ctx context.Context, start string) (string, error) {
+	out, err := runGitChecked(ctx, start, 1<<20, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	return cleanGitOutputPath(start, strings.TrimSpace(string(out)))
+}
+
+// GitPath resolves one git path (for example hooks) exactly as
+// `git rev-parse --git-path` does, including core.hooksPath and worktree
+// layouts. Relative output is interpreted from the repository working directory
+// because every gitx call uses -C before running git.
+func GitPath(ctx context.Context, repo, name string) (string, error) {
+	path, err := gitPath(ctx, repo, name)
+	return path, redactDiagnostic(err)
+}
+
+func gitPath(ctx context.Context, repo, name string) (string, error) {
+	if strings.TrimSpace(name) == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\\") {
+		return "", fmt.Errorf("git path name is invalid")
+	}
+	out, err := runGitChecked(ctx, repo, 1<<20, "rev-parse", "--git-path", name)
+	if err != nil {
+		return "", err
+	}
+	return cleanGitOutputPath(repo, strings.TrimSpace(string(out)))
+}
+
+func cleanGitOutputPath(base, value string) (string, error) {
+	if value == "" {
+		return "", fmt.Errorf("git returned an empty path")
+	}
+	clean := filepath.Clean(filepath.FromSlash(value))
+	if !filepath.IsAbs(clean) {
+		clean = filepath.Join(base, clean)
+	}
+	return filepath.Clean(clean), nil
 }
 
 // MergeBase returns the best common ancestor of two revisions. The special
