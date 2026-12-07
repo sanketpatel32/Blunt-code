@@ -59,7 +59,7 @@ func (c *githubClient) ListOpenPRs(ctx context.Context, repo RepoRef) ([]PR, int
 	omitted := 0
 	for nextURL != "" {
 		var page []githubPR
-		header, err := c.api.getJSON(ctx, "list pull requests", nextURL, &page)
+		header, err := c.api.getJSONCached(ctx, "list pull requests", nextURL, &page)
 		if err != nil {
 			return nil, 0, err
 		}

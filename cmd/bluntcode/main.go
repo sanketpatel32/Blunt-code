@@ -211,10 +211,21 @@ func runServer(args []string) {
 	// body can't hold a connection (and its DB slot) forever. WriteTimeout is
 	// deliberately unset: scan progress streams over SSE with no deadline.
 	httpServer := &http.Server{Handler: root, ReadTimeout: 30 * time.Second, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	// Auto-poll (A1) runs only while the app is open. Shutdown stops it
+	// before scans so it cannot queue a scan into a closing service.
+	watchCtx, stopWatch := context.WithCancel(context.Background())
+	defer stopWatch()
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		server.RunPRWatch(watchCtx, time.Minute)
+	}()
 	var shutdownOnce sync.Once
 	shutdown := func() {
 		shutdownOnce.Do(func() {
 			app.logger.Info("shutdown requested")
+			stopWatch()
+			<-watchDone
 			stopScans(app.scans, app.logger)
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()

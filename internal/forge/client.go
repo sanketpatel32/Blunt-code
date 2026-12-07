@@ -3,7 +3,9 @@ package forge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"bluntcode/internal/redact"
@@ -56,6 +59,44 @@ type ClientConfig struct {
 	Credential Credential
 	HTTPClient *http.Client
 	UserAgent  string
+	// ETags, when set, revalidates GitHub pull request list pages with
+	// If-None-Match; a 304 reuses the cached page.
+	ETags *ETagCache
+}
+
+// maxETagEntries bounds the in-memory cache. ponytail: a full cache is
+// cleared wholesale; switch to LRU if many repos are polled at once.
+const maxETagEntries = 256
+
+// ETagCache keeps validated response pages in memory only, keyed by
+// credential fingerprint and the exact request URL (repository and query).
+type ETagCache struct {
+	mu      sync.Mutex
+	entries map[string]etagEntry
+}
+
+type etagEntry struct {
+	etag   string
+	body   []byte
+	header http.Header
+}
+
+func NewETagCache() *ETagCache { return &ETagCache{entries: map[string]etagEntry{}} }
+
+func (c *ETagCache) get(key string) (etagEntry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[key]
+	return entry, ok
+}
+
+func (c *ETagCache) put(key string, entry etagEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.entries[key]; !ok && len(c.entries) >= maxETagEntries {
+		clear(c.entries)
+	}
+	c.entries[key] = entry
 }
 
 // Error is a redacted forge transport or protocol error. Message never
@@ -104,6 +145,10 @@ type apiClient struct {
 	http       *http.Client
 	userAgent  string
 	secrets    []string
+	etags      *ETagCache
+	// credentialKey fingerprints the credential for ETag cache keys, so a
+	// cached page is reused only by the credential that fetched it.
+	credentialKey string
 }
 
 func newAPIClient(host Host, cfg ClientConfig) (*apiClient, error) {
@@ -141,8 +186,11 @@ func newAPIClient(host Host, cfg ClientConfig) (*apiClient, error) {
 		credential: cfg.Credential,
 		http:       &hc,
 		userAgent:  userAgent,
+		etags:      cfg.ETags,
 	}
 	client.secrets = credentialSecrets(cfg.Credential)
+	sum := sha256.Sum256([]byte(strconv.Itoa(int(cfg.Credential.Kind)) + "\x00" + cfg.Credential.Username + "\x00" + cfg.Credential.Token))
+	client.credentialKey = hex.EncodeToString(sum[:])
 	return client, nil
 }
 
@@ -221,7 +269,13 @@ func (c *apiClient) validateAPIURL(raw string) error {
 // returned to the caller with the server-supplied duration rather than being
 // retried early. All waiting is bound by the caller's context.
 func (c *apiClient) getJSON(ctx context.Context, op, rawURL string, out any) (http.Header, error) {
-	return c.doJSON(ctx, op, http.MethodGet, rawURL, nil, out)
+	return c.doJSON(ctx, op, http.MethodGet, rawURL, nil, out, false)
+}
+
+// getJSONCached is getJSON revalidated through the client's ETag cache, if
+// it has one.
+func (c *apiClient) getJSONCached(ctx context.Context, op, rawURL string, out any) (http.Header, error) {
+	return c.doJSON(ctx, op, http.MethodGet, rawURL, nil, out, c.etags != nil)
 }
 
 // sendJSON performs one write. Writes are never retried, not even after a
@@ -232,13 +286,20 @@ func (c *apiClient) sendJSON(ctx context.Context, op, method, rawURL string, in,
 	if err != nil {
 		return c.newError(op, 0, 0, ErrProtocol, err.Error())
 	}
-	_, err = c.doJSON(ctx, op, method, rawURL, body, out)
+	_, err = c.doJSON(ctx, op, method, rawURL, body, out, false)
 	return err
 }
 
-func (c *apiClient) doJSON(ctx context.Context, op, method, rawURL string, payload []byte, out any) (http.Header, error) {
+func (c *apiClient) doJSON(ctx context.Context, op, method, rawURL string, payload []byte, out any, cached bool) (http.Header, error) {
 	if err := c.validateAPIURL(rawURL); err != nil {
 		return nil, c.newError(op, 0, 0, ErrProtocol, err.Error())
+	}
+	cacheKey := ""
+	var hit etagEntry
+	hasHit := false
+	if cached {
+		cacheKey = c.credentialKey + "\x00" + rawURL
+		hit, hasHit = c.etags.get(cacheKey)
 	}
 
 	attempts := 2
@@ -263,6 +324,9 @@ func (c *apiClient) doJSON(ctx context.Context, op, method, rawURL string, paylo
 			req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
 		}
 		c.setAuth(req)
+		if hasHit {
+			req.Header.Set("If-None-Match", hit.etag)
+		}
 
 		response, err := c.http.Do(req)
 		if err != nil {
@@ -280,7 +344,11 @@ func (c *apiClient) doJSON(ctx context.Context, op, method, rawURL string, paylo
 			return nil, c.newError(op, response.StatusCode, 0, ErrProtocol, "response body exceeds the forge size cap")
 		}
 
-		if response.StatusCode >= 200 && response.StatusCode < 300 {
+		header := response.Header.Clone()
+		if response.StatusCode == http.StatusNotModified && hasHit {
+			body, header = hit.body, hit.header.Clone()
+		}
+		if response.StatusCode >= 200 && response.StatusCode < 300 || response.StatusCode == http.StatusNotModified && hasHit {
 			if len(body) == 0 {
 				return nil, c.newError(op, response.StatusCode, 0, ErrProtocol, "empty JSON response body")
 			}
@@ -288,7 +356,10 @@ func (c *apiClient) doJSON(ctx context.Context, op, method, rawURL string, paylo
 				return nil, c.newError(op, response.StatusCode, 0, ErrProtocol,
 					fmt.Sprintf("invalid JSON response: %v: %s", err, c.bodySnippet(body)))
 			}
-			return response.Header.Clone(), nil
+			if etag := response.Header.Get("ETag"); cacheKey != "" && etag != "" && response.StatusCode != http.StatusNotModified {
+				c.etags.put(cacheKey, etagEntry{etag: etag, body: body, header: header.Clone()})
+			}
+			return header, nil
 		}
 
 		retryAfter, hasRetryAfter := parseRetryAfter(response.Header.Get("Retry-After"))
