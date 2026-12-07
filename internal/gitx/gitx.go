@@ -90,6 +90,9 @@ func CatFileBlob(ctx context.Context, repo, commit, relPath string, limit int64)
 }
 
 func gitArgs(repo string, args ...string) []string {
+	if repo != "" && bareGitDir(repo) {
+		return bareGitArgs(repo, args...)
+	}
 	argv := make([]string, 0, len(args)+7)
 	if repo != "" {
 		argv = append(argv, "-C", repo)
@@ -111,11 +114,15 @@ func runGitInDir(ctx context.Context, repo, dir string, outputLimit int, args ..
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
+	env := gitEnv(ctx)
+	if repo != "" && bareGitDir(repo) {
+		env = isolatedGitEnv(nil)
+	}
 	result, err := process.Run(timeoutCtx, process.Request{
 		Command:     "git",
 		Args:        gitArgs(repo, args...),
 		Dir:         dir,
-		Env:         gitEnv(ctx),
+		Env:         env,
 		OutputLimit: outputLimit,
 	})
 	if err != nil {

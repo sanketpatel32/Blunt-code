@@ -1,5 +1,5 @@
 import { authHeaders } from './session';
-import type { AnalyzerStatus, ScanPlan, CompareResult, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
+import type { AnalyzerStatus, ScanPlan, CompareResult, DiffSummary, PRList, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, PRCommentResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
 
 const PREFIX = '/api/v1';
 
@@ -68,8 +68,10 @@ export type CreatedWorkspace = Workspace & { existing: boolean };
 
 export type FindingNote = { id: string; text: string; createdAt: string };
 /** Persisted app settings. update_check is the opt-in for the automatic release check on load. */
-export type AppSettings = { offline: boolean; open_browser: boolean; update_check?: boolean; local_ai_enabled?: boolean; local_ai_endpoint?: string; local_ai_model?: string };
+export type AppSettings = { offline: boolean; open_browser: boolean; update_check?: boolean; local_ai_enabled?: boolean; local_ai_endpoint?: string; local_ai_model?: string; cloud_ai_enabled?: boolean; cloud_ai_provider?: string; cloud_ai_endpoint?: string; cloud_ai_model?: string; cloud_ai_key_configured?: boolean; cloud_ai_vault_available?: boolean };
 export type LocalAIResult = { text: string; inert: boolean };
+export type CloudAIPreview = { provider: string; endpoint: string; model: string; scan_profile: string; payload: string; payload_sha256: string; confirmation_sha256: string; inert: boolean };
+export type CloudAIResult = { text: string; model?: string; provider?: string; inert: boolean };
 
 export const api = {
   findingNotes: async (id: string, fingerprint: string, opts?: ReadOptions) => list<FindingNote>(await request<{ items: FindingNote[] }>(`/workspaces/${encodeURIComponent(id)}/notes/${encodeURIComponent(fingerprint)}`, opts)),
@@ -88,6 +90,8 @@ export const api = {
   }>('/meta'),
   settings: () => request<AppSettings>('/settings'),
   saveSettings: (input: Partial<AppSettings>) => request<AppSettings>('/settings', { method: 'PATCH', body: JSON.stringify(input) }),
+  saveCloudAICredential: (provider: string, key: string) => request<{ configured: boolean }>(`/cloud-ai/credentials/${encodeURIComponent(provider)}`, { method: 'PUT', body: JSON.stringify({ key }) }),
+  deleteCloudAICredential: (provider: string) => request<void>(`/cloud-ai/credentials/${encodeURIComponent(provider)}`, { method: 'DELETE' }),
   workspaces: async () => list<Workspace>(await request<Workspace[] | { workspaces?: Workspace[] }>('/workspaces')),
   integrations: async (workspaceId?: string, opts?: ReadOptions) => {
     const query = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
@@ -108,6 +112,10 @@ export const api = {
     return request<WorkspaceListPage>(`/workspaces?${q}`, opts);
   },
   workspace: (id: string, opts?: ReadOptions) => request<Workspace>(`/workspaces/${encodeURIComponent(id)}`, opts),
+  /** Open PRs of the workspace's origin, each with its newest scan and stale flag. `mine`/`review` need a credential identity. */
+  pullRequests: (id: string, filter?: 'mine' | 'review', opts?: ReadOptions) => request<PRList>(`/workspaces/${encodeURIComponent(id)}/pull-requests${filter ? `?filter=${filter}` : ''}`, opts),
+  /** Queue a PR scan from a number or canonical PR URL; an omitted profile lets the base commit's config decide. */
+  startPRScan: (id: string, pr: string, profile?: string) => request<Scan>(`/workspaces/${encodeURIComponent(id)}/pr-scans`, { method: 'POST', body: JSON.stringify({ pr, ...(profile ? { profile } : {}) }) }),
   selectFolder: () => request<{ cancelled: boolean; path?: string }>('/system/select-folder', { method: 'POST' }),
   createWorkspace: async (input: { root_path: string; name?: string }): Promise<CreatedWorkspace> => {
     const { data, status } = await requestWithStatus<Workspace>('/workspaces', { method: 'POST', body: JSON.stringify(input) });
@@ -183,7 +191,12 @@ export const api = {
   },
   findingPreview: (scanId: string, findingId: string, opts?: ReadOptions) => request<SourcePreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/preview`, opts),
   findingLocalAI: (scanId: string, findingId: string) => request<LocalAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/ai-remediation`, { method: 'POST' }),
+  cloudAIPreview: (scanId: string, findingId: string) => request<CloudAIPreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/preview`, { method: 'POST' }),
+  cloudAISend: (scanId: string, findingId: string, payloadSHA256: string, confirmationSHA256: string) => request<CloudAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/send`, { method: 'POST', body: JSON.stringify({ payload_sha256: payloadSHA256, confirmation_sha256: confirmationSHA256 }) }),
   report: (id: string, opts?: ReadOptions) => request<Report>(`/scans/${encodeURIComponent(id)}/report`, opts),
+  diffSummary: (id: string, opts?: ReadOptions) => request<DiffSummary>(`/scans/${encodeURIComponent(id)}/diff-summary`, opts),
+  /** Preview ({dry_run:true}) or post the PR summary comment; a post echoes the preview's body_sha256. */
+  prComment: (id: string, input: { dry_run?: boolean; body_sha256?: string; confirm_new?: boolean }) => request<PRCommentResult>(`/scans/${encodeURIComponent(id)}/pr-comment`, { method: 'POST', body: JSON.stringify(input) }),
   fixedFindings: (scanId: string, opts?: ReadOptions) => request<FixedFindingsResponse>(`/scans/${encodeURIComponent(scanId)}/fixed`, opts),
   /** Diff one scan against another; pass (newer, older) so "new"/"fixed" read correctly. `available:false` means no diff could be computed. */
   compareScans: (id: string, withId: string) => request<CompareResult>(`/scans/${encodeURIComponent(id)}/compare?with=${encodeURIComponent(withId)}`),

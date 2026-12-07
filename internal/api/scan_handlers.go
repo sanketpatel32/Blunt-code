@@ -488,6 +488,7 @@ func (s *Server) deleteScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cache.invalidate(scan.WorkspaceID)
+	s.cleanPRScanRefs(r.Context(), []string{id})
 	if err := reports.RemoveFiles(s.paths.ReportsDir, []string{orphanedReport}); err != nil {
 		s.log.Warn("delete scan: could not remove report file", "scan", id, "error", err)
 	}

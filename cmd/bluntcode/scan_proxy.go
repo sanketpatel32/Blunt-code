@@ -322,19 +322,9 @@ func runRemoteScanDetailedWithInterrupts(cfg scanConfig, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "bluntcode scan: %v\n", err)
 		return scanRunResult{code: 2}, true, cfg
 	}
-	var work remoteWorkspace
-	workspaceBody, _ := json.Marshal(map[string]string{"root_path": root})
-	status, data, err := client.request(rootCtx, http.MethodPost, "api/v1/workspaces", string(workspaceBody))
+	work, err := registerRemoteWorkspace(rootCtx, client, root)
 	if err != nil {
-		fmt.Fprintf(stderr, "bluntcode scan: could not reach the running app: %v\n", err)
-		return scanRunResult{code: 3}, true, cfg
-	}
-	if status != http.StatusOK && status != http.StatusCreated {
-		fmt.Fprintf(stderr, "bluntcode scan: the running app refused the workspace: %s\n", apiErrorMessage(data, status))
-		return scanRunResult{code: 3}, true, cfg
-	}
-	if err := json.Unmarshal(data, &work); err != nil || work.ID == "" {
-		fmt.Fprintf(stderr, "bluntcode scan: the running app returned an unreadable workspace reply\n")
+		fmt.Fprintf(stderr, "bluntcode scan: %v\n", err)
 		return scanRunResult{code: 3}, true, cfg
 	}
 	cfg, err = applyScanEntryRepoConfig(cfg, work.RootPath, work.DefaultProfile, stderr)
@@ -380,7 +370,7 @@ func runRemoteScanDetailedWithInterrupts(cfg scanConfig, stdout, stderr io.Write
 	}
 	var scanID string
 	attached := false
-	status, data, err = client.request(rootCtx, http.MethodPost, startPath, scanBody)
+	status, data, err := client.request(rootCtx, http.MethodPost, startPath, scanBody)
 	switch {
 	case err != nil:
 		fmt.Fprintf(stderr, "bluntcode scan: could not start scan via the running app: %v\n", err)
@@ -415,6 +405,24 @@ func runRemoteScanDetailedWithInterrupts(cfg scanConfig, stdout, stderr io.Write
 	}
 	result, handled := finishRemoteScan(rootCtx, client, cfg, work, scanID, attached, interrupts, stdout, stderr)
 	return result, handled, cfg
+}
+
+// registerRemoteWorkspace adds (or finds) root as a workspace in the running
+// app; the returned error text is ready to follow a "bluntcode <cmd>: " prefix.
+func registerRemoteWorkspace(ctx context.Context, client *remoteClient, root string) (remoteWorkspace, error) {
+	var work remoteWorkspace
+	body, _ := json.Marshal(map[string]string{"root_path": root})
+	status, data, err := client.request(ctx, http.MethodPost, "api/v1/workspaces", string(body))
+	if err != nil {
+		return work, fmt.Errorf("could not reach the running app: %v", err)
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		return work, fmt.Errorf("the running app refused the workspace: %s", apiErrorMessage(data, status))
+	}
+	if err := json.Unmarshal(data, &work); err != nil || work.ID == "" {
+		return work, fmt.Errorf("the running app returned an unreadable workspace reply")
+	}
+	return work, nil
 }
 
 // finishRemoteScan waits for the remote scan to reach a terminal state —
@@ -662,6 +670,9 @@ func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 	code := scanExitCode(summary.state, summary.timedOut)
 	if summary.diffScan && summary.diffVerdict == "incomplete" {
 		code = 3
+	}
+	if cfg.pr != "" {
+		return prVerdictExitCode(code, summary.diffVerdict, stderr), true
 	}
 	gated := findings
 	effectiveGate := cfg.gate

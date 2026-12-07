@@ -202,6 +202,34 @@ func (d *DB) latestScans(ctx context.Context, completedOnly bool, workspaceID st
 	return result, rows.Err()
 }
 
+// LatestDiffScansByKey returns the newest diff scan (any state) per diff_key
+// among keys in one workspace, keyed by diff_key. The PR inbox reads its
+// verdict column from it.
+func (d *DB) LatestDiffScansByKey(ctx context.Context, workspaceID string, keys []string) (map[string]core.Scan, error) {
+	result := make(map[string]core.Scan)
+	if len(keys) == 0 {
+		return result, nil
+	}
+	args := []any{workspaceID}
+	for _, key := range keys {
+		args = append(args, key)
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")
+	rows, err := d.SQL.QueryContext(ctx, `SELECT `+scanSelectColumns("")+` FROM scans WHERE id IN (SELECT id FROM (SELECT id,ROW_NUMBER() OVER (PARTITION BY diff_key ORDER BY started_at DESC,id DESC) AS recency FROM scans WHERE workspace_id=? AND kind='diff' AND diff_key IN (`+placeholders+`)) ranked WHERE recency=1)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s core.Scan
+		if err := hydrateScanRow(rows, &s); err != nil {
+			return nil, err
+		}
+		result[s.DiffKey] = s
+	}
+	return result, rows.Err()
+}
+
 func (d *DB) Scan(ctx context.Context, id string) (core.Scan, error) {
 	var s core.Scan
 	if err := hydrateScanRow(d.SQL.QueryRowContext(ctx, `SELECT `+scanSelectColumns("")+` FROM scans WHERE id=?`, id), &s); err != nil {
@@ -1167,6 +1195,33 @@ func ValidateTag(tag string) error {
 // scans keep the caller's configured/manual limit instead; diff_base rows are
 // never independent pruning candidates.
 const diffScansKeptPerDiffKey = 5
+
+// DiffScanIDsPrunedWithIncoming returns the diff scan IDs that will fall
+// outside the per-key retention window once incomingScanID (already persisted
+// with its final started_at) becomes terminal; incomingScanID itself is
+// included when it would be pruned immediately. Other non-terminal
+// scans do not participate: each one recomputes this set when it reaches its
+// own completion point. The ordering exactly mirrors PruneOldScans.
+func (d *DB) DiffScanIDsPrunedWithIncoming(ctx context.Context, workspaceID, diffKey, incomingScanID string) ([]string, error) {
+	rows, err := d.SQL.QueryContext(ctx, `SELECT id FROM (
+		SELECT id,ROW_NUMBER() OVER (ORDER BY started_at DESC,id DESC) AS recency
+		FROM scans
+		WHERE workspace_id=? AND kind='diff' AND COALESCE(diff_key,'')=? AND (state IN `+terminalScanStates+` OR id=?)
+	) ranked WHERE recency>? ORDER BY id`, workspaceID, diffKey, incomingScanID, diffScansKeptPerDiffKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
 
 // PruneOldScans keeps the N most recent terminal full scans for a workspace,
 // plus the newest five terminal diff scans for each diff_key. Non-terminal

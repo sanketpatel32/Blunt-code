@@ -13,6 +13,8 @@ describe('parseRoute', () => {
     expect(parseRoute('/workspaces/ws-1/files')).toEqual({ page: 'files', id: 'ws-1' });
     expect(parseRoute('/workspaces/ws-1/scans')).toEqual({ page: 'history', id: 'ws-1' });
     expect(parseRoute('/workspaces/ws-1/pentest')).toEqual({ page: 'pentest', id: 'ws-1' });
+    expect(parseRoute('/workspaces/ws-1/pull-requests')).toEqual({ page: 'pulls', id: 'ws-1' });
+    expect(href({ page: 'pulls', id: 'ws-1' })).toBe('/workspaces/ws-1/pull-requests');
     expect(parseRoute('/scans/scan-9')).toEqual({ page: 'scan', id: 'scan-9' });
     expect(parseRoute('/search')).toEqual({ page: 'search' }); // canonical: href() builds /search, so parseRoute must accept it back
     expect(parseRoute('/tools')).toEqual({ page: 'tools' });

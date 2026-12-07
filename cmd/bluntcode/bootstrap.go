@@ -34,6 +34,7 @@ import (
 	"bluntcode/internal/database"
 	"bluntcode/internal/events"
 	"bluntcode/internal/instance"
+	"bluntcode/internal/prscan"
 	"bluntcode/internal/scans"
 	"bluntcode/internal/tools"
 	"bluntcode/internal/workspace"
@@ -143,6 +144,14 @@ func openCore() (core *appCore, release func(), err error) {
 	}
 	registerBuiltinAnalyzers(registry, toolService.Offline)
 	scanService := scans.New(db, registry, bus, paths.ReportsDir, paths.ToolsDir, toolService)
+	// Headless scans prune too; PR scan refs in the app-owned store must go
+	// with the rows exactly as they do when the server prunes.
+	prStore := prscan.NewStore(paths.DataDir)
+	scanService.SetDiffRefCleaner(func(ctx context.Context, scanIDs []string) {
+		if err := prStore.DeleteScanRefsMany(ctx, scanIDs); err != nil {
+			logger.Warn("automatic scan pruning could not remove PR refs", "error", err)
+		}
+	})
 	app := &appCore{
 		paths:       paths,
 		logger:      logger,

@@ -3,14 +3,15 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"testing"
 	"time"
 
 	"bluntcode/internal/core"
+	"bluntcode/internal/testutil/perfguard"
 )
 
 func TestDiscoverSkipsDefaultsAndDetectsLanguages(t *testing.T) {
@@ -297,41 +298,12 @@ func TestTreeReturnsOnlyImmediateSafeChildren(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // Large-volume responsiveness guards. Realistic filesystem shapes (a wide
-// directory for the tree endpoint, a deep nesting chain for discovery) with
-// generous budgets so CI jitter cannot flake while real regressions fail.
-// Seeds are skipped under -short.
+// directory for the tree endpoint, a deep nesting chain for discovery),
+// asserted relative to a plain stdlib walk of the same tree (see package
+// perfguard: stable under runner load, still fails on a 2x algorithmic
+// regression). Ceilings are 10x the original absolute budgets and only catch
+// gross regressions. Seeds are skipped under -short.
 // ---------------------------------------------------------------------------
-
-// measureDiscovery runs one warm-up (also failing on op errors) plus timed
-// iterations and returns the p95 and worst observed duration.
-func measureDiscovery(t *testing.T, iterations int, op func() error) (time.Duration, time.Duration) {
-	t.Helper()
-	if err := op(); err != nil {
-		t.Fatal(err)
-	}
-	samples := make([]time.Duration, 0, iterations)
-	for i := 0; i < iterations; i++ {
-		start := time.Now()
-		if err := op(); err != nil {
-			t.Fatal(err)
-		}
-		samples = append(samples, time.Since(start))
-	}
-	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
-	idx := len(samples) * 95 / 100
-	if idx >= len(samples) {
-		idx = len(samples) - 1
-	}
-	return samples[idx], samples[len(samples)-1]
-}
-
-func assertDiscoveryBudget(t *testing.T, name string, p95, worst, budget time.Duration) {
-	t.Helper()
-	t.Logf("%s: p95=%v worst=%v budget=%v", name, p95, worst, budget)
-	if p95 > budget {
-		t.Fatalf("%s p95 %v exceeded budget %v", name, p95, budget)
-	}
-}
 
 // TestTreeLargeDirectoryResponsiveness guards the workspace tree endpoint's
 // data path: one directory holding 2,000 child entries (mixed files and
@@ -359,9 +331,21 @@ func TestTreeLargeDirectoryResponsiveness(t *testing.T) {
 		}
 	}
 	var items []core.FileEntry
-	p95, worst := measureDiscovery(t, 10, func() error {
+	// Reference: list the same directory and stat every entry, the floor any
+	// child listing pays. Observed ratio 1.3-1.8 on Linux, 3.9-6.9 on Windows;
+	// the guard exists to catch walking deeper than one level (orders of
+	// magnitude), so one limit covers both.
+	sample := perfguard.Measure(t, 10, func() error {
 		var err error
 		items, err = Tree(context.Background(), root, "wide", nil)
+		return err
+	}, func() error {
+		entries, err := os.ReadDir(wide)
+		for _, entry := range entries {
+			if _, err := entry.Info(); err != nil {
+				return err
+			}
+		}
 		return err
 	})
 	// 1,800 files + 200 directories survive filtering; the skipped entries are
@@ -372,7 +356,7 @@ func TestTreeLargeDirectoryResponsiveness(t *testing.T) {
 	if len(items) != 1800+200 {
 		t.Fatalf("tree children=%d want 2000 (files+dirs)", len(items))
 	}
-	assertDiscoveryBudget(t, "Tree/2000 child entries", p95, worst, 150*time.Millisecond)
+	perfguard.Assert(t, "Tree/2000 child entries", sample, 9, 1500*time.Millisecond)
 }
 
 // TestDiscoverDeepTreeResponsiveness guards the discovery walk on a depth-15
@@ -410,10 +394,19 @@ func TestDiscoverDeepTreeResponsiveness(t *testing.T) {
 		}
 	}
 	var result Result
-	p95, worst := measureDiscovery(t, 5, func() error {
+	// Reference: walk the same tree and resolve every regular file once, the
+	// per-file floor of a containment-checked walk. Observed ratio 0.87-1.29.
+	sample := perfguard.Measure(t, 10, func() error {
 		var err error
 		result, err = Discover(context.Background(), root, nil)
 		return err
+	}, func() error {
+		return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.Type().IsRegular() {
+				_, err = filepath.EvalSymlinks(path)
+			}
+			return err
+		})
 	})
 	if len(result.Files) != depth*12 {
 		t.Fatalf("discovered files=%d want %d", len(result.Files), depth*12)
@@ -421,7 +414,7 @@ func TestDiscoverDeepTreeResponsiveness(t *testing.T) {
 	if result.Languages["python"] != depth*6 || result.Languages["typescript"] != depth*6 {
 		t.Fatalf("language counts wrong: %#v", result.Languages)
 	}
-	assertDiscoveryBudget(t, "Discover/depth-15 tree", p95, worst, 300*time.Millisecond)
+	perfguard.Assert(t, "Discover/depth-15 tree", sample, 1.7, 3*time.Second)
 }
 
 // TestDiscoverWithOptionsNonNilIgnoreRulesReplaceRootFiles pins the scan-
