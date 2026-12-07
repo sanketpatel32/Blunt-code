@@ -29,6 +29,13 @@ export function AddWorkspaceDialog({ onClose, onCreated, notify }: { onClose: ()
     return '';
   });
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const pickerGeneration = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
     const onTemplate = (e: Event) => {
       const ce = e as CustomEvent<{ name?: string }>;
@@ -43,12 +50,36 @@ export function AddWorkspaceDialog({ onClose, onCreated, notify }: { onClose: ()
   }, []);
   const pathInputRef = useRef<HTMLInputElement>(null);
   const { dialogRef } = useDialogA11y({ onClose, busy, autoFocusRef: pathInputRef });
-  const pick = async () => { setBusy(true); try { const result = await api.selectFolder(); if (!result.cancelled && result.path) { const folder = result.path; setPath(folder); setName((current) => current || folder.split(/[\\/]/).filter(Boolean).pop() || 'Workspace'); } } catch (e) { notify({ kind: 'error', text: message(e) }); } finally { setBusy(false); } };
+  const invalidatePicker = () => {
+    // Typing or submitting a manual path wins over a picker that is still open;
+    // otherwise a late picker result could overwrite the user's newer input.
+    pickerGeneration.current += 1;
+    setPicking(false);
+  };
+  const pick = async () => {
+    // Folder picking is separate from form submission: a blocked or slow picker
+    // must never turn the submit into "Adding…" or lock Cancel/Escape behind it.
+    if (picking || busy) return;
+    const generation = ++pickerGeneration.current;
+    setPicking(true);
+    try {
+      const result = await api.selectFolder();
+      if (!mounted.current || generation !== pickerGeneration.current || result.cancelled || !result.path) return;
+      const folder = result.path;
+      setPath(folder);
+      setName((current) => current || folder.split(/[\\/]/).filter(Boolean).pop() || 'Workspace');
+    } catch (e) {
+      if (mounted.current && generation === pickerGeneration.current) notify({ kind: 'error', text: message(e) });
+    } finally {
+      if (mounted.current && generation === pickerGeneration.current) setPicking(false);
+    }
+  };
   /** Path problems show under the field (and keep focus there) instead of a toast in the corner. */
   const [pathError, setPathError] = useState('');
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const value = path.trim();
+    invalidatePicker();
+    const value = normalizeFolderPath(path);
     if (!value) return;
     const local = folderPathProblem(value);
     if (local) { setPathError(local); pathInputRef.current?.focus(); return; }
@@ -61,7 +92,7 @@ export function AddWorkspaceDialog({ onClose, onCreated, notify }: { onClose: ()
     } finally { setBusy(false); }
   };
   return (
-    <dialog ref={dialogRef} className="modal-dialog" aria-labelledby="add-workspace-title"><form onSubmit={(event) => void submit(event)}><header><h2 id="add-workspace-title">Add workspace</h2><Button variant="ghost" size="icon" type="button" onClick={onClose} disabled={busy} aria-label="Close">×</Button></header><p>Choose a project folder. Blunt Code keeps a reference and never changes your source files.</p><label htmlFor="add-workspace-path">Folder path</label><div className="picker-row flex gap-2"><Input id="add-workspace-path" ref={pathInputRef} value={path} onChange={(event) => { setPath(event.target.value); if (pathError) setPathError(''); }} placeholder="C:\Projects\my-app" required className="flex-1" aria-invalid={pathError ? true : undefined} aria-describedby={pathError ? 'add-workspace-path-error' : undefined} /><Button type="button" variant="outline" onClick={() => void pick()} disabled={busy}>Browse…</Button></div>{pathError && <p id="add-workspace-path-error" className="field-error" role="alert">{pathError}</p>}<label>Workspace name <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Optional" /></label><footer className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" disabled={busy || !path.trim()}>{busy ? 'Adding…' : 'Add workspace'}</Button></footer></form></dialog>);
+    <dialog ref={dialogRef} className="modal-dialog" aria-labelledby="add-workspace-title"><form onSubmit={(event) => void submit(event)}><header><h2 id="add-workspace-title">Add workspace</h2><Button variant="ghost" size="icon" type="button" onClick={onClose} disabled={busy} aria-label="Close">×</Button></header><p>Choose a project folder. Blunt Code keeps a reference and never changes your source files.</p><label htmlFor="add-workspace-path">Folder path</label><div className="picker-row flex gap-2"><Input id="add-workspace-path" ref={pathInputRef} value={path} onChange={(event) => { invalidatePicker(); setPath(event.target.value); if (pathError) setPathError(''); }} placeholder="C:\Projects\my-app" required className="flex-1" aria-invalid={pathError ? true : undefined} aria-describedby={pathError ? 'add-workspace-path-error' : undefined} /><Button type="button" variant="outline" onClick={() => void pick()} disabled={busy || picking}>{picking ? 'Browsing…' : 'Browse…'}</Button></div>{pathError && <p id="add-workspace-path-error" className="field-error" role="alert">{pathError}</p>}<label>Workspace name <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Optional" /></label><footer className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" disabled={busy || !path.trim()}>{busy ? 'Adding…' : 'Add workspace'}</Button></footer></form></dialog>);
 }
 
 export function ConfirmationDialog({ title, description, confirmLabel, busy, onCancel, onConfirm, tone = 'destructive' }: { title: string; description: string; confirmLabel: string; busy: boolean; onCancel: () => void; onConfirm: () => void; /** destructive (default) for irreversible actions; primary for safe starts like running a scan. */ tone?: 'destructive' | 'primary' }) {
@@ -77,8 +108,14 @@ export const SUPPRESSION_REASON_MAX = 500;
 /** Client-side check for the one mistake the server cannot fix: a relative
  *  path means nothing to the app, which runs from its own folder. Absolute
  *  Windows (C:\\, \\\\server\\share), POSIX (/…) and home (~) paths pass. */
+export function normalizeFolderPath(value: string): string {
+  // Windows Explorer's "Copy as path" includes surrounding quotes; they are
+  // shell quoting, not part of the folder name.
+  return value.trim().replace(/^["']|["']$/g, '');
+}
+
 export function folderPathProblem(value: string): string {
-  const path = value.trim().replace(/^["']|["']$/g, '');
+  const path = normalizeFolderPath(value);
   if (/^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\') || path.startsWith('/') || path === '~' || /^~[\\/]/.test(path)) return '';
   if (/^[A-Za-z]:$/.test(path)) return `Add a backslash to scan the whole drive (${path}\\), or pick a folder on it.`;
   return 'Use the full folder path, for example C:\\Projects\\my-app, or use Browse to pick it.';

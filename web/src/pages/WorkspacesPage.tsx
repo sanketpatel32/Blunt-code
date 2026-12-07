@@ -185,7 +185,16 @@ export function WorkspacesPage({ go, onAdd, notify }: { go: (r: Route) => void; 
         </>
       )}
       {pendingScan && <ScanReviewDialog workspaceId={pendingScan.workspace.id} workspaceName={pendingScan.workspace.name} profile={pendingScan.profile} confirmLabel={`Run ${pendingScan.profile} scan`} busy={scanning} onCancel={() => setPendingScan(null)} onConfirm={runPendingScan} />}
-      {removeTarget && <ConfirmationDialog title="Remove this workspace?" description="This removes the saved workspace, file rules, and local scan history from Blunt Code. Your project files will not be changed." confirmLabel="Remove workspace" busy={removing} onCancel={() => setRemoveTarget(null)} onConfirm={removeWorkspace} />}
+      {removeTarget && <ConfirmationDialog title="Remove this workspace?" description="This removes the saved workspace, file rules, and local scan history from Blunt Code. Your project files will not be changed." confirmLabel="Remove workspace" busy={removing} onCancel={() => {
+        const id = removeTarget.id;
+        setRemoveTarget(null);
+        // Radix has already dropped the menu item's focus by the time this
+        // dialog mounts, so the generic hook can only remember <body>. Return
+        // keyboard users to the row overflow trigger that opened the dialog.
+        window.setTimeout(() => {
+          document.querySelector<HTMLElement>(`[data-workspace-actions="${id}"] button[aria-label^="Actions for"]`)?.focus();
+        }, 0);
+      }} onConfirm={removeWorkspace} />}
     </div>
   );
 }
@@ -289,15 +298,16 @@ function FindingsCell({ workspace }: { workspace: Workspace }) {
   const high = scan.high_count ?? 0;
   const medium = scan.medium_count ?? 0;
   const low = scan.low_count ?? 0;
+  const info = scan.info_count ?? 0;
   const total = scan.total_findings;
   if (total == null) return <td data-label="Findings" className="ws-cell-findings"><span className="ws-none" title={title}>none</span></td>;
   if (!total) return <td data-label="Findings" className="ws-cell-findings"><span className="ws-findings-zero tabular-nums" title={title}>0</span></td>;
-  const categorized = critical + high + medium + low;
-  const severities = ([['critical', critical], ['high', high], ['medium', medium], ['low', low]] as const).filter(([, n]) => n > 0);
+  const categorized = critical + high + medium + low + info;
+  const severities = ([['critical', critical], ['high', high], ['medium', medium], ['low', low], ['info', info]] as const).filter(([, n]) => n > 0);
   return (
     <td data-label="Findings" className="ws-cell-findings">
       <span className="ws-findings tabular-nums" title={title}>
-        {/* The total only leads when the four colored buckets do not already sum to it. */}
+        {/* The total only leads when the colored buckets do not already sum to it. */}
         {total > categorized && <span className="ws-findings-total">{count(total)}</span>}
         {severities.map(([severity, n]) => <span key={severity} className={`ws-sev ws-sev-${severity}`}>{count(n)} <em>{severity}</em></span>)}
       </span>
@@ -362,7 +372,7 @@ function WorkspaceRow({ workspace, go, onScan, onRemove }: { workspace: Workspac
       <FindingsCell workspace={workspace} />
       <LastScanCell workspace={workspace} />
       {/* Buttons inside must not double-fire the row's open-on-click. */}
-      <td className="ws-cell-actions" onClick={(event) => event.stopPropagation()}>
+      <td className="ws-cell-actions" data-workspace-actions={workspace.id} onClick={(event) => event.stopPropagation()}>
         <div className="table-actions ws-actions">
           <Button className="row-action" variant="secondary" size="sm" disabled={missing} title={missing ? rootProblemDescription(workspace) : `Run ${workspace.default_profile ?? 'standard'} scan`} onClick={(event) => { event.stopPropagation(); onScan(workspace, workspace.default_profile ?? 'standard'); }}>Scan</Button>
           <RowMenu items={menuItems} label={`Actions for ${workspace.name || 'workspace'}`} />

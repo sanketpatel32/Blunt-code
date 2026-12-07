@@ -12,9 +12,20 @@
 /* — Table shell: .table-wrap already provides border, radius, shadow, and the
      horizontal-scroll fade edges; the dense table stays ~one line per row so
      roughly 25 rows fit a 1440x900 viewport. — */
-.page-workspaces .ws-table { min-width: 56rem; }
+.page-workspaces .ws-table { min-width: 56rem; table-layout: fixed; }
+/* Fixed columns keep Findings from starving Last scan when a large total is
+   sorted first; values may wrap inside their own column instead of clipping
+   the next one mid-character. */
+.page-workspaces .ws-table th:nth-child(1) { width: 28.5%; }
+.page-workspaces .ws-table th:nth-child(2) { width: 15%; }
+.page-workspaces .ws-table th:nth-child(3) { width: 7%; }
+.page-workspaces .ws-table th:nth-child(4) { width: 24%; }
+.page-workspaces .ws-table th:nth-child(5) { width: 12%; }
+.page-workspaces .ws-table th:nth-child(6) { width: 12.5%; }
 .page-workspaces .ws-table thead th { background: var(--color-surface-muted); white-space: nowrap; }
 .page-workspaces .ws-table td { vertical-align: middle; white-space: nowrap; }
+.page-workspaces .ws-table td.ws-cell-findings { white-space: normal; }
+.page-workspaces .ws-table td.ws-cell-scan { white-space: nowrap; }
 /* The whole row is one link to the workspace detail. */
 .page-workspaces .ws-table tbody tr { cursor: pointer; }
 .page-workspaces .ws-table tbody tr:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
@@ -47,7 +58,7 @@
 /* — Unfinished-scan state pill (Findings cell when nothing has completed yet) — */
 .page-workspaces .ws-state { padding: 1px var(--space-2xs); font-size: var(--text-2xs); }
 /* — Findings: total + colored per-severity counts, severity tokens only — */
-.page-workspaces .ws-findings { display: inline-flex; align-items: baseline; white-space: nowrap; }
+.page-workspaces .ws-findings { display: inline-flex; flex-wrap: wrap; align-items: baseline; row-gap: 2px; white-space: normal; }
 .page-workspaces .ws-findings > * + * { margin-left: var(--space-sm); }
 .page-workspaces .ws-findings > * + *::before { content: '·'; margin-right: var(--space-sm); color: var(--color-ink-faint); font-weight: 400; }
 .page-workspaces .ws-findings-total { color: var(--color-ink); font-weight: 600; }
@@ -64,6 +75,30 @@
 .page-workspaces .ws-none { color: var(--color-ink-faint); }
 /* — Actions: the row's single visible control + overflow menu, right-aligned — */
 .page-workspaces .ws-actions { justify-content: flex-end; }
+
+/* Tablets get the same card treatment phones use instead of a sideways table
+   whose sticky actions hide Risk, Findings, and Last scan with no cue. This is
+   deliberately scoped to the workspaces page; other `.rtable` tables keep their
+   phone-only breakpoint. */
+@media (max-width: 48rem) {
+  .page-workspaces .table-wrap:has(> .rtable) { overflow: visible; border: 0; background: transparent; box-shadow: none; border-radius: 0; }
+  .page-workspaces table.rtable { min-width: 0 !important; width: 100%; border-collapse: separate; table-layout: auto; }
+  .page-workspaces .rtable thead { position: fixed; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .page-workspaces .rtable, .page-workspaces .rtable tbody, .page-workspaces .rtable tr, .page-workspaces .rtable td { display: block; }
+  .page-workspaces .rtable tbody tr { position: relative; margin: 0 0 var(--space-sm); padding: 12px 14px; background: var(--color-surface); border: 1px solid var(--color-rule); border-radius: var(--radius-card); box-shadow: var(--shadow-xs); }
+  /* The whole card navigates; the chevron makes that affordance visible. */
+  .page-workspaces .rtable tbody tr::after { content: '›'; position: absolute; top: 10px; right: 12px; color: var(--color-ink-faint); font-size: 1.1rem; line-height: 1; }
+  .page-workspaces .rtable td:first-child { padding-right: 1.5rem !important; }
+  .page-workspaces .rtable tbody tr:hover > td { background: transparent; }
+  .page-workspaces .rtable td { position: static !important; width: auto !important; max-width: none !important; padding: 3px 0 !important; border: 0 !important; background: transparent !important; text-align: left !important; white-space: normal !important; }
+  .page-workspaces .rtable td[data-label] { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-height: 30px; }
+  .page-workspaces .rtable td[data-label]::before { content: attr(data-label); flex: none; color: var(--color-ink-faint); font-size: var(--text-2xs); font-weight: 600; }
+  .page-workspaces .rtable td[data-label] > * { min-width: 0; text-align: right; }
+  .page-workspaces .rtable td:first-child { padding-bottom: 6px !important; }
+  .page-workspaces .rtable td.ws-cell-actions { margin-top: 6px; padding-top: 10px !important; border-top: 1px solid var(--color-rule-faint) !important; }
+  .page-workspaces .rtable td[data-label] .ws-findings { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; white-space: normal; }
+  .page-workspaces .rtable td.ws-cell-actions .table-actions { justify-content: flex-start; flex-wrap: wrap; }
+}
 
 
 /* ══ Page · Scan history ══ */
@@ -3559,6 +3594,29 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
   font-size: var(--text-sm);
   text-transform: none;
 }
+/* Grid labels stretch their children by default; without an explicit size a
+   checkbox becomes a full-width 2.35rem rectangle above its own text. */
+.settings-editor input[type='checkbox'] {
+  width: 1.1rem;
+  height: 1.1rem;
+  min-height: 0;
+  padding: 0;
+  margin: .15rem 0 0;
+  accent-color: var(--color-accent);
+  justify-self: start;
+}
+.settings-editor-name { flex: 1 1 18rem; min-width: min(100%, 18rem); }
+.settings-editor-name input { width: 100%; }
+.settings-editor input[type='number'] { width: 7rem; }
+.settings-editor-trust {
+  flex: 1 0 100%;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-xs);
+  align-items: start;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+}
+.settings-editor-trust .muted { grid-column: 2; font-weight: 400; line-height: 1.5; }
 .settings-editor .editor-actions { display: flex; gap: var(--space-sm); margin-left: auto; }
 
 /* ── 3 · Verdict strip ─────────────────────────────────────────── */
@@ -3847,6 +3905,39 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
   .workspace-disclosure > summary { animation: none; transition: none; }
 }
 
+
+
+/* Workspace insight skeletons say what is loading instead of rendering a silent shimmer. */
+.workspace-page .skeleton-chart { display: grid; place-items: center; color: var(--color-ink-faint); font-size: var(--text-sm); }
+.workspace-page .skeleton-chart-label { padding: var(--space-sm) var(--space-md); border-radius: var(--radius-button); background: color-mix(in oklch, var(--color-surface) 78%, transparent); }
+
+/* Workspace-detail accessibility targets and phone fit (audit ux2-workspaces-10). */
+body:has(.workspace-page) .design-topbar nav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  padding-block: 2px;
+}
+@media (pointer: coarse) {
+  body:has(.workspace-page) .design-topbar nav a { min-block-size: 44px; }
+  .page-workspaces .ws-actions button[aria-label^="Actions for"],
+  .workspace-header-actions button[aria-label^="Actions for"] {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+@media (max-width: 40rem) {
+  /* `.workspace-path` is nowrap on desktop; break-all cannot wrap until that is reset. */
+  .workspace-page .workspace-path { white-space: normal; }
+  .workspace-insights-head { align-items: flex-start; }
+  .workspace-insights-head [role='tablist'] {
+    flex-wrap: wrap;
+    gap: 0 var(--space-md);
+    overflow-x: visible;
+  }
+  .workspace-insights-head [role='tab'] { flex-shrink: 1; }
+  .workspace-copy-btn { width: 2rem; height: 2rem; }
+}
 
 /* ══ Scan results ══ */
 .scan-hero {
@@ -5389,6 +5480,11 @@ button, input, select, textarea { border-radius: var(--radius-button); }
 input, select, textarea { color: var(--color-ink); }
 .source-provenance, .availability-note { padding: var(--space-sm) var(--space-md); border: 1px solid var(--color-rule-faint); border-radius: var(--radius-md); background: var(--color-surface-muted); color: var(--color-ink-soft); font-size: var(--text-2xs); line-height: 1.6; }
 .source-provenance { margin-bottom: 12px; }
+/* The scan plan needs the wider native dialog used by the old Radix content;
+   the default confirmation width made every analyzer row wrap. */
+dialog.modal-dialog.scan-review-dialog { width: min(42rem, calc(100% - 2 * var(--space-xl))); }
+.scan-review-incremental { display: flex; align-items: flex-start; gap: 8px; color: var(--color-ink-soft); font-size: var(--text-sm); }
+.scan-review-incremental input { width: 1rem; height: 1rem; margin-top: .15rem; accent-color: var(--color-accent); }
 .scan-review-list { display: grid; gap: 8px; margin: 12px 0; max-height: 36vh; overflow-y: auto; }
 .scan-review-row { padding: var(--space-sm) var(--space-md); border: 1px solid var(--color-rule); border-radius: var(--radius-card); }
 .scan-review-row header { display: flex; justify-content: space-between; gap: 12px; }
