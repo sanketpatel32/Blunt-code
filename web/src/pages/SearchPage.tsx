@@ -255,13 +255,15 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
   const applyFilter = (f: FindingFilter) => {
     changeSeverities(new Set(f.severity ? f.severity.split(',').filter(Boolean) : []));
     changeAnalyzer(f.analyzer);
-    changeQuery(f.q);
+    // The builder owns structured filters only; applying it must not erase
+    // the separate free-text search box.
+    if (f.q) changeQuery(f.q);
     changeWorkspace(f.path);
   };
 
   // The query builder edits a draft seeded from the live filters; the draft is
   // dropped as soon as the filters it was built from change.
-  const filterBasis = JSON.stringify([[...severities], analyzer, workspace, query]);
+  const filterBasis = JSON.stringify([[...severities], analyzer, workspace]);
   const [queryGroupDraft, setQueryGroupDraft] = useState<{ basis: string; group: QueryGroup } | null>(null);
   const liveQueryGroup = useMemo(
     () =>
@@ -732,6 +734,7 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
               }}
               facetCounts={severityCounts ? { severity: severityCounts } : undefined}
               analyzers={knownAnalyzers}
+              textQuery={query}
             />
           </div>
         </SheetContent>
@@ -815,7 +818,7 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
                             checked={visibleCols[key as keyof typeof visibleCols]}
                             disabled={visibleCols[key as keyof typeof visibleCols] && visibleColCount === 1}
                             onChange={() => toggleColumn(key as keyof typeof visibleCols)}
-                            className="h-5 w-5 rounded border-[var(--color-rule-strong)] text-[var(--color-accent)]"
+                            className="h-6 w-6 rounded border-[var(--color-rule-strong)] text-[var(--color-accent)]"
                           />
                           <span>{label}</span>
                         </label>
@@ -911,7 +914,7 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
           ) : (
             /* Table View — dense single-line rows; consecutive same rule+file
                results collapse into a group header with deduped occurrence lines. */
-            <DataTableShell className="overflow-x-auto rounded-[var(--radius-md)]">
+            <DataTableShell label="Global search results table" className="overflow-x-auto rounded-[var(--radius-md)]">
               <table className="search-results table-dense rtable w-full text-left">
                 <caption className="sr-only">Global search results</caption>
                 <colgroup>

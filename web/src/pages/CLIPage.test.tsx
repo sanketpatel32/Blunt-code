@@ -45,6 +45,19 @@ function commandDetail(host: HTMLElement) {
   return host.querySelector<HTMLElement>('article.cli-detail');
 }
 
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+  setter.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+async function openCommandBuilder(host: HTMLElement) {
+  const builderTab = [...host.querySelectorAll('button.tab')].find((button) => button.textContent?.includes('Command Builder')) as HTMLButtonElement;
+  expect(builderTab).toBeInstanceOf(HTMLButtonElement);
+  await act(async () => { builderTab.click(); });
+}
+
 afterEach(() => {
   if (root) {
     act(() => { root.unmount(); });
@@ -195,6 +208,36 @@ describe('CLIPage', () => {
     });
 
     expect(host.textContent).toContain('bluntcode scan src/api');
+  });
+
+  it('quotes spaced target and output paths as single shell arguments in the generated command', async () => {
+    const host = await renderPage();
+    await openCommandBuilder(host);
+
+    const targetInput = host.querySelector<HTMLInputElement>('#builder-target')!;
+    const outputInput = host.querySelector<HTMLInputElement>('#builder-output')!;
+    await act(async () => {
+      setInputValue(targetInput, 'C:\\Users\\Devin Wilson\\my project');
+      setInputValue(outputInput, 'reports\\audit results.sarif');
+    });
+
+    expect(host.querySelector('.cli-generated-code')?.textContent).toContain('"C:\\Users\\Devin Wilson\\my project"');
+    expect(host.querySelector('.cli-generated-code')?.textContent).toContain('--output "reports\\audit results.sarif"');
+  });
+
+  it('shows an inline error and disables copy when builder input cannot be copied safely', async () => {
+    const host = await renderPage();
+    await openCommandBuilder(host);
+
+    const targetInput = host.querySelector<HTMLInputElement>('#builder-target')!;
+    await act(async () => {
+      setInputValue(targetInput, 'src$(whoami)');
+    });
+
+    expect(host.querySelector('#builder-target-error')?.textContent).toMatch(/cannot contain/);
+    expect(host.querySelector('.cli-generated-code')?.textContent).toBe('Fix the highlighted input before copying this command.');
+    const copyButton = host.querySelector<HTMLButtonElement>('.cli-generated-box button');
+    expect(copyButton?.disabled).toBe(true);
   });
 
   it('copies command on button click', async () => {
