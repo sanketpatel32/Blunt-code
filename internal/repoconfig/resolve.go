@@ -146,13 +146,24 @@ type HookScanResolution struct {
 // profile/gate layer, then workspace settings and the hook defaults. Hook
 // scans have no CLI scan flags, so there is no overrides layer here.
 func ResolvePreCommitHook(cfg *Config, workspace WorkspaceSettings) HookScanResolution {
-	specificProfile := ""
-	specificSet := false
-	if cfg != nil && cfg.Hooks.PreCommit.ProfileSet {
-		specificProfile, specificSet = cfg.Hooks.PreCommit.Profile, true
+	specific := HookScanSettings{}
+	if cfg != nil {
+		specific = cfg.Hooks.PreCommit
 	}
+	return resolveHookScan(cfg, specific, workspace)
+}
+
+func ResolvePrePushHook(cfg *Config, workspace WorkspaceSettings) HookScanResolution {
+	specific := HookScanSettings{}
+	if cfg != nil {
+		specific = cfg.Hooks.PrePush
+	}
+	return resolveHookScan(cfg, specific, workspace)
+}
+
+func resolveHookScan(cfg *Config, specific HookScanSettings, workspace WorkspaceSettings) HookScanResolution {
 	resolved := HookScanResolution{
-		Profile:   resolveProfile(cfg, specificProfile, specificSet, ScanOverrides{}, workspace),
+		Profile:   resolveProfile(cfg, specific.Profile, specific.ProfileSet, ScanOverrides{}, workspace),
 		Gate:      scans.GateConfig{FailOn: mustSeveritySpec("high+")},
 		Timeout:   time.Minute,
 		OnTimeout: OnTimeoutFail,
@@ -161,15 +172,15 @@ func ResolvePreCommitHook(cfg *Config, workspace WorkspaceSettings) HookScanReso
 		if cfg.Gate.FailOnSet {
 			resolved.Gate.FailOn = cfg.Gate.FailOn
 		}
-		if cfg.Hooks.PreCommit.FailOnSet {
-			resolved.Gate.FailOn = cfg.Hooks.PreCommit.FailOn
-		}
-		if cfg.Hooks.PreCommit.TimeoutSet {
-			resolved.Timeout = cfg.Hooks.PreCommit.Timeout
-		}
-		if cfg.Hooks.PreCommit.OnTimeoutSet {
-			resolved.OnTimeout = cfg.Hooks.PreCommit.OnTimeout
-		}
+	}
+	if specific.FailOnSet {
+		resolved.Gate.FailOn = specific.FailOn
+	}
+	if specific.TimeoutSet {
+		resolved.Timeout = specific.Timeout
+	}
+	if specific.OnTimeoutSet {
+		resolved.OnTimeout = specific.OnTimeout
 	}
 	return resolved
 }

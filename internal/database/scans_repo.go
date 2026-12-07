@@ -295,7 +295,8 @@ func (d *DB) FindingNoteCount(ctx context.Context, workspaceID, fingerprint stri
 	return n, err
 }
 
-func isTerminalScanState(state string) bool {
+// IsTerminalScanState reports whether a scan in state has finished.
+func IsTerminalScanState(state string) bool {
 	switch state {
 	case "completed", "completed_with_warnings", "failed", "cancelled", "interrupted":
 		return true
@@ -324,7 +325,7 @@ func (d *DB) UpdateScanState(ctx context.Context, id, state, errorSummary string
 	if _, err = tx.ExecContext(ctx, `UPDATE scans SET state=?,finished_at=CASE WHEN ? IN ('completed','completed_with_warnings','failed','cancelled','interrupted') THEN ? ELSE finished_at END,error_summary=? WHERE id=?`, state, state, finishedAt, errorSummary, id); err != nil {
 		return err
 	}
-	if isTerminalScanState(state) {
+	if IsTerminalScanState(state) {
 		if err = stampWorkspaceLastScan(ctx, tx, id, finishedAt); err != nil {
 			return err
 		}
@@ -902,7 +903,7 @@ func (d *DB) completeScan(ctx context.Context, scanID, state, reportPath string)
 	if err == nil {
 		_, err = tx.ExecContext(ctx, `UPDATE scans SET state=?,finished_at=?,total_findings=?,critical_count=?,high_count=?,medium_count=?,low_count=?,info_count=?,report_markdown_path=? WHERE id=?`, state, finishedAt, counts["critical"]+counts["high"]+counts["medium"]+counts["low"]+counts["info"], counts["critical"], counts["high"], counts["medium"], counts["low"], counts["info"], reportPath, scanID)
 	}
-	if err == nil && isTerminalScanState(state) {
+	if err == nil && IsTerminalScanState(state) {
 		err = stampWorkspaceLastScan(ctx, tx, scanID, finishedAt)
 	}
 	if err != nil {

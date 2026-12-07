@@ -57,6 +57,9 @@ type Server struct {
 	// matching app-owned ref cleanup. Tests may replace either narrow seam.
 	prScans    prScanRequestBuilder
 	prScanRefs prScanRefCleaner
+	// startDiff queues auto-poll scans; it is the scan service's StartDiff
+	// and a seam for poller tests.
+	startDiff func(ctx context.Context, work core.Workspace, req scans.DiffRequest) (core.Scan, error)
 	// wsLocks serializes per-workspace check-and-act sequences (active-scan
 	// probe then delete, active-scan probe then start) that are otherwise a
 	// read-then-act race on the scans table.
@@ -92,6 +95,7 @@ type prScanRequestBuilder interface {
 	ListOpen(ctx context.Context, work core.Workspace, filter string) (prscan.PRList, error)
 	Repository(ctx context.Context, work core.Workspace) (string, error)
 	Comment(ctx context.Context, scanID string, req prscan.CommentRequest) (prscan.CommentResult, error)
+	PollTargets(ctx context.Context, work core.Workspace, tried func(key, head string) bool) ([]prscan.PollTarget, error)
 }
 
 type prScanRefCleaner interface {
@@ -152,6 +156,7 @@ func New(db *database.DB, bus *events.Bus, scanService *scans.Service, toolServi
 	s.prScanRefs = prStore
 	s.diffPRRepo = prStore.PreviewRepo
 	if scanService != nil {
+		s.startDiff = scanService.StartDiff
 		scanService.SetDiffRefCleaner(func(ctx context.Context, scanIDs []string) {
 			if err := prStore.DeleteScanRefsMany(ctx, scanIDs); err != nil {
 				logger.Warn("automatic scan pruning could not remove PR refs", "error", err)
@@ -242,6 +247,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/diff-scans", s.startDiffScan)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/pr-scans", s.startPRScan)
 	s.mux.HandleFunc("GET /api/v1/workspaces/{id}/pull-requests", s.listPullRequests)
+	s.mux.HandleFunc("PUT /api/v1/workspaces/{id}/pr-watch", s.putPRWatch)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("POST /api/v1/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("GET /api/v1/scans", s.recentScans)

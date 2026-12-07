@@ -755,7 +755,11 @@ func (f *scanFixture) startScanWithProfile(t *testing.T, profile string) core.Sc
 
 func (f *scanFixture) waitForTerminal(t *testing.T, scanID string) core.Scan {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// A liveness deadline, not a performance budget: a deadlocked scan never
+	// terminates, so a generous bound still catches it, while concurrent diff
+	// scans materializing git trees under a loaded `go test ./...` run can
+	// legitimately need more than a few seconds (observed >5s locally).
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		current, err := f.db.Scan(context.Background(), scanID)
 		if err != nil {

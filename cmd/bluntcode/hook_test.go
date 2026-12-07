@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -255,21 +256,35 @@ func TestHookInstallFlagForms(t *testing.T) {
 
 func installHookHelper(t *testing.T, repo string) {
 	t.Helper()
+	installNamedHookHelper(t, repo, "pre-commit")
+}
+
+// installNamedHookHelper installs a real git hook that re-enters this test
+// binary, so git itself supplies the hook arguments, stdin and environment.
+func installNamedHookHelper(t *testing.T, repo, hook string) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	content := "#!/bin/sh\nBLUNTCODE_HOOK_HELPER=1\nexport BLUNTCODE_HOOK_HELPER\nexec " + shQuote(filepath.ToSlash(exe)) + " " + shQuote("-test.run=^TestHookHelperProcess$") + "\n"
-	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "pre-commit"), []byte(content), 0o700); err != nil {
+	content := "#!/bin/sh\nBLUNTCODE_HOOK_HELPER=" + hook + "\nexport BLUNTCODE_HOOK_HELPER\nexec " + shQuote(filepath.ToSlash(exe)) + " " + shQuote("-test.run=^TestHookHelperProcess$") + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", hook), []byte(content), 0o700); err != nil {
 		t.Fatal(err)
 	}
 }
 
+// TestHookHelperProcess runs as the hook. BLUNTCODE_HOOK_HELPER_DATA selects
+// local scan mode against a hermetic scan core in that data directory;
+// without it the real core open is used (the handoff tests hold the lock).
 func TestHookHelperProcess(t *testing.T) {
-	if os.Getenv("BLUNTCODE_HOOK_HELPER") != "1" {
+	hook := os.Getenv("BLUNTCODE_HOOK_HELPER")
+	if hook == "" {
 		return
 	}
-	os.Exit(runHook([]string{"run", "pre-commit"}, os.Stdout, os.Stderr))
+	if dataDir := os.Getenv("BLUNTCODE_HOOK_HELPER_DATA"); dataDir != "" {
+		useTestScanCore(t, cliDiffApp(t, dataDir, &cliDiffAnalyzer{}))
+	}
+	os.Exit(runHook(append([]string{"run", hook}, flag.Args()...), os.Stdout, os.Stderr))
 }
 
 func holdHookHandoffInstance(t *testing.T, fake *proxyFake) {
@@ -488,15 +503,5 @@ func TestHookScanExitTimeoutPolicy(t *testing.T) {
 	}
 	if code := hookScanExit(scanRunResult{code: 1}, repoconfig.OnTimeoutAllow, &stderr); code != 1 {
 		t.Fatalf("non-timeout gate exit = %d, want 1", code)
-	}
-}
-
-func TestHookPrePushIsExplicitlyDeferred(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	if code := runHook([]string{"run", "pre-push"}, &stdout, &stderr); code != 0 {
-		t.Fatalf("pre-push placeholder exit = %d, want 0", code)
-	}
-	if !strings.Contains(stderr.String(), "not implemented yet") {
-		t.Fatalf("pre-push placeholder did not explain deferral:\n%s", stderr.String())
 	}
 }

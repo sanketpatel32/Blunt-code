@@ -11,10 +11,16 @@ import (
 // NewForgeClient converts a resolved chain credential into the read-only P1
 // forge client. The credential is passed in memory only.
 func NewForgeClient(credential Credential, httpClient *http.Client) (forge.Forge, error) {
+	return NewCachedForgeClient(credential, httpClient, nil)
+}
+
+// NewCachedForgeClient is NewForgeClient whose GitHub pull request list
+// calls revalidate through etags (nil disables the cache).
+func NewCachedForgeClient(credential Credential, httpClient *http.Client, etags *forge.ETagCache) (forge.Forge, error) {
 	if err := credential.Validate(); err != nil {
 		return nil, err
 	}
-	cfg := forge.ClientConfig{Credential: credential.ForgeCredential(), HTTPClient: httpClient}
+	cfg := forge.ClientConfig{Credential: credential.ForgeCredential(), HTTPClient: httpClient, ETags: etags}
 	switch credential.Host {
 	case forge.HostGitHub:
 		return forge.NewGitHub(cfg)

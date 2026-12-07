@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/core"
+	"bluntcode/internal/testutil/perfguard"
 )
 
 func TestMigrationAndWorkspacePersistence(t *testing.T) {
@@ -870,10 +870,14 @@ func TestSuppressedFindingsExcludedFromTotalsExportsAndFixed(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // Large-volume responsiveness guards. Each scenario seeds a temp SQLite
-// database with realistic synthetic volumes, runs the operation repeatedly,
-// and asserts a generous p95 budget (>= 2x the worst observed p95 on the
-// reference machine) so CI jitter cannot flake while real regressions still
-// fail loudly. Seeds are skipped under -short.
+// database with realistic synthetic volumes and asserts the operation's
+// best case relative to a reference full-table LIKE scan over the same data
+// (see package perfguard for why: stable under runner load, still fails on a
+// 2x algorithmic regression). Ratio limits sit ~1.2-1.5x above the highest
+// ratio observed across idle/loaded Windows dev machines and both CI runners
+// (recorded next to each limit);
+// ceilings are 10x the original absolute budgets and only catch gross
+// regressions. Seeds are skipped under -short.
 // ---------------------------------------------------------------------------
 
 var (
@@ -993,35 +997,13 @@ func bulkInsertFindings(t *testing.T, db *DB, scanID string, rows int, fingerpri
 	}
 }
 
-// measurePerf runs one warm-up (also failing on op errors) plus iterations
-// timed runs and returns the p95 and worst observed duration.
-func measurePerf(t *testing.T, iterations int, op func() error) (time.Duration, time.Duration) {
-	t.Helper()
-	if err := op(); err != nil {
-		t.Fatal(err)
-	}
-	samples := make([]time.Duration, 0, iterations)
-	for i := 0; i < iterations; i++ {
-		start := time.Now()
-		if err := op(); err != nil {
-			t.Fatal(err)
-		}
-		samples = append(samples, time.Since(start))
-	}
-	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
-	idx := len(samples) * 95 / 100
-	if idx >= len(samples) {
-		idx = len(samples) - 1
-	}
-	return samples[idx], samples[len(samples)-1]
-}
-
-// assertBudget fails with a clear report when a p95 sample exceeds its budget.
-func assertBudget(t *testing.T, name string, p95, worst, budget time.Duration) {
-	t.Helper()
-	t.Logf("%s: p95=%v worst=%v budget=%v", name, p95, worst, budget)
-	if p95 > budget {
-		t.Fatalf("%s p95 %v exceeded budget %v", name, p95, budget)
+// referenceScan returns a fixed full-table LIKE scan used as the reference
+// workload: it reads every row of the given table slice and matches nothing,
+// so its cost tracks machine speed and data volume but no query under test.
+func referenceScan(db *DB, query string, args ...any) func() error {
+	return func() error {
+		var n int
+		return db.SQL.QueryRowContext(context.Background(), query, args...).Scan(&n)
 	}
 }
 
@@ -1083,45 +1065,51 @@ func TestLargeVolumeFindingsPageResponsiveness(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := []struct {
-		name   string
-		filter FindingFilter
-		check  func(t *testing.T, page FindingsPage)
+		name     string
+		maxRatio float64
+		filter   FindingFilter
+		check    func(t *testing.T, page FindingsPage)
 	}{
-		{"default page", FindingFilter{Limit: 50}, func(t *testing.T, page FindingsPage) {
+		{"default page", 0.25, FindingFilter{Limit: 50}, func(t *testing.T, page FindingsPage) {
 			if page.Total != 10000 {
 				t.Fatalf("total=%d want 10000", page.Total)
 			}
 		}},
-		{"severity filter + sort, deep offset", FindingFilter{Severity: "high", Sort: "severity", Order: "desc", Limit: 100, Offset: 1500}, func(t *testing.T, page FindingsPage) {
+		{"severity filter + sort, deep offset", 4.0, FindingFilter{Severity: "high", Sort: "severity", Order: "desc", Limit: 100, Offset: 1500}, func(t *testing.T, page FindingsPage) {
 			if page.Total != 2000 || len(page.Items) != 100 {
 				t.Fatalf("total=%d items=%d want 2000/100", page.Total, len(page.Items))
 			}
 		}},
-		{"status=new EXISTS filter", FindingFilter{Status: "new", Limit: 100}, func(t *testing.T, page FindingsPage) {
+		{"status=new EXISTS filter", 2.8, FindingFilter{Status: "new", Limit: 100}, func(t *testing.T, page FindingsPage) {
 			if page.Total != 6666 {
 				t.Fatalf("new total=%d want 6666", page.Total)
 			}
 		}},
-		{"status sort (EXISTS per row)", FindingFilter{Sort: "status", Limit: 100}, nil},
-		{"path LIKE filter", FindingFilter{Path: "pkg03", Sort: "path", Limit: 100}, nil},
-		{"free-text query filter", FindingFilter{Query: "needle", Limit: 100}, func(t *testing.T, page FindingsPage) {
+		{"status sort (EXISTS per row)", 4.0, FindingFilter{Sort: "status", Limit: 100}, nil},
+		{"path LIKE filter", 0.9, FindingFilter{Path: "pkg03", Sort: "path", Limit: 100}, nil},
+		{"free-text query filter", 5.5, FindingFilter{Query: "needle", Limit: 100}, func(t *testing.T, page FindingsPage) {
 			if page.Total != 400 {
 				t.Fatalf("query total=%d want 400", page.Total)
 			}
 		}},
 	}
+	// Reference: one full LIKE scan over the latest scan's 10k findings.
+	// Observed ratios (Windows dev idle/loaded, CI windows+ubuntu, 2026-12-07):
+	// default 0.08-0.17, severity 1.87-2.92, new 1.07-2.11, status sort
+	// 2.11-3.07, path 0.37-0.68, free-text 2.99-4.28.
+	ref := referenceScan(db, `SELECT COUNT(*) FROM findings WHERE scan_id=? AND message LIKE '%zz-no-match%'`, scan.ID)
 	for _, testCase := range cases {
 		filter := testCase.filter
 		var page FindingsPage
-		p95, worst := measurePerf(t, 15, func() error {
+		sample := perfguard.Measure(t, 15, func() error {
 			var err error
 			page, err = db.FindingsPage(ctx, scan, filter)
 			return err
-		})
+		}, ref)
 		if testCase.check != nil {
 			testCase.check(t, page)
 		}
-		assertBudget(t, "FindingsPage/"+testCase.name, p95, worst, 150*time.Millisecond)
+		perfguard.Assert(t, "FindingsPage/"+testCase.name, sample, testCase.maxRatio, 1500*time.Millisecond)
 	}
 }
 
@@ -1150,15 +1138,17 @@ func TestLargeVolumeFindingsCSVExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rows []analyzers.Finding
-	p95, worst := measurePerf(t, 5, func() error {
+	// Observed ratio 11.5-21.0; GC-heavy row materialization drifts most
+	// under load, so this guard reliably catches ~2.5x rather than 2x.
+	sample := perfguard.Measure(t, 8, func() error {
 		var err error
 		rows, err = db.FindingsCSV(ctx, scan, FindingFilter{})
 		return err
-	})
+	}, referenceScan(db, `SELECT COUNT(*) FROM findings WHERE scan_id=? AND message LIKE '%zz-no-match%'`, scan.ID))
 	if len(rows) != MaxFindingsExportRows {
 		t.Fatalf("export rows=%d want cap %d", len(rows), MaxFindingsExportRows)
 	}
-	assertBudget(t, "FindingsCSV/52k-row scan", p95, worst, 3*time.Second)
+	perfguard.Assert(t, "FindingsCSV/52k-row scan", sample, 26, 30*time.Second)
 }
 
 // TestLargeVolumeFixedFindings guards the fixed-findings panel when an entire
@@ -1180,20 +1170,22 @@ func TestLargeVolumeFixedFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var result FixedFindingsResult
-	p95, worst := measurePerf(t, 10, func() error {
+	sample := perfguard.Measure(t, 20, func() error {
 		var err error
 		result, err = db.FixedFindings(ctx, scan, MaxFixedFindingsLimit, nil)
 		return err
-	})
+	}, referenceScan(db, `SELECT COUNT(*) FROM findings WHERE scan_id='fixed-prev' AND message LIKE '%zz-no-match%'`))
 	if result.Total != 20000 || len(result.Items) != MaxFixedFindingsLimit {
 		t.Fatalf("fixed total=%d items=%d want 20000/%d", result.Total, len(result.Items), MaxFixedFindingsLimit)
 	}
-	// Budget history: the NOT EXISTS query this guards landed at ~226ms p95;
+	// Budget history (measured as worst-of-N before the relative switch):
+	// the NOT EXISTS query this guards landed at ~226ms p95;
 	// on this OneDrive-synced working copy the same code measures a steady
 	// 320-340ms depending on sync/disk state (measured 2026-08-24 on an
-	// otherwise idle machine). 500ms still catches the N+1-class regression
-	// this test exists for (the original broken path was 9.1s) with 15x headroom.
-	assertBudget(t, "FixedFindings/20k fixed", p95, worst, 500*time.Millisecond)
+	// otherwise idle machine). The original broken N+1 path was 9.1s.
+	// Observed ratio 6.9-9.2 (one loaded dev-machine outlier at 14.8 with
+	// fewer iterations).
+	perfguard.Assert(t, "FixedFindings/20k fixed", sample, 13, 5*time.Second)
 }
 
 // TestLargeVolumeDashboardQueries guards the dashboard pair (RecentScans +
@@ -1231,27 +1223,47 @@ func TestLargeVolumeDashboardQueries(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("EXPLAIN RecentScans: %s", explainPlan(t, db, `SELECT scans.id FROM scans JOIN workspaces ON workspaces.id=scans.workspace_id ORDER BY scans.started_at DESC,scans.id DESC LIMIT 10`))
-	t.Logf("EXPLAIN RecentScans COUNT: %s", explainPlan(t, db, `SELECT COUNT(*) FROM scans`))
-	t.Logf("EXPLAIN ScanSummary window: %s", explainPlan(t, db, `SELECT COUNT(*),COALESCE(SUM(latest.critical_count),0),COALESCE(SUM(latest.total_findings),0) FROM (SELECT critical_count,total_findings,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE state IN ('completed','completed_with_warnings')) latest WHERE recency=1`))
+	// These mirror the production query shapes (including the kind='full'
+	// filter) so a plan regression is visible in the failure output. kind sits
+	// after the 5KB snapshot_json, so a full scan here walks every overflow
+	// chain (the ~1.8x regression migration 014 fixed).
+	for name, want := range map[string]struct{ query, index string }{
+		"RecentScans":       {`SELECT scans.id FROM scans JOIN workspaces ON workspaces.id=scans.workspace_id WHERE scans.kind='full' ORDER BY scans.started_at DESC,scans.id DESC LIMIT 10`, "idx_scans_kind_started"},
+		"RecentScans COUNT": {`SELECT COUNT(*) FROM scans WHERE scans.kind='full'`, "COVERING INDEX idx_scans_kind_started"},
+		"Scans(workspace)":  {`SELECT id FROM scans WHERE workspace_id='dash03' AND kind='full' ORDER BY started_at DESC, id DESC`, "idx_scans_workspace_kind_started"},
+	} {
+		plan := explainPlan(t, db, want.query)
+		t.Logf("EXPLAIN %s: %s", name, plan)
+		if !strings.Contains(plan, want.index) || strings.Contains(plan, "TEMP B-TREE") {
+			t.Fatalf("%s plan %q does not use %s without a sort", name, plan, want.index)
+		}
+	}
+	t.Logf("EXPLAIN ScanSummary window: %s", explainPlan(t, db, `SELECT COUNT(*),COALESCE(SUM(latest.critical_count),0),COALESCE(SUM(latest.total_findings),0) FROM (SELECT critical_count,total_findings,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE kind='full' AND state IN ('completed','completed_with_warnings')) latest WHERE recency=1`))
 	var summary ScanSummary
 	var recent []RecentScan
 	var total int
-	p95, worst := measurePerf(t, 10, func() error {
+	// Reference: one full LIKE scan over every scan row's snapshot manifest.
+	// Observed ratio 4.3-5.5 (one idle outlier at 7.1) before migration 014's
+	// kind indexes; 1.9-2.6 after.
+	sample := perfguard.Measure(t, 10, func() error {
 		var err error
 		if summary, err = db.ScanSummary(ctx); err != nil {
 			return err
 		}
 		recent, total, err = db.RecentScans(ctx, RecentScansFilter{})
 		return err
-	})
+	}, referenceScan(db, `SELECT COUNT(*) FROM scans WHERE snapshot_json LIKE '%zz-no-match%'`))
 	if summary.WorkspacesTotal != 10 || summary.ScansTotal != 2000 || len(recent) != DefaultRecentScansLimit || total != 2000 {
 		t.Fatalf("summary=%#v recent=%d total=%d", summary, len(recent), total)
 	}
 	if summary.ActiveScans == 0 {
 		t.Fatalf("expected active scans among 2000, got %#v", summary)
 	}
-	assertBudget(t, "Dashboard/RecentScans+ScanSummary (10x200)", p95, worst, 200*time.Millisecond)
+	// Limit 3.5: observed ratio 1.9-2.6 with the scan-kind indexes in place
+	// (idle and loaded); before the indexes the ratio was 3.95-4.74, so this
+	// limit sits between the two bands and re-catches a regression of
+	// exactly that magnitude.
+	perfguard.Assert(t, "Dashboard/RecentScans+ScanSummary (10x200)", sample, 3.5, 2*time.Second)
 }
 
 // TestLargeVolumeWorkspaceListView measures the exact repository call pattern
@@ -1280,7 +1292,10 @@ func TestLargeVolumeWorkspaceListView(t *testing.T) {
 	queries := 0
 	var latestScans int
 	var loopLatest map[string]string
-	p95, worst := measurePerf(t, 5, func() error {
+	// Observed ratio 7.0-15.8 (one CI outlier at 21.8); this scenario
+	// quantifies the N+1 cost, so its limit only catches a gross blowup.
+	ref := referenceScan(db, `SELECT COUNT(*) FROM scans WHERE snapshot_json LIKE '%zz-no-match%'`)
+	sample := perfguard.Measure(t, 5, func() error {
 		items, err := db.Workspaces(ctx)
 		if err != nil {
 			return err
@@ -1299,21 +1314,21 @@ func TestLargeVolumeWorkspaceListView(t *testing.T) {
 			}
 		}
 		return nil
-	})
+	}, ref)
 	if queries != 51 || latestScans != 50 {
 		t.Fatalf("queries=%d workspacesWithScans=%d want 51/50", queries, latestScans)
 	}
-	assertBudget(t, "GET /workspaces repository calls (N+1)", p95, worst, 500*time.Millisecond)
-	t.Logf("N+1 detail: 1 Workspaces() + 50 Scans() queries load every scan row and hydrate every 5KB snapshot: p95=%v worst=%v", p95, worst)
+	perfguard.Assert(t, "GET /workspaces repository calls (N+1)", sample, 25, 5*time.Second)
+	t.Logf("N+1 detail: 1 Workspaces() + 50 Scans() queries load every scan row and hydrate every 5KB snapshot: best=%v worst=%v", sample.Best, sample.Worst)
 
 	// The single-aggregate alternative resolves the same latest scans with one
 	// extra query instead of one full-history query per workspace.
 	var aggregate map[string]core.Scan
-	aggP95, aggWorst := measurePerf(t, 5, func() error {
+	agg := perfguard.Measure(t, 5, func() error {
 		var err error
 		aggregate, err = db.LatestScans(ctx)
 		return err
-	})
+	}, ref)
 	if len(aggregate) != 50 {
 		t.Fatalf("aggregate latest scans=%d want 50", len(aggregate))
 	}
@@ -1322,7 +1337,7 @@ func TestLargeVolumeWorkspaceListView(t *testing.T) {
 			t.Fatalf("aggregate latest scan for %s = %s, loop says %s", workspaceID, got.ID, scanID)
 		}
 	}
-	t.Logf("single-aggregate alternative (1 query, latest scan only): p95=%v worst=%v", aggP95, aggWorst)
+	t.Logf("single-aggregate alternative (1 query, latest scan only): best=%v worst=%v", agg.Best, agg.Worst)
 }
 
 // TestPruneKeepsComparisonAnchorAndSuppressionHistory pins the retention
