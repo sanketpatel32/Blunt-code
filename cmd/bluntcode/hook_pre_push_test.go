@@ -117,6 +117,27 @@ func TestHookPrePushForcePushUsesPresentRemoteTipDirectly(t *testing.T) {
 	}
 }
 
+func TestResolvePrePushBaseFallsBackWhenRemoteTipIsMissingLocally(t *testing.T) {
+	repo := prePushMainRepo(t, "print('base')\n")
+	baseSHA := cliDiffGit(t, repo, "rev-parse", "HEAD")
+	cliDiffGit(t, repo, "checkout", "-b", "feature")
+	localSHA := commitPrePushMainPy(t, repo, "print('feature')\n", "feature")
+	missingRemoteTip := strings.Repeat("f", 40)
+
+	base, err := resolvePrePushBase(context.Background(), repo, "origin", prePushRef{
+		localRef:  "refs/heads/feature",
+		localOID:  localSHA,
+		remoteRef: "refs/heads/feature",
+		remoteOID: missingRemoteTip,
+	})
+	if err != nil {
+		t.Fatalf("resolvePrePushBase: %v", err)
+	}
+	if base != baseSHA {
+		t.Fatalf("base = %s, want fallback merge-base %s", base, baseSHA)
+	}
+}
+
 func TestHookPrePushNewBranchUsesFallbackMergeBase(t *testing.T) {
 	repo := prePushMainRepo(t, "print('base')\n")
 	baseSHA := cliDiffGit(t, repo, "rev-parse", "HEAD")
