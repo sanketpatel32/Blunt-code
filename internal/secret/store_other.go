@@ -2,11 +2,12 @@
 
 package secret
 
-import "fmt"
+// Supported reports whether this platform has encrypted credential storage.
+func Supported() bool { return false }
 
 func protect([]byte) ([]byte, error) {
-	return nil, fmt.Errorf("credential storage is only supported on Windows")
+	return nil, ErrUnsupported
 }
 func unprotect([]byte) ([]byte, error) {
-	return nil, fmt.Errorf("credential storage is only supported on Windows")
+	return nil, ErrUnsupported
 }
