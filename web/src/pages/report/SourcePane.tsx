@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { api } from '../../api';
+import { useEffect, useId, useRef, useState } from 'react';
+import { api, type CloudAIPreview } from '../../api';
 import type { Finding } from '../../types';
 import { message } from '../../lib/notice';
 import { SEVERITY_LABELS, analyzerName, findingFixSuggestion, findingLocation, friendlyFindingTitle, ruleDocsUrl } from '../../lib/format';
@@ -70,11 +70,18 @@ export function SourcePane({
 }) {
   const preview = useLoad((signal) => api.findingPreview(scanId, finding.id, { signal }), [scanId, finding.id]);
   const settings = useLoad(api.settings, []);
+  const cloudConfirmID = useId();
   const [copied, setCopied] = useState(false);
   const [aiCopied, setAICopied] = useState(false);
   const [aiBusy, setAIBusy] = useState(false);
   const [aiError, setAIError] = useState('');
   const [aiResult, setAIResult] = useState<{ text: string } | null>(null);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudError, setCloudError] = useState('');
+  const [cloudPreview, setCloudPreview] = useState<CloudAIPreview | null>(null);
+  const [cloudConfirmed, setCloudConfirmed] = useState(false);
+  const [cloudResult, setCloudResult] = useState<{ text: string } | null>(null);
+  const [cloudCopied, setCloudCopied] = useState(false);
   const aiRequestSeq = useRef(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
   useEffect(() => { setCommentsOpen(false); }, [finding.id]);
@@ -84,6 +91,12 @@ export function SourcePane({
     setAIError('');
     setAIBusy(false);
     setAICopied(false);
+    setCloudPreview(null);
+    setCloudConfirmed(false);
+    setCloudResult(null);
+    setCloudError('');
+    setCloudBusy(false);
+    setCloudCopied(false);
   }, [finding.id, scanId]);
   useEffect(() => {
     if (!copied) return;
@@ -95,6 +108,11 @@ export function SourcePane({
     const timer = window.setTimeout(() => setAICopied(false), 2000);
     return () => window.clearTimeout(timer);
   }, [aiCopied]);
+  useEffect(() => {
+    if (!cloudCopied) return;
+    const timer = window.setTimeout(() => setCloudCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [cloudCopied]);
   /** Esc closes the pane wherever focus sits; arrows walk findings while focus is inside the pane.
    *  An open dialog (suppress, notes…) owns Escape though — closing the pane underneath it would
    *  dismiss the wrong layer, so skip and let the dialog's handler (which ignores events a pane
@@ -116,6 +134,7 @@ export function SourcePane({
   };
   const pinnedDiffScan = scanKind === 'diff';
   const localAIConfigured = pinnedDiffScan && settings.data?.local_ai_enabled === true && Boolean(settings.data.local_ai_endpoint && settings.data.local_ai_model);
+  const cloudAIConfigured = pinnedDiffScan && settings.data?.cloud_ai_enabled === true && Boolean(settings.data.cloud_ai_endpoint && settings.data.cloud_ai_model && settings.data.cloud_ai_key_configured);
   const requestLocalAI = async () => {
     const requestSeq = ++aiRequestSeq.current;
     setAIBusy(true);
@@ -130,6 +149,46 @@ export function SourcePane({
       if (requestSeq === aiRequestSeq.current) setAIBusy(false);
     }
   };
+  const requestCloudPreview = async () => {
+    const requestSeq = ++aiRequestSeq.current;
+    setCloudBusy(true);
+    setCloudError('');
+    setCloudPreview(null);
+    setCloudConfirmed(false);
+    setCloudResult(null);
+    try {
+      const preview = await api.cloudAIPreview(scanId, finding.id);
+      if (requestSeq === aiRequestSeq.current) setCloudPreview(preview);
+    } catch (error) {
+      if (requestSeq === aiRequestSeq.current) setCloudError(message(error));
+    } finally {
+      if (requestSeq === aiRequestSeq.current) setCloudBusy(false);
+    }
+  };
+  const sendCloudAI = async () => {
+    if (!cloudPreview || !cloudConfirmed) return;
+    const requestSeq = ++aiRequestSeq.current;
+    setCloudBusy(true);
+    setCloudError('');
+    try {
+      const result = await api.cloudAISend(scanId, finding.id, cloudPreview.payload_sha256, cloudPreview.confirmation_sha256);
+      if (requestSeq === aiRequestSeq.current) {
+        setCloudResult({ text: result.text });
+        setCloudPreview(null);
+        setCloudConfirmed(false);
+      }
+    } catch (error) {
+      if (requestSeq === aiRequestSeq.current) setCloudError(message(error));
+    } finally {
+      if (requestSeq === aiRequestSeq.current) setCloudBusy(false);
+    }
+  };
+  const copyCloudAI = async () => {
+    if (!cloudResult) return;
+    if (await copyToClipboard(cloudResult.text)) setCloudCopied(true);
+    else setCloudError('Could not copy the cloud AI remediation.');
+  };
+
   const copyLocalAI = async () => {
     if (!aiResult) return;
     if (await copyToClipboard(aiResult.text)) setAICopied(true);
@@ -183,6 +242,42 @@ export function SourcePane({
               <button type="button" className="text-button" onClick={() => void copyLocalAI()}>{aiCopied ? 'Copied' : 'Copy suggestion'}</button>
             </div>
             <pre><code>{aiResult.text}</code></pre>
+          </div>}
+        </div>
+        <div className="local-ai-panel cloud-ai-panel" aria-live="polite">
+          <div>
+            <strong>Cloud AI remediation</strong>
+            <p>Explicit two-step request only. First inspect the exact redacted payload and SHA256; nothing reaches the provider until you confirm that preview. The response is never applied or executed.</p>
+          </div>
+          {cloudAIConfigured ? (
+            <button type="button" className="button secondary" disabled={cloudBusy} onClick={() => void requestCloudPreview()}>{cloudBusy && !cloudPreview ? 'Preparing payload…' : cloudPreview ? 'Refresh payload preview' : 'Review cloud AI payload'}</button>
+          ) : (
+            <span className="muted" role="note">{!pinnedDiffScan ? 'Cloud AI needs a pinned diff scan.' : settings.loading ? 'Loading cloud AI settings…' : 'Cloud AI is off or missing a key in Settings.'}</span>
+          )}
+          {cloudError && <p className="local-ai-error" role="alert">{cloudError}</p>}
+          {cloudPreview && <div className="cloud-ai-preview">
+            <strong>Exact redacted provider payload (authorization headers excluded)</strong>
+            <div className="cloud-ai-destination">
+              <span className="cloud-ai-detail">Provider: <code>{cloudPreview.provider}</code></span>
+              <span className="cloud-ai-detail">Destination: <code>{cloudPreview.endpoint}</code></span>
+              <span className="cloud-ai-detail">Model: <code>{cloudPreview.model}</code></span>
+              <span className="cloud-ai-detail">Scan profile: <code>{cloudPreview.scan_profile}</code></span>
+            </div>
+            <pre><code>{cloudPreview.payload}</code></pre>
+            <span className="cloud-ai-hash">Payload SHA256: <code>{cloudPreview.payload_sha256}</code></span>
+            <span className="cloud-ai-hash">Confirmation SHA256: <code>{cloudPreview.confirmation_sha256}</code></span>
+            <div className="cloud-ai-confirm">
+              <input id={cloudConfirmID} type="checkbox" checked={cloudConfirmed} onChange={(event) => setCloudConfirmed(event.target.checked)} disabled={cloudBusy} />
+              <label htmlFor={cloudConfirmID}>I reviewed this exact payload and both SHA256 values for this finding and destination.</label>
+            </div>
+            <button type="button" className="button secondary" disabled={!cloudConfirmed || cloudBusy} onClick={() => void sendCloudAI()}>{cloudBusy ? 'Sending confirmed payload…' : 'Send confirmed payload'}</button>
+          </div>}
+          {cloudResult && <div className="local-ai-result">
+            <div className="local-ai-result-head">
+              <span>Read-only cloud suggestion — review before editing.</span>
+              <button type="button" className="text-button" onClick={() => void copyCloudAI()}>{cloudCopied ? 'Copied' : 'Copy suggestion'}</button>
+            </div>
+            <pre><code>{cloudResult.text}</code></pre>
           </div>}
         </div>
         {docsUrl && <a href={docsUrl} target="_blank" rel="noreferrer" title="Opens the rule's documentation">Rule docs</a>}

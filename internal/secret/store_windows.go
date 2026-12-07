@@ -11,6 +11,9 @@ import (
 
 const cryptProtectUIForbidden = 0x1
 
+// Supported reports whether this platform has encrypted credential storage.
+func Supported() bool { return true }
+
 func protect(value []byte) ([]byte, error) {
 	if len(value) == 0 {
 		return nil, fmt.Errorf("cannot protect an empty credential")

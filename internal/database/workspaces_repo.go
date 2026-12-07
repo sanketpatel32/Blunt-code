@@ -363,11 +363,16 @@ type AppSettings struct {
 	// to api.github.com). Off by default; manual checks stay explicit.
 	UpdateCheck bool `json:"update_check"`
 	// LocalAI is the explicitly configured G2 loopback remediation provider.
-	// It is disabled and empty by default; no cloud provider or credential is
-	// part of these settings.
+	// It is disabled and empty by default.
 	LocalAIEnabled  bool   `json:"local_ai_enabled"`
 	LocalAIEndpoint string `json:"local_ai_endpoint,omitempty"`
 	LocalAIModel    string `json:"local_ai_model,omitempty"`
+	// CloudAI is the explicitly configured G3 bring-your-own-key provider.
+	// Credentials never appear here; they live only in the encrypted vault.
+	CloudAIEnabled  bool   `json:"cloud_ai_enabled"`
+	CloudAIProvider string `json:"cloud_ai_provider,omitempty"`
+	CloudAIEndpoint string `json:"cloud_ai_endpoint,omitempty"`
+	CloudAIModel    string `json:"cloud_ai_model,omitempty"`
 }
 
 func (d *DB) AppSettings(ctx context.Context) (AppSettings, error) {

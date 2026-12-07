@@ -9,11 +9,13 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"bluntcode/internal/cloudai"
 	"bluntcode/internal/config"
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
@@ -22,6 +24,7 @@ import (
 	"bluntcode/internal/prscan"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
+	"bluntcode/internal/secret"
 	"bluntcode/internal/tools"
 )
 
@@ -68,6 +71,11 @@ type Server struct {
 	checkRoot   func(root string) string
 	rootTimeout time.Duration
 	probes      rootProber
+	// cloudAI and cloudAIVault are dependency seams for G3 tests. Production
+	// uses the package's direct public-HTTPS client and the DPAPI vault.
+	cloudAI             *cloudai.Client
+	cloudAIVault        cloudAICredentialVault
+	cloudAIVaultEnabled bool
 }
 
 // scanDetail is a scan payload enriched for single-scan views: the analyzer
@@ -124,7 +132,7 @@ func New(db *database.DB, bus *events.Bus, scanService *scans.Service, toolServi
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{db: db, bus: bus, scans: scanService, tools: toolService, paths: paths, version: version, log: logger, mux: http.NewServeMux(), openFolder: openFolderInExplorer, cache: newWorkspaceCaches(), token: mustToken(), integrations: newIntegrationDeps(paths.DataDir), checkRoot: checkWorkspaceRoot, rootTimeout: rootCheckTimeout}
+	s := &Server{db: db, bus: bus, scans: scanService, tools: toolService, paths: paths, version: version, log: logger, mux: http.NewServeMux(), openFolder: openFolderInExplorer, cache: newWorkspaceCaches(), token: mustToken(), integrations: newIntegrationDeps(paths.DataDir), checkRoot: checkWorkspaceRoot, rootTimeout: rootCheckTimeout, cloudAI: cloudai.NewClient(nil), cloudAIVault: fileCloudAIVault{dir: filepath.Join(paths.DataDir, "credentials")}, cloudAIVaultEnabled: secret.Supported()}
 	prStore := prscan.NewStore(paths.DataDir)
 	prService := prscan.NewService(prStore, s.integrations.resolver)
 	prService.SetOfflineChecker(func(ctx context.Context) bool {
@@ -185,6 +193,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/stats", s.globalStats)
 	s.mux.HandleFunc("GET /api/v1/settings", s.getSettings)
 	s.mux.HandleFunc("PATCH /api/v1/settings", s.updateSettings)
+	s.mux.HandleFunc("PUT /api/v1/cloud-ai/credentials/{provider}", s.putCloudAICredential)
+	s.mux.HandleFunc("DELETE /api/v1/cloud-ai/credentials/{provider}", s.deleteCloudAICredential)
 	s.mux.HandleFunc("GET /api/v1/workspaces", s.listWorkspaces)
 	s.mux.HandleFunc("POST /api/v1/system/seed-demo", s.seedDemo)
 	s.mux.HandleFunc("POST /api/v1/system/unseed-demo", s.unseedDemo)
@@ -245,6 +255,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/compare", s.scanCompare)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/findings/{findingID}/preview", s.findingPreview)
 	s.mux.HandleFunc("POST /api/v1/scans/{id}/findings/{findingID}/ai-remediation", s.findingLocalAI)
+	s.mux.HandleFunc("POST /api/v1/scans/{id}/findings/{findingID}/cloud-ai/preview", s.cloudAIPreview)
+	s.mux.HandleFunc("POST /api/v1/scans/{id}/findings/{findingID}/cloud-ai/send", s.cloudAISend)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/report", s.report)
 	s.mux.Handle("GET /api/v1/scans/{id}/report.md", exportDeadline(http.HandlerFunc(s.reportMarkdown)))
 	s.mux.Handle("GET /api/v1/scans/{id}/report.sarif", exportDeadline(http.HandlerFunc(s.reportSARIF)))
@@ -364,7 +376,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Could not load application settings.")
 		return
 	}
-	writeJSON(w, 200, value)
+	writeJSON(w, 200, s.settingsPayload(value))
 }
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var input struct {
@@ -374,6 +386,10 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		LocalAIEnabled  *bool   `json:"local_ai_enabled"`
 		LocalAIEndpoint *string `json:"local_ai_endpoint"`
 		LocalAIModel    *string `json:"local_ai_model"`
+		CloudAIEnabled  *bool   `json:"cloud_ai_enabled"`
+		CloudAIProvider *string `json:"cloud_ai_provider"`
+		CloudAIEndpoint *string `json:"cloud_ai_endpoint"`
+		CloudAIModel    *string `json:"cloud_ai_model"`
 	}
 	if err := decode(r, &input); err != nil {
 		var syntax *json.SyntaxError
@@ -384,7 +400,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "INVALID_SETTINGS", "Provide valid settings fields.")
 		return
 	}
-	if input.Offline == nil && input.OpenBrowser == nil && input.UpdateCheck == nil && input.LocalAIEnabled == nil && input.LocalAIEndpoint == nil && input.LocalAIModel == nil {
+	if input.Offline == nil && input.OpenBrowser == nil && input.UpdateCheck == nil && input.LocalAIEnabled == nil && input.LocalAIEndpoint == nil && input.LocalAIModel == nil && input.CloudAIEnabled == nil && input.CloudAIProvider == nil && input.CloudAIEndpoint == nil && input.CloudAIModel == nil {
 		fail(w, 400, "INVALID_SETTINGS", "Provide at least one settings field.")
 		return
 	}
@@ -411,9 +427,41 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	if input.LocalAIModel != nil {
 		value.LocalAIModel = strings.TrimSpace(*input.LocalAIModel)
 	}
+	if input.CloudAIEnabled != nil {
+		value.CloudAIEnabled = *input.CloudAIEnabled
+	}
+	if input.CloudAIProvider != nil {
+		value.CloudAIProvider = strings.TrimSpace(*input.CloudAIProvider)
+	}
+	if input.CloudAIEndpoint != nil {
+		value.CloudAIEndpoint = strings.TrimSpace(*input.CloudAIEndpoint)
+	}
+	if input.CloudAIModel != nil {
+		value.CloudAIModel = strings.TrimSpace(*input.CloudAIModel)
+	}
 	if err := localai.ValidateConfig(localai.Config{Enabled: value.LocalAIEnabled, Endpoint: value.LocalAIEndpoint, Model: value.LocalAIModel}); err != nil {
 		fail(w, 422, "INVALID_LOCAL_AI_CONFIG", err.Error())
 		return
+	}
+	cloudCfg := cloudAIConfig(value)
+	if err := cloudai.ValidateConfig(cloudCfg); err != nil {
+		fail(w, 422, "INVALID_CLOUD_AI_CONFIG", err.Error())
+		return
+	}
+	if cloudCfg.Enabled {
+		if !s.cloudAIVaultEnabled {
+			fail(w, 400, "UNSUPPORTED_PLATFORM", "Encrypted cloud AI credential storage is only available on Windows.")
+			return
+		}
+		_, configured, err := s.cloudAIKey(cloudCfg.Provider)
+		if err != nil {
+			fail(w, 500, "CLOUD_AI_VAULT_ERROR", "Could not read the encrypted cloud AI key.")
+			return
+		}
+		if !configured {
+			fail(w, 422, "CLOUD_AI_KEY_REQUIRED", "Save the provider's cloud AI key in encrypted storage before enabling cloud AI.")
+			return
+		}
 	}
 	if err := s.db.SaveAppSettings(r.Context(), value); err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not save application settings.")
@@ -422,7 +470,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	if s.tools != nil {
 		s.tools.SetOffline(value.Offline)
 	}
-	writeJSON(w, 200, value)
+	writeJSON(w, 200, s.settingsPayload(value))
 }
 
 // viewPrefetch carries what the list endpoint loaded in bulk: analyzer runs
