@@ -5,9 +5,13 @@ the same analyzer pipeline the desktop app uses can gate a build. Progress
 streams to stderr, the summary (or report document) goes to stdout, and the
 exit code reflects the scan outcome.
 
-The executable is Windows-only today: data directories resolve under
-`LOCALAPPDATA`, and the managed analyzers are windows-amd64 binaries. Run it
-on a Windows runner (`windows-latest`) in hosted CI.
+The desktop app stays Windows-only. CI can use the Windows zip on
+`windows-latest` or the Linux amd64 tarball on `ubuntu-latest`. Linux data
+resolves under `$XDG_DATA_HOME/bluntcode` (or `~/.local/share/bluntcode` when
+XDG is unset); Windows data resolves under `%LOCALAPPDATA%\BluntCode`. Managed
+analyzer coverage differs by platform — see the platform matrix in
+[analyzers.md](analyzers.md) — and a tool without a platform entry degrades
+the scan honestly instead of passing silently.
 
 ## Exit codes
 
@@ -35,8 +39,8 @@ scan on stderr and the loop keeps watching. Only Ctrl+C (exit 130) stops it.
 
 The data directory is single-instance locked, exactly like the app. A CI step
 that runs while another Blunt Code process holds the lock exits 3 with a
-clear message; redirect `LOCALAPPDATA` (see the workflow below) to isolate CI
-state completely.
+clear message; redirect `LOCALAPPDATA` on Windows or `XDG_DATA_HOME` on Linux
+(see the workflows below) to isolate CI state completely.
 
 ## The gate: `--fail-on` and `--max-findings`
 
@@ -126,6 +130,98 @@ Fixed, Existing, and NotEvaluated findings separately. Source preview reads
 the pinned base/head commit for committed scans, uses the fixed base row as a
 fallback, and reports index or unavailable PR content as unavailable instead
 of reading arbitrary paths.
+
+## Linux package CI templates
+
+The Linux release artifact is `BluntCode-X.Y.Z-linux-amd64.tar.gz`, with a
+`.sha256` sidecar and a `.sha256.sig` sidecar when the checksum is signed.
+The package contains a static linux/amd64 `bluntcode` executable plus the
+README, license, and third-party notices; it does not need Go, Node, Python,
+or another system runtime. Replace `X.Y.Z` with the release version, verify
+the checksum before extracting, and set `XDG_DATA_HOME` to a workspace-local
+directory so the scan database and managed tools stay disposable.
+
+### GitHub Actions pull-request diff gate
+
+```yaml
+name: Blunt Code diff gate
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Blunt Code
+        shell: bash
+        env:
+          BC_VERSION: "X.Y.Z"
+        run: |
+          set -euo pipefail
+          asset="BluntCode-${BC_VERSION}-linux-amd64.tar.gz"
+          base="https://github.com/sanketpatel32/Blunt-code/releases/download/v${BC_VERSION}"
+          curl -fsSLO "$base/$asset"
+          curl -fsSLO "$base/$asset.sha256"
+          sha256sum -c "$asset.sha256"
+          tar -xzf "$asset"
+          echo "BLUNT_BIN=$PWD/${asset%.tar.gz}/bluntcode" >> "$GITHUB_ENV"
+
+      - name: Scan the pull request diff
+        shell: bash
+        env:
+          XDG_DATA_HOME: ${{ github.workspace }}/.blunt-ci-data
+        run: |
+          "$BLUNT_BIN" scan . --diff "${{ github.event.pull_request.base.sha }}" --head "$GITHUB_SHA" --profile standard --fail-on high+ --quiet
+```
+
+`fetch-depth: 0` keeps the base commit and merge ancestry available. The scan
+uses the pinned merge commit GitHub checks out for the pull request. Add
+`--format github` if inline annotations are wanted.
+
+### Bitbucket Pipelines pull-request diff gate
+
+`bitbucket-pipelines.yml`:
+
+```yaml
+image: debian:bookworm-slim
+
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Blunt Code diff gate
+          clone:
+            depth: full
+          script:
+            - apt-get update -qq
+            - apt-get install -y -qq ca-certificates curl git coreutils gzip tar
+            - |
+              set -e
+              BC_VERSION="X.Y.Z"
+              asset="BluntCode-${BC_VERSION}-linux-amd64.tar.gz"
+              base="https://github.com/sanketpatel32/Blunt-code/releases/download/v${BC_VERSION}"
+              curl -fsSLO "$base/$asset"
+              curl -fsSLO "$base/$asset.sha256"
+              sha256sum -c "$asset.sha256"
+              tar -xzf "$asset"
+              XDG_DATA_HOME="$BITBUCKET_CLONE_DIR/.blunt-ci-data" "./${asset%.tar.gz}/bluntcode" scan . --diff "$BITBUCKET_PR_DESTINATION_COMMIT" --profile standard --fail-on high+ --quiet
+```
+
+Bitbucket's `pull-requests` trigger merges the destination branch into the
+checkout before the step runs, so omitting `--head` scans that checkout as the
+head. `BITBUCKET_PR_DESTINATION_COMMIT` pins the destination tip the pipeline
+reported; `clone: depth: full` keeps that commit and the merge ancestry
+available because Bitbucket's default clone is shallow. Atlassian does not
+trigger pull-request pipelines for pull requests from forked repositories.
 
 ## Baselines: adopt the gate without drowning in old debt
 

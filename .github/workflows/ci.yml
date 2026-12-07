@@ -54,6 +54,32 @@ jobs:
       - name: go test
         run: go test ./...
 
+  linux-package:
+    name: Linux package smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build and sign Linux package
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/bluntcode-release-signing.key"
+          trap 'rm -f "$key"' EXIT
+          public_key=$(go run ./cmd/releasesign keygen -out "$key")
+          ./scripts/package-linux.sh --output-dir dist --signing-key-file "$key" --skip-pinned-key-verify
+          echo "BLUNT_TEST_SIGNING_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
+      - name: Verify and smoke-test Linux package
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=$(find dist -maxdepth 1 -type f -name 'BluntCode-*-linux-amd64.tar.gz' -print -quit)
+          test -n "$archive"
+          ./scripts/smoke-linux-package.sh "$archive" "$BLUNT_TEST_SIGNING_PUBLIC_KEY"
+
   web:
     name: Web
     runs-on: ubuntu-latest
