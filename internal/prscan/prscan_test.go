@@ -190,7 +190,9 @@ func (f *fakeForge) GetPR(context.Context, forge.RepoRef, int) (forge.PR, error)
 	}
 	return f.prs[len(f.prs)-1], nil
 }
-func (f *fakeForge) ListOpenPRs(context.Context, forge.RepoRef) ([]forge.PR, error) { return nil, nil }
+func (f *fakeForge) ListOpenPRs(context.Context, forge.RepoRef) ([]forge.PR, int, error) {
+	return nil, 0, nil
+}
 func (f *fakeForge) BranchTip(context.Context, forge.RepoRef, string) (string, error) {
 	return "", nil
 }

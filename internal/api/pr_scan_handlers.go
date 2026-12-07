@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"bluntcode/internal/forge"
 	"bluntcode/internal/prscan"
 	"bluntcode/internal/scans"
 )
@@ -24,6 +25,7 @@ func (s *Server) startPRScan(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		PR      string `json:"pr"`
 		Profile string `json:"profile"`
+		FailOn  string `json:"fail_on"`
 	}
 	if err := decode(r, &input); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
 		fail(w, 400, "INVALID_JSON", "Invalid pull request scan request.")
@@ -32,6 +34,15 @@ func (s *Server) startPRScan(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(input.PR) == "" {
 		failField(w, 400, "INVALID_PR_REQUEST", "pr is required.", "pr")
 		return
+	}
+	var failOn scans.SeveritySpec
+	if strings.TrimSpace(input.FailOn) != "" {
+		spec, err := scans.ParseSeveritySpec(input.FailOn)
+		if err != nil {
+			failField(w, 400, "INVALID_PR_REQUEST", err.Error(), "fail_on")
+			return
+		}
+		failOn = spec
 	}
 	if s.offlineEnabled(r) {
 		fail(w, http.StatusConflict, "OFFLINE", "Offline mode is enabled; turn it off in Settings to scan a pull request.")
@@ -60,6 +71,9 @@ func (s *Server) startPRScan(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// An explicit fail_on overrides the base commit's gate; Prepare fills
+	// the gate from the base config only when it is still empty.
+	req.Gate.FailOn = failOn
 	if s.scans == nil {
 		fail(w, 503, "SCAN_ENGINE_UNAVAILABLE", "The scan engine is unavailable.")
 		return
@@ -77,6 +91,44 @@ func (s *Server) startPRScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 202, scan)
+}
+
+// listPullRequests lists the open PRs of the workspace's origin repository.
+// ?filter=mine|review narrows by the credential's identity.
+func (s *Server) listPullRequests(w http.ResponseWriter, r *http.Request) {
+	work, ok := s.workspace(r)
+	if !ok {
+		fail(w, 404, "WORKSPACE_NOT_FOUND", "Workspace was not found.")
+		return
+	}
+	filter := r.URL.Query().Get("filter")
+	if filter != "" && filter != prscan.FilterMine && filter != prscan.FilterReview {
+		failField(w, 400, "INVALID_FILTER", "filter must be mine or review.", "filter")
+		return
+	}
+	if s.prScans == nil {
+		fail(w, 503, "SCAN_ENGINE_UNAVAILABLE", "The scan engine is unavailable.")
+		return
+	}
+	list, err := s.prScans.ListOpen(r.Context(), work, filter)
+	if err != nil {
+		switch {
+		case errors.Is(err, prscan.ErrOffline):
+			fail(w, http.StatusConflict, "OFFLINE", "Offline mode is enabled; turn it off in Settings to list pull requests.")
+		case errors.Is(err, prscan.ErrInvalidInput):
+			fail(w, http.StatusUnprocessableEntity, "WORKSPACE_REMOTE_UNSUPPORTED", err.Error())
+		case errors.Is(err, forge.ErrNoIdentity):
+			failField(w, http.StatusUnprocessableEntity, "IDENTITY_UNAVAILABLE", "The credential exposes no user identity, so the mine and review filters are unavailable.", "filter")
+		case errors.Is(err, forge.ErrAuth):
+			fail(w, http.StatusUnprocessableEntity, "INTEGRATION_CREDENTIAL_REJECTED", err.Error())
+		case errors.Is(err, forge.ErrNotFound):
+			fail(w, http.StatusUnprocessableEntity, "INTEGRATION_REPOSITORY_INACCESSIBLE", err.Error())
+		default:
+			fail(w, http.StatusBadGateway, "FORGE_REQUEST_FAILED", err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 // cleanPRScanRefs is deliberately best-effort after the row deletion has

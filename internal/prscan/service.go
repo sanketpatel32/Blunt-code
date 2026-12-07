@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -80,13 +81,9 @@ func (s *Service) BuildRequest(ctx context.Context, work core.Workspace, prInput
 		}
 		profile = parsed
 	}
-	origin, err := s.readOrigin(ctx, work.RootPath)
+	workspaceRepo, err := s.workspaceRepo(ctx, work)
 	if err != nil {
-		return scans.DiffRequest{}, fmt.Errorf("%w: workspace has no readable origin remote", ErrInvalidInput)
-	}
-	workspaceRepo, err := forge.ParseRemote(origin)
-	if err != nil {
-		return scans.DiffRequest{}, fmt.Errorf("%w: workspace origin is not a supported GitHub or Bitbucket repository", ErrInvalidInput)
+		return scans.DiffRequest{}, err
 	}
 	repo := workspaceRepo
 	number := 0
@@ -118,6 +115,140 @@ func (s *Service) BuildRequest(ctx context.Context, work core.Workspace, prInput
 		},
 	}, nil
 }
+
+func (s *Service) workspaceRepo(ctx context.Context, work core.Workspace) (forge.RepoRef, error) {
+	origin, err := s.readOrigin(ctx, work.RootPath)
+	if err != nil {
+		return forge.RepoRef{}, fmt.Errorf("%w: workspace has no readable origin remote", ErrInvalidInput)
+	}
+	repo, err := forge.ParseRemote(origin)
+	if err != nil {
+		return forge.RepoRef{}, fmt.Errorf("%w: workspace origin is not a supported GitHub or Bitbucket repository", ErrInvalidInput)
+	}
+	return repo, nil
+}
+
+// List filters accepted by ListOpen. Both need the credential's identity.
+const (
+	FilterMine   = "mine"
+	FilterReview = "review"
+)
+
+// ErrOffline is returned before any forge call when offline mode is on.
+var ErrOffline = errors.New("offline mode is enabled; turn it off in Settings to reach GitHub or Bitbucket")
+
+// ListedPR is the inbox/CLI view of one open pull request.
+type ListedPR struct {
+	Number             int       `json:"number"`
+	Title              string    `json:"title"`
+	Author             string    `json:"author"`
+	URL                string    `json:"url"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	BaseBranch         string    `json:"base_branch"`
+	HeadBranch         string    `json:"head_branch"`
+	HeadSHA            string    `json:"head_sha"`
+	FromFork           bool      `json:"from_fork"`
+	RequestedReviewers []string  `json:"requested_reviewers"`
+}
+
+type PRList struct {
+	Repository string     `json:"repository"`
+	Items      []ListedPR `json:"items"`
+	// Omitted counts open PRs the forge returned but that could not be read
+	// (for example a deleted-fork source). They are left out of Items and,
+	// since their metadata is unusable, are not matched against filters.
+	Omitted int `json:"omitted"`
+}
+
+// ListOpen lists the open pull requests of the workspace's origin repository.
+// "mine" keeps PRs the credential's user authored; "review" keeps PRs that
+// request the user's review. Both fail with forge.ErrNoIdentity when the
+// credential exposes no user (anonymous access, Bitbucket access tokens) or
+// no immutable account ID: matching on user-settable names would let anyone
+// make their PR appear under another user's filter.
+func (s *Service) ListOpen(ctx context.Context, work core.Workspace, filter string) (PRList, error) {
+	if filter != "" && filter != FilterMine && filter != FilterReview {
+		return PRList{}, fmt.Errorf("%w: filter must be mine or review", ErrInvalidInput)
+	}
+	if s.resolver == nil {
+		return PRList{}, fmt.Errorf("PR scan service is not configured")
+	}
+	if s.offline != nil && s.offline(ctx) {
+		return PRList{}, ErrOffline
+	}
+	repo, err := s.workspaceRepo(ctx, work)
+	if err != nil {
+		return PRList{}, err
+	}
+	resolution, err := s.resolver.ResolveForRepository(ctx, repo.Host, repo)
+	if err != nil {
+		return PRList{}, err
+	}
+	credential := resolution.Credential
+	client, err := s.newForge(credential)
+	if err != nil {
+		return PRList{}, forgeError(err, credential)
+	}
+	prs, omitted, err := client.ListOpenPRs(ctx, repo)
+	if err != nil {
+		return PRList{}, forgeError(err, credential)
+	}
+	userID := ""
+	if filter != "" {
+		identity, err := client.Identity(ctx)
+		if err != nil {
+			return PRList{}, forgeError(err, credential)
+		}
+		if identity.ID == "" {
+			return PRList{}, &sentinelError{message: "the credential's identity has no account ID to match pull requests against", sentinel: forge.ErrNoIdentity}
+		}
+		userID = identity.ID
+	}
+	list := PRList{Repository: string(repo.Host) + "/" + repo.Owner + "/" + repo.Repo, Items: []ListedPR{}, Omitted: omitted}
+	for _, pr := range prs {
+		if filter == FilterMine && pr.AuthorID != userID {
+			continue
+		}
+		if filter == FilterReview && !slices.Contains(pr.RequestedReviewerIDs, userID) {
+			continue
+		}
+		reviewers := pr.RequestedReviewers
+		if reviewers == nil {
+			reviewers = []string{}
+		}
+		list.Items = append(list.Items, ListedPR{
+			Number: pr.Number, Title: pr.Title, Author: pr.Author, URL: pr.URL, UpdatedAt: pr.UpdatedAt,
+			BaseBranch: pr.BaseBranch, HeadBranch: pr.HeadBranch, HeadSHA: pr.HeadSHA, FromFork: pr.FromFork,
+			RequestedReviewers: reviewers,
+		})
+	}
+	return list, nil
+}
+
+// forgeError scrubs credential material while keeping the forge sentinel
+// callers map to status codes, and says when the request ran anonymously.
+func forgeError(err error, credential auth.Credential) error {
+	scrubbed := scrubCredentialError(err, credential).Error()
+	for _, sentinel := range []error{forge.ErrAuth, forge.ErrNotFound, forge.ErrNoIdentity} {
+		if !errors.Is(err, sentinel) {
+			continue
+		}
+		if credential.Kind == auth.KindAnonymous {
+			name, _, _ := strings.Cut(string(credential.Host), ".")
+			scrubbed += " (no " + string(credential.Host) + " credential was found; run `bluntcode auth login " + name + "`)"
+		}
+		return &sentinelError{message: scrubbed, sentinel: sentinel}
+	}
+	return errors.New(scrubbed)
+}
+
+type sentinelError struct {
+	message  string
+	sentinel error
+}
+
+func (e *sentinelError) Error() string { return e.message }
+func (e *sentinelError) Unwrap() error { return e.sentinel }
 
 func numericPR(value string) bool {
 	value = strings.TrimSpace(value)
