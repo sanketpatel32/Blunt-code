@@ -32,9 +32,12 @@ per hour). Private repositories, the summary comment, and the **Mine** and
 | GitHub.com | Fine-grained PAT limited to selected repos | Contents: Read, Pull requests: Read | Pull requests: Read and write | Yes |
 | GitHub.com | Already signed in to `gh` or Git Credential Manager | Used automatically | If the token allows it | Yes |
 | Bitbucket Cloud | Atlassian API token with scopes (email + token) | `read:repository:bitbucket`, `read:pullrequest:bitbucket` | `read:pullrequest:bitbucket` | Add `read:user:bitbucket` |
-| Bitbucket Cloud | Repository or workspace access token | Repositories: Read, Pull requests: Read | Pull requests: Read | Not available (no user identity) |
+| Bitbucket Cloud | Repository or workspace access token | Repositories: Read, Pull requests: Read | Pull requests: Write | Not available (no user identity) |
 
-The comment scopes come from the hosts' documentation and have not been checked
+The two Bitbucket rows genuinely differ: Atlassian documents commenting under
+the user API token's `read:pullrequest:bitbucket` scope, but assigns it to
+**Pull requests: Write** for repository and workspace access tokens. The scopes
+come from the hosts' documentation and have not been checked
 against the live APIs. A host that refuses the write returns
 `COMMENT_PERMISSION_DENIED`; widen the token and retry. Bitbucket app passwords
 reached end of life on 2026-07-28 and are not supported.
@@ -127,7 +130,7 @@ a PR cannot loosen its own gate. Precedence, highest first:
   `high+`.
 
 ```yaml
-# .bluntcode.yml on the base branch
+# .bluntcode.yml at the merge-base commit
 version: 1
 pr:
   profile: standard
@@ -143,7 +146,7 @@ checked" and offers **Rescan with deep**. `pentest` is refused for PR scans.
 | Coverage | Rule |
 | :--- | :--- |
 | Inputs | Changed files on both sides. On `deep`, also the unchanged dependency inputs next to changed manifests |
-| Analyzers | The profile's analyzers minus `license-scan`, `sonarqube` and `dast-probe`. The static `pentest` analyzer stays on |
+| Analyzers | The profile's analyzers minus `license-scan`, `sonarqube` and `dast-probe`, and minus `container-trivy` because PR scans run untrusted (Trivy can't disable remote Terraform module downloads, so IaC is not checked rather than partially checked). The static `pentest` analyzer stays on |
 | Dependency CVEs | `deep` only (OSV downloads advisory databases); otherwise "not checked" |
 | Repo-controlled behavior | Head-side control files (analyzer configs, ignore files) are left out. Inline suppressions are disabled where the tool allows it, or reported as `inline-suppression-added` where it doesn't. Ignore rules and config come from the base commit |
 
@@ -158,7 +161,7 @@ missed.
 | **Introduced** | New on a changed line, in an added file, or a file-level finding in a changed file or dependency input |
 | **Related** | New, but not on a changed line of a changed file |
 | **Existing** | Also present at the base. Hidden unless you turn on **Show existing** |
-| **Fixed** | Present at the base and gone at the head, confirmed by the same analyzer evaluating the file |
+| **Fixed** | Present at the base and gone at the head — either the file was deleted, or the same analyzer evaluated it at the head and no longer reports it |
 | **Not evaluated** | Present at the base, but the head side couldn't confirm it was fixed |
 
 The verdict is the first row that applies:
@@ -195,7 +198,8 @@ Blunt Code never posts on its own. To post:
 
 The body contains the verdict, counts per tier, up to 20 Introduced rows
 (severity, rule ID, analyzer and a `path:line` link pinned to the scanned head
-commit), the Fixed count and the Blunt Code version. It never contains finding
+commit), the Fixed count, the scanned head and base-tip commit prefixes, and
+the Blunt Code version. It never contains finding
 messages, titles or code snippets. Every field is escaped, so file names can't
 inject Markdown, links or mentions.
 
@@ -226,7 +230,8 @@ PUT /api/v1/workspaces/{id}/pr-watch
 PRs and queues a scan, one at a time, only for PRs never scanned or whose head
 or base tip moved since their last scan. It runs only while the app is open,
 pauses in offline mode, backs off after forge errors (honoring `Retry-After`),
-and never posts a comment. GitHub list requests are revalidated with ETags;
+and never posts a comment. A scan that fails before recording its result is
+not retried at the same head until the app restarts or the head moves. GitHub list requests are revalidated with ETags;
 Bitbucket list requests are not cached, so each poll re-reads every page.
 
 ## Git hooks
@@ -288,9 +293,13 @@ deliberately; nothing is scanned.
   1-minute timeout, and `on_timeout: fail` then blocks the push. Raise
   `hooks.pre_push.timeout`, set `on_timeout: allow`, or push once with
   `git push --no-verify` and rely on CI for that push.
-- **Push to a named remote.** The pre-push hook refuses `git push <url>` and
-  `git push <path>`, because it needs a remote name to find the remote's
-  branches. Add a remote (`git remote add backup <url>`) and push to it.
+- **Push to a named remote.** The pre-push hook refuses `git push <url>`,
+  because it needs a remote name to find the remote's branches. Most path
+  spellings are rejected too, but a path that is spelled exactly like a valid
+  remote name (for example `mirror` or `backup/repo`) can't be told apart from
+  one: the hook then finds no remote-tracking branches and scans the push as a
+  whole-tree first push rather than refusing it. Add a remote
+  (`git remote add backup <url>`) and push to it.
 - Hook scans use the analyzers installed on this machine. A missing or failing
   analyzer makes the result incomplete, which blocks (exit 3).
 
@@ -303,10 +312,14 @@ Windows-only. Data lives under `$XDG_DATA_HOME/bluntcode`, else
 
 - The encrypted vault is Windows-only, so `auth login` can't store a token.
   Use the environment variables, `gh`, or Git Credential Manager.
-- Trivy, Checkov and SonarQube have no Linux build yet (see
-  [analyzers.md](analyzers.md#managed-tool-platform-matrix)). When one of them
-  applies to the changed files, the verdict is Incomplete rather than a silent
-  pass.
+- Blunt Code can't install Trivy, Checkov or SonarQube on Linux yet (see
+  [analyzers.md](analyzers.md#managed-tool-platform-matrix)). For PR scans this
+  only affects Checkov: Trivy is excluded from untrusted PR scans and
+  SonarQube from every diff scan on all platforms (see
+  [What a PR scan covers](#what-a-pr-scan-covers)), so their absence changes
+  nothing. When Checkov applies to the changed files and is missing, the
+  verdict is Incomplete rather than a silent pass; the same applies to any
+  other eligible analyzer that can't run.
 - Release downloads don't include a Linux package yet: the published releases
   ship only the Windows zip, so the `linux-amd64.tar.gz` URLs in
   [ci.md](ci.md#linux-package-ci-templates) return 404 until a release

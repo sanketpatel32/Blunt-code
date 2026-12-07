@@ -5,9 +5,10 @@ or Blunt Code cloud backend. Source, findings, reports, and your dependency
 inventory are never uploaded to Blunt Code. The only AI providers it can contact
 are the optional local endpoint and the explicitly configured bring-your-own-key
 cloud endpoint described below; both are off by default. Pull request review
-talks only to the GitHub or Bitbucket repository you point it at, and the only
-thing it ever writes there is the summary comment you preview and confirm; see
-[Pull request review](#pull-request-review).
+talks to the GitHub or Bitbucket repository you point it at, and the only thing
+it ever writes there is the summary comment you preview and confirm; see
+[Pull request review](#pull-request-review). Deep-profile PR scans also make
+the analyzer-managed downloads listed in the outbound-requests table below.
 
 An optional local AI remediation feature is off by default. If you explicitly
 configure a loopback OpenAI-compatible endpoint, enable it, and then request
@@ -74,11 +75,15 @@ approved.
 
 ## Pull request review
 
-Pull request review ([pr-review.md](pr-review.md)) contacts only the host of the
+Pull request review ([pr-review.md](pr-review.md)) contacts the host of the
 workspace's `origin` remote: `api.github.com` and `github.com`, or
-`api.bitbucket.org` and `bitbucket.org`. Every request is HTTPS to those exact
-origins. Redirects are refused, and pagination links that point elsewhere are
-rejected.
+`api.bitbucket.org` and `bitbucket.org`. Every forge API and git request is
+HTTPS to those exact origins. Redirects are refused, and pagination links that
+point elsewhere are rejected. Separately from this forge traffic, the analyzers
+that run on the scanned diff make their own managed downloads — on a `deep`
+profile, for example, OSV advisory archives — exactly as on a local scan; those
+destinations are the ones already listed in the outbound-requests table above,
+never the PR content.
 
 - **When.** Only when you open the **Pull requests** tab, run `bluntcode pr`,
   add or test a token in **Settings → Integrations**, scan or post, or on each
@@ -96,7 +101,8 @@ rejected.
   settings are kept). Nothing is ever pushed.
 - **Writes.** The only thing ever written to the host is the summary comment
   body, and only after you preview it and confirm. It holds the verdict, tier counts,
-  up to 20 rows of severity, rule ID, analyzer and file location, the Blunt Code
+  up to 20 rows of severity, rule ID, analyzer and file location, the scanned
+  head and base-tip commit prefixes, the Blunt Code
   version, and a random per-installation ID in a hidden marker. It never holds
   finding messages, titles or source code. Blunt Code never posts on its own and
   edits only comments it created.
