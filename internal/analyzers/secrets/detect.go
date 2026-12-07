@@ -73,7 +73,7 @@ var (
 	githubRe     = regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36,}`)
 	slackRe      = regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{10,}`)
 	googleRe     = regexp.MustCompile(`AIza[0-9A-Za-z_-]{35}`)
-	privateKeyRe = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
+	privateKeyRe = regexp.MustCompile(`-{4,5} ?BEGIN [A-Z0-9 ._-]*(?:PRIVATE|SECRET) KEY(?: BLOCK)? ?-{4,5}`)
 	jwtRe        = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)
 	// Stripe live-mode secret and restricted keys only: test-mode keys
 	// (sk_test_/rk_test_) are documentation-safe by convention and stay quiet.

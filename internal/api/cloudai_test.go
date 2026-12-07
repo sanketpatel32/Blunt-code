@@ -316,6 +316,20 @@ func TestCloudAIPayloadNeverContainsPrivateKeyMaterial(t *testing.T) {
 		"PGP PRIVATE KEY BLOCK":    "-----BEGIN PGP PRIVATE KEY BLOCK-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END PGP PRIVATE KEY BLOCK-----\n",
 		"putty ppk":                "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPublic-Lines: 1\npub\nPrivate-Lines: 55\n" + strings.Repeat(keyBody+"\n", 55) + "Private-MAC: 0123456789abcdef\n",
 		"truncated before end tag": "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat(keyBody+"\n", 59),
+		// ssh.com/Tectia armor uses four dashes with inner spaces, the shape
+		// PuTTYgen's "Export ssh.com key" writes.
+		"SSH2 ENCRYPTED PRIVATE KEY": "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\n" + strings.Repeat(keyBody+"\n", 59) + "---- END SSH2 ENCRYPTED PRIVATE KEY ----\n",
+		"PGP SECRET KEY BLOCK":       "-----BEGIN PGP SECRET KEY BLOCK-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END PGP SECRET KEY BLOCK-----\n",
+		"hyphenated label":           "-----BEGIN ML-DSA-65 PRIVATE KEY-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END ML-DSA-65 PRIVATE KEY-----\n",
+		// A ppk pasted into a YAML block scalar is indented; the redaction
+		// must not require column zero.
+		"indented putty ppk": "    PuTTY-User-Key-File-3: ssh-ed25519\n    Encryption: none\n    Public-Lines: 1\n    pub\n    Private-Lines: 55\n" + strings.Repeat("    "+keyBody+"\n", 55) + "    Private-MAC: 0123456789abcdef\n",
+		// ppk v1 carries Private-Hash instead of Private-MAC; both are the
+		// passphrase-cracking oracle.
+		"putty ppk v1": "PuTTY-User-Key-File-1: ssh-rsa\nEncryption: none\nPublic-Lines: 1\npub\nPrivate-Lines: 55\n" + strings.Repeat(keyBody+"\n", 55) + "Private-Hash: 0123456789abcdef\n",
+		// A count too large to parse must redact to end of text, not disable
+		// redaction.
+		"overflow putty count": "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPrivate-Lines: 99999999999999999999\n" + strings.Repeat(keyBody+"\n", 59),
 	}
 	for name, pinned := range cases {
 		t.Run(name, func(t *testing.T) {

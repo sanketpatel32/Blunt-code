@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-var endPrivateKeyRe = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
+var endPrivateKeyRe = regexp.MustCompile(`-{4,5} ?END [A-Z0-9 ._-]*(?:PRIVATE|SECRET) KEY(?: BLOCK)? ?-{4,5}`)
 
 var (
-	puttyPrivateLinesRe = regexp.MustCompile(`^Private-Lines: ([0-9]+)`)
-	puttyPrivateMACRe   = regexp.MustCompile(`^Private-MAC: `)
+	puttyPrivateLinesRe = regexp.MustCompile(`^\s*Private-Lines: ([0-9]+)`)
+	puttyPrivateMACRe   = regexp.MustCompile(`^\s*Private-(?:MAC|Hash): `)
 )
 
 // MaskPrivateKeyBlocks replaces every line of each private key block in text
@@ -52,6 +52,10 @@ func MaskPrivateKeyBlocks(text string) string {
 			if loc := puttyPrivateLinesRe.FindStringSubmatch(line); loc != nil {
 				if n, err := strconv.Atoi(loc[1]); err == nil {
 					puttyRemaining = n
+				} else {
+					// A count too large to parse is malformed input; redact to
+					// the end of the text rather than leaving key bytes behind.
+					puttyRemaining = len(lines)
 				}
 			}
 		}
