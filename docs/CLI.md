@@ -332,6 +332,9 @@ Bitbucket GCM candidates also require the bounded pull-request read described ab
 separate optional capability; Bitbucket repository/workspace access tokens have no user identity,
 so Mine/Review filters are hidden when identity is unavailable.
 
+For `bluntcode pr list | scan`, the summary comment, and `bluntcode hook`, see
+[pr-review.md](pr-review.md).
+
 ---
 
 ## 13. AI Agent Integration (`bluntcode agent`)

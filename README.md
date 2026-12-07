@@ -215,6 +215,11 @@ $env:BB_TOKEN | bluntcode auth login bitbucket --email you@company.com
 bluntcode auth status
 bluntcode auth logout bitbucket
 
+# Pull Request Review & Git Hooks (see docs/pr-review.md)
+bluntcode pr list --review
+bluntcode pr scan 123 --comment-preview
+bluntcode hook install --pre-commit --pre-push
+
 # Diagnostics, Updates & Built-in Manual
 bluntcode doctor [--fix]             # Environment diagnostics & auto-repair
 bluntcode update check [--json]      # Check for newer releases
@@ -295,7 +300,7 @@ Ignore at source: `// bluntcode:ignore` or `// bluntcode:ignore secrets.aws-acce
 └── tools\            # ruff, biome, semgrep, sonarqube (manifest-hashed)
 ```
 
-Loopback only (`127.0.0.1`), no account, no telemetry. The only outbound requests are tool installs, the Trivy/OSV vulnerability-database downloads on deep scans, and update checks you ask for (automatic checks are opt-in) — every one is listed in [docs/privacy.md](docs/privacy.md), and **Settings → Offline mode** blocks them all. Open folders from **Settings → Data folders**. Full layout: [docs/configuration.md](docs/configuration.md) · policy: [docs/privacy.md](docs/privacy.md).
+Loopback only (`127.0.0.1`), no account, no telemetry. The only outbound requests are tool installs, the Trivy/OSV vulnerability-database downloads on deep scans, update checks you ask for (automatic checks are opt-in), opt-in AI remediation, and pull request review calls to your repo's GitHub or Bitbucket host (it posts nothing until you preview and confirm a summary comment) — every one is listed in [docs/privacy.md](docs/privacy.md), and **Settings → Offline mode** blocks them all. Open folders from **Settings → Data folders**. Full layout: [docs/configuration.md](docs/configuration.md) · policy: [docs/privacy.md](docs/privacy.md).
 
 ---
 
@@ -314,7 +319,7 @@ Cross-building or running pieces on Linux/macOS is possible for development, but
 
 ## 📚 Documentation
 
-- [CI](docs/ci.md) · [Ignoring findings](docs/ignoring-findings.md) · [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Analyzers](docs/analyzers.md) · [Privacy](docs/privacy.md) · [Release](docs/release.md)
+- [Pull request review & git hooks](docs/pr-review.md) · [CI](docs/ci.md) · [Ignoring findings](docs/ignoring-findings.md) · [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Analyzers](docs/analyzers.md) · [Privacy](docs/privacy.md) · [Release](docs/release.md)
 
 ---
 
