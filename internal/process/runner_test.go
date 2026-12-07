@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,29 @@ import (
 	"testing"
 	"time"
 )
+
+// TestRunPipesStdin pins the credential-helper transport: protocol input must
+// reach the child through stdin so helper invocations never need credential or
+// query material in argv.
+func TestRunPipesStdin(t *testing.T) {
+	if os.Getenv("GO_PROCESS_TEST_STDIN") == "1" {
+		_, _ = io.Copy(os.Stdout, os.Stdin)
+		os.Exit(0)
+	}
+	input := "protocol=https\nhost=github.com\n\n"
+	result, err := Run(context.Background(), Request{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=TestRunPipesStdin"},
+		Env:     append(os.Environ(), "GO_PROCESS_TEST_STDIN=1"),
+		Stdin:   strings.NewReader(input),
+	})
+	if err != nil {
+		t.Fatalf("stdin run errored: %v", err)
+	}
+	if result.ExitCode != 0 || string(result.Stdout) != input {
+		t.Fatalf("stdin echo = %#v, want exit 0 and exact input", result)
+	}
+}
 
 func TestRunDoesNotInvokeShell(t *testing.T) {
 	command := "go"

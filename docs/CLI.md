@@ -22,6 +22,7 @@ CLI queries open the SQLite database directly with shared concurrency, meaning C
 | `bluntcode pentest probe` | DAST | Dynamic HTTP security header, TLS, and vulnerability probe |
 | `bluntcode stats / risk` | Metrics | Calculate global/workspace statistics, weighted risk score (A–D grade), trends |
 | `bluntcode doctor / update` | System | Run environment health checks, auto-repair, check updates |
+| `bluntcode auth <cmd>` | Integrations | Store, inspect, or remove forge credentials without printing tokens |
 | `bluntcode agent / llm` | AI Agents | Machine-readable defaults and developer documentation for agents |
 | `bluntcode cli [command]` | Built-in Docs | Built-in CLI reference manual and syntax helper |
 
@@ -298,7 +299,42 @@ bluntcode update check [--json]
 
 ---
 
-## 12. AI Agent Integration (`bluntcode agent`)
+## 12. Forge Authentication (`bluntcode auth`)
+
+Forge credentials are used by pull-request integrations. Tokens are read from stdin only,
+never from command-line arguments, and `status` prints only source and credential kind.
+
+```powershell
+# GitHub token
+$env:GH_PAT | bluntcode auth login github
+
+# Bitbucket user API token (REST Basic uses the account email)
+$env:BB_TOKEN | bluntcode auth login bitbucket --email you@company.com
+
+# Bitbucket repository/workspace access token (no user identity)
+$env:BB_ACCESS_TOKEN | bluntcode auth login bitbucket
+
+# Inspect or remove Blunt Code's stored vault credential
+bluntcode auth status [github|bitbucket]
+bluntcode auth logout github
+```
+
+Resolution order is environment -> encrypted vault -> `gh` (GitHub only) -> Git Credential
+Manager -> anonymous. Environment variables are `GH_TOKEN` then `GITHUB_TOKEN`;
+for Bitbucket either `BITBUCKET_EMAIL` + `BITBUCKET_API_TOKEN` or `BITBUCKET_ACCESS_TOKEN`.
+The vault is Windows-only and is skipped elsewhere. Bitbucket GCM is repo-aware: because the
+helper does not label OAuth and Basic credential shapes, a candidate is used only after a
+read-only check of the linked repository and one bounded pull-request page. Without a linked
+repository, `auth status` does not claim it; see `docs/auth-bitbucket-gcm.md`.
+
+Credential validation starts with a repository request against the linked repository; ambiguous
+Bitbucket GCM candidates also require the bounded pull-request read described above. Identity is a
+separate optional capability; Bitbucket repository/workspace access tokens have no user identity,
+so Mine/Review filters are hidden when identity is unavailable.
+
+---
+
+## 13. AI Agent Integration (`bluntcode agent`)
 
 Optimized commands for AI coding assistants (Claude, Gemini, Cursor, Antigravity).
 

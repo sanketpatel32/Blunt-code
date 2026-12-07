@@ -209,6 +209,12 @@ bluntcode stats .                    # Workspace summary
 bluntcode trends . --limit 15        # Historical severity trendline
 bluntcode risk .                     # Risk score (0-100) and grade (A-D)
 
+# Forge Authentication (tokens enter through stdin, never argv)
+$env:GH_PAT | bluntcode auth login github
+$env:BB_TOKEN | bluntcode auth login bitbucket --email you@company.com
+bluntcode auth status
+bluntcode auth logout bitbucket
+
 # Diagnostics, Updates & Built-in Manual
 bluntcode doctor [--fix]             # Environment diagnostics & auto-repair
 bluntcode update check [--json]      # Check for newer releases

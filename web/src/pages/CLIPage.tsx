@@ -330,6 +330,25 @@ const COMMANDS: CLICommand[] = [
     ],
   },
   {
+    id: 'auth',
+    name: 'bluntcode auth',
+    category: 'Integrations',
+    synopsis: 'bluntcode auth <login|status|logout> [github|bitbucket]',
+    description: 'Manage GitHub and Bitbucket credentials used by pull-request integrations. Tokens are read from stdin, never command-line arguments, and status never prints them.',
+    badge: 'Security',
+    subcommands: [
+      { name: 'login', desc: 'Store a token in the encrypted vault; Bitbucket user API tokens use --email', syntax: 'bluntcode auth login github|bitbucket [--email <email>]' },
+      { name: 'status', desc: 'Show credential source and kind for one or both hosts', syntax: 'bluntcode auth status [github|bitbucket]' },
+      { name: 'logout', desc: "Remove only Blunt Code's stored vault credential", syntax: 'bluntcode auth logout github|bitbucket' },
+    ],
+    examples: [
+      { title: 'Store a GitHub token without putting it in argv', cmd: '$env:GH_PAT | bluntcode auth login github' },
+      { title: 'Store a Bitbucket user API token', cmd: '$env:BB_TOKEN | bluntcode auth login bitbucket --email you@company.com' },
+      { title: 'Inspect credential sources safely', cmd: 'bluntcode auth status' },
+      { title: 'Remove the stored Bitbucket credential', cmd: 'bluntcode auth logout bitbucket' },
+    ],
+  },
+  {
     id: 'agent',
     name: 'bluntcode agent / llm',
     category: 'AI Agents & Automation',
