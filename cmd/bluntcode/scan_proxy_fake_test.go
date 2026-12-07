@@ -44,6 +44,10 @@ type proxyFake struct {
 	listStatus   int
 	listReply    string
 	listQuery    string
+	// pr-comment: requests seen, and an optional refusal for posts.
+	commentPosts  []string
+	commentStatus int
+	commentReply  string
 }
 
 func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +84,22 @@ func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(proxyScanDetail("scan-1", "running", profile, "diff"))
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/scans/scan-1/pr-comment":
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.commentPosts = append(f.commentPosts, string(body))
+		status, reply := f.commentStatus, f.commentReply
+		f.mu.Unlock()
+		if strings.Contains(string(body), `"dry_run":true`) {
+			fmt.Fprint(w, `{"body":"### Blunt Code PR scan\n","body_sha256":"`+strings.Repeat("c", 64)+`","posted":false,"pr_url":"https://github.com/acme/app/pull/7"}`)
+			return
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+			fmt.Fprint(w, reply)
+			return
+		}
+		fmt.Fprint(w, `{"body":"x","body_sha256":"`+strings.Repeat("c", 64)+`","posted":true,"action":"created","comment_id":"5","pr_url":"https://github.com/acme/app/pull/7"}`)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/workspaces/work-1/pull-requests":
 		f.mu.Lock()
 		f.listQuery = r.URL.RawQuery

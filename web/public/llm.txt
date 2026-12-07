@@ -73,7 +73,7 @@ bluntcode stats [path] | trends <path> | risk <path>      # risk scores (0-100),
 bluntcode update check [--json]                           # check for newer releases
 bluntcode auth <login|status|logout> [github|bitbucket]      # forge credentials; login token on stdin only
 bluntcode pr list [path] [--mine|--review] [--json]         # open PRs of the workspace's origin repo
-bluntcode pr scan <number|url> [path] [--profile quick|standard|deep] [--fail-on high+] [--format ...] # scan one PR
+bluntcode pr scan <number|url> [path] [--profile quick|standard|deep] [--fail-on high+] [--format ...] [--comment-preview | --post [--preview-sha <hash>] [--confirm-new]] # scan one PR
 bluntcode agent docs | agent scan <path> [scan flags]     # agent helper, docs dump
 bluntcode llm | llms                                      # cat this file to stdout
 ```
@@ -90,6 +90,8 @@ bluntcode llm | llms                                      # cat this file to std
 - `bluntcode pr list [path]` lists open PRs of the workspace's `origin` (github.com or bitbucket.org). `--mine`/`--review` match by account ID and need a credential with a user identity; otherwise exit 3. Open PRs that cannot be read (for example from a deleted fork) are left out and counted as "N pull requests omitted" (`omitted` in `--json`).
 - `bluntcode pr scan <number|url> [path]` fetches the PR into Blunt Code's own git store (the user's repo gains no refs), scans the changes untrusted against the merge-base, and exits like `scan`: 0 pass, 1 Introduced findings tripped the gate (verdict `block`), 2 usage, 3 failure/incomplete/offline, 4 cancelled.
 - The gate comes from `--fail-on`, else the PR base commit's `.bluntcode.yml`, else high+. `pentest` is refused. Offline mode refuses both commands. Both go through the app's API when it is open.
+- Summary comment: `--comment-preview` prints the body and `body_sha256`; `--post --preview-sha <hash>` posts only that body; plain `--post` asks on a terminal and exits 2 without one. Posting is refused (exit 3) when the PR head or base tip moved, offline, or anonymous. Each installation keeps one comment per PR, edited in place; `--confirm-new` creates a new one when an earlier post could not be confirmed. The body holds verdict, tier counts and up to 20 Introduced rows (severity, rule, analyzer, location), never finding messages. API: `POST /api/v1/scans/{id}/pr-comment {"dry_run":true}` then `{"body_sha256":...}`.
+- Least comment scopes (from host docs, not live-verified): GitHub fine-grained "Pull requests: Read and write"; Bitbucket API token `read:pullrequest:bitbucket`, access token "Pull requests: Read".
 
 ### `bluntcode scan` exit codes
 - `0` completed with full coverage and gate passed

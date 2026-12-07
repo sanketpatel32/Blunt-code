@@ -14,6 +14,7 @@ import { Button } from '../../components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import { VERDICT_DISPLAY } from '../../lib/prVerdict';
 import { ReportView } from './ReportView';
+import { PRCommentPanel } from './PRCommentPanel';
 
 const VERDICT_COPY: Record<string, string> = {
   pass: 'No introduced or related findings remain.',
@@ -71,6 +72,7 @@ export function PRReport({ scan, notify, go, runs, onCountsChanged }: { scan: Sc
   const tiers = showExisting ? [...TIERS, { id: 'existing' as const, label: 'Existing' }] : TIERS;
   return <section className="pr-report" aria-label={meta ? 'Pull request report' : 'Diff report'}>
     <PRSummary summary={summary.data} loading={summary.loading} error={summary.error} retry={summary.reload} scan={scan} prUrl={prUrl} />
+    <PRCommentPanel scan={scan} />
     {!deep && <p className="inline-warning pr-report-deps" role="note">
       <span>Dependency CVEs not checked — use deep</span>
       {meta?.pr_number && scan.workspace_id && <Button size="sm" variant="outline" onClick={() => void rescanDeep()} disabled={rescanning}>{rescanning ? 'Starting…' : 'Rescan with deep'}</Button>}

@@ -1,5 +1,5 @@
 import { authHeaders } from './session';
-import type { AnalyzerStatus, ScanPlan, CompareResult, DiffSummary, PRList, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
+import type { AnalyzerStatus, ScanPlan, CompareResult, DiffSummary, PRList, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, PRCommentResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
 
 const PREFIX = '/api/v1';
 
@@ -195,6 +195,8 @@ export const api = {
   cloudAISend: (scanId: string, findingId: string, payloadSHA256: string, confirmationSHA256: string) => request<CloudAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/send`, { method: 'POST', body: JSON.stringify({ payload_sha256: payloadSHA256, confirmation_sha256: confirmationSHA256 }) }),
   report: (id: string, opts?: ReadOptions) => request<Report>(`/scans/${encodeURIComponent(id)}/report`, opts),
   diffSummary: (id: string, opts?: ReadOptions) => request<DiffSummary>(`/scans/${encodeURIComponent(id)}/diff-summary`, opts),
+  /** Preview ({dry_run:true}) or post the PR summary comment; a post echoes the preview's body_sha256. */
+  prComment: (id: string, input: { dry_run?: boolean; body_sha256?: string; confirm_new?: boolean }) => request<PRCommentResult>(`/scans/${encodeURIComponent(id)}/pr-comment`, { method: 'POST', body: JSON.stringify(input) }),
   fixedFindings: (scanId: string, opts?: ReadOptions) => request<FixedFindingsResponse>(`/scans/${encodeURIComponent(scanId)}/fixed`, opts),
   /** Diff one scan against another; pass (newer, older) so "new"/"fixed" read correctly. `available:false` means no diff could be computed. */
   compareScans: (id: string, withId: string) => request<CompareResult>(`/scans/${encodeURIComponent(id)}/compare?with=${encodeURIComponent(withId)}`),

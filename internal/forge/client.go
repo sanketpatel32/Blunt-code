@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -220,14 +221,41 @@ func (c *apiClient) validateAPIURL(raw string) error {
 // returned to the caller with the server-supplied duration rather than being
 // retried early. All waiting is bound by the caller's context.
 func (c *apiClient) getJSON(ctx context.Context, op, rawURL string, out any) (http.Header, error) {
+	return c.doJSON(ctx, op, http.MethodGet, rawURL, nil, out)
+}
+
+// sendJSON performs one write. Writes are never retried, not even after a
+// short Retry-After: a repeated POST could create a second comment. The
+// caller decides from WriteOutcomeUnknown whether the write may have landed.
+func (c *apiClient) sendJSON(ctx context.Context, op, method, rawURL string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return c.newError(op, 0, 0, ErrProtocol, err.Error())
+	}
+	_, err = c.doJSON(ctx, op, method, rawURL, body, out)
+	return err
+}
+
+func (c *apiClient) doJSON(ctx context.Context, op, method, rawURL string, payload []byte, out any) (http.Header, error) {
 	if err := c.validateAPIURL(rawURL); err != nil {
 		return nil, c.newError(op, 0, 0, ErrProtocol, err.Error())
 	}
 
-	for attempt := 0; attempt < 2; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	attempts := 2
+	if method != http.MethodGet {
+		attempts = 1
+	}
+	for attempt := 0; attempt < attempts; attempt++ {
+		var reqBody io.Reader
+		if payload != nil {
+			reqBody = bytes.NewReader(payload)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, rawURL, reqBody)
 		if err != nil {
 			return nil, c.newError(op, 0, 0, ErrProtocol, err.Error())
+		}
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
 		}
 		req.Header.Set("Accept", c.acceptHeader())
 		req.Header.Set("User-Agent", c.userAgent)
@@ -264,7 +292,7 @@ func (c *apiClient) getJSON(ctx context.Context, op, rawURL string, out any) (ht
 		}
 
 		retryAfter, hasRetryAfter := parseRetryAfter(response.Header.Get("Retry-After"))
-		if hasRetryAfter && retryAfter <= maxAutomaticRetryAfter && retryableStatus(response.StatusCode) && attempt == 0 {
+		if hasRetryAfter && retryAfter <= maxAutomaticRetryAfter && retryableStatus(response.StatusCode) && attempt+1 < attempts {
 			if err := waitForRetry(ctx, retryAfter); err != nil {
 				return nil, c.newError(op, 0, retryAfter, contextSentinel(err), err.Error())
 			}
