@@ -84,6 +84,23 @@ func (d *DB) Migrate(ctx context.Context) error {
 		return err
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	// Migrations are keyed by their version integer, so two files sharing a
+	// version would silently skip whichever sorts second. Refuse to open the
+	// database rather than run with a partially-applied schema.
+	seenVersions := make(map[int]string)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		var version int
+		if _, err := fmt.Sscanf(entry.Name(), "%d_", &version); err != nil {
+			return fmt.Errorf("invalid migration %s", entry.Name())
+		}
+		if first, dup := seenVersions[version]; dup {
+			return fmt.Errorf("duplicate migration version %d: %s and %s", version, first, entry.Name())
+		}
+		seenVersions[version] = entry.Name()
+	}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
 			continue
