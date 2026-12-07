@@ -21,6 +21,28 @@ records differ for older versions:
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-07
+
+### Added
+- **Pull request review, end to end** — scan any open GitHub or Bitbucket pull request head-to-base with the same analyzer pipeline, review a tiered verdict (introduced / related / existing / fixed / not evaluated) in the app's new **Pull requests** inbox or from the CLI, and post one previewed summary comment per installation back to the PR (#171–#183). Scan fetches land in an isolated per-host bare store under the data folder — never your checkout, never your git config, hooks or credential helpers (on Windows only the system TLS settings carry over) — and offline mode disables listing, scanning, polling and posting. See [docs/pr-review.md](docs/pr-review.md).
+- **`bluntcode pr list` and `bluntcode pr scan`** — list open PRs with `--mine` / `--review` filters and scan them with CI-friendly exit codes; credentials resolve in a documented order (vault, environment, `gh`, Git Credential Manager) via `bluntcode auth` (#172, #175, #181).
+- **Auto-poll** — opt-in per-workspace watching (5–1440 minute intervals) that rescans only PRs whose head or base moved, one scan at a time, pausing offline and backing off on forge errors with ETag revalidation on GitHub (#185).
+- **pre-commit and pre-push git hooks** — `bluntcode hook install` gates your own commits and pushes through the same diff engine: staged changes pre-commit, pushed tip-to-tip ranges pre-push, with first pushes scanning against the empty tree and push-by-URL refused (#176, #180).
+- **Linux runtime** — the headless CLI runs on linux-amd64 (`scan`, `pr`, `hook`, `auth`, `config`, `doctor`), with managed-tool installs for Ruff, Biome, Gitleaks, Semgrep and OSV Scanner, a CI Linux-package smoke gate, and documented platform gaps (#168, #174, #177).
+- **AI remediation guidance, local and cloud** — deterministic offline remediation text by default; optional loopback OpenAI-compatible endpoints (G2) and bring-your-own-key cloud providers (G3) with per-request preview-and-confirm, strict egress refusal, and secret redaction covering 14 private-key formats before anything leaves the machine (#164, #173, #178).
+- **Diff scanning engine** — scans compare any two git states: changed-file enumeration with merge-base resolution, scan-scoped object materialization, per-scan isolation, untrusted-input policy that drops head-controlled analyzer configs and excludes analyzers that can't be sandboxed, and base/head classification of every finding (#159–#171).
+
+### Fixed
+- **Dashboard queries are 2.3–3× faster** — scan-kind indexes plus EXPLAIN-plan guards that fail the build if the planner stops using them; timing tests reworked to resist load noise while still catching regressions (#184).
+- **Migration runner refuses duplicate versions** — two migrations sharing a version integer used to silently skip whichever sorted second; the database now fails loudly at open (#187, #188).
+
+### Security
+- Cloud AI requests mask private keys before preview or send — PKCS#8, encrypted PKCS#8, DSA, OpenPGP armor, PuTTY ppk v1–v3, ssh.com/Tectia SSH2 and hyphenated/dotted labels — verified end-to-end that no key material reaches the provider (#178).
+- Pre-commit scans hand git's index to the server as bounded base64 written exclusively inside the scan-owned temp root, so `git commit -a` and pathspec commits scan exactly what will be committed (#176).
+- Terminal output strips bidi/zero-width spoofing and credentials never appear in errors; Bitbucket identity matching uses account IDs rather than spoofable display names (#181).
+- Summary comments are rebuilt server-side and refused if the preview hash, PR head or base tip moved; every field is escaped against Markdown/link/mention injection (#183).
+
+
 ## [0.52.0] - 2026-11-22
 
 ### Changed
