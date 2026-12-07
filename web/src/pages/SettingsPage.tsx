@@ -6,6 +6,7 @@ import { message } from '../lib/notice';
 import { useLoad } from '../hooks/useLoad';
 import { ConfirmationDialog } from '../components/dialogs';
 import { FolderIcon } from '../components/icons';
+import { IntegrationSettings } from '../components/IntegrationSettings';
 import { LOCALES, useT } from '../lib/i18n';
 import { PageHeader } from '../components/PageHeader';
 import { ErrorPanel } from '../components/ui';
@@ -184,6 +185,8 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
             value="Workspace managed"
           />
         </section>
+
+        <IntegrationSettings notify={notify} />
 
         <section>
           <h2><ShieldCheck className="settings-h2-icon" aria-hidden="true" />Privacy</h2>

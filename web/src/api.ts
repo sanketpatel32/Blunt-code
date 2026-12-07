@@ -1,10 +1,10 @@
 import { authHeaders } from './session';
-import type { AnalyzerStatus, ScanPlan, CompareResult, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, PathOverride, PentestProbeResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
+import type { AnalyzerStatus, ScanPlan, CompareResult, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
 
 const PREFIX = '/api/v1';
 
 export class ApiError extends Error {
-  constructor(public readonly code: string, message: string, public readonly status?: number, /** Optional machine-readable payload from the error envelope, e.g. the active scan id on 409 SCAN_ALREADY_ACTIVE. */ public readonly details?: Record<string, unknown>) {
+  constructor(public readonly code: string, message: string, public readonly status?: number, /** Optional machine-readable payload from the error envelope, e.g. the active scan id on 409 SCAN_ALREADY_ACTIVE. */ public readonly details?: Record<string, unknown>, /** Optional request field the server associated with a form error. */ public readonly field?: string) {
     super(message);
   }
 }
@@ -32,8 +32,8 @@ async function requestWithStatus<T>(path: string, init?: RequestInit): Promise<{
       headers: { Accept: 'application/json', ...authHeaders(), ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...init?.headers },
     });
     if (!response.ok) {
-      const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; details?: Record<string, unknown> } } | null;
-      throw new ApiError(body?.error?.code ?? 'REQUEST_FAILED', body?.error?.message ?? `Request failed (${response.status})`, response.status, body?.error?.details);
+      const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; details?: Record<string, unknown>; field?: string } } | null;
+      throw new ApiError(body?.error?.code ?? 'REQUEST_FAILED', body?.error?.message ?? `Request failed (${response.status})`, response.status, body?.error?.details, body?.error?.field);
     }
     if (response.status === 204) return { data: undefined as T, status: response.status };
     // An empty 200/201/202 body is "no payload", not a JSON parse crash.
@@ -88,6 +88,13 @@ export const api = {
   settings: () => request<AppSettings>('/settings'),
   saveSettings: (input: Partial<AppSettings>) => request<AppSettings>('/settings', { method: 'PATCH', body: JSON.stringify(input) }),
   workspaces: async () => list<Workspace>(await request<Workspace[] | { workspaces?: Workspace[] }>('/workspaces')),
+  integrations: async (workspaceId?: string, opts?: ReadOptions) => {
+    const query = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
+    return list<IntegrationStatus>(await request<{ items?: IntegrationStatus[] }>(`/integrations${query}`, opts));
+  },
+  saveIntegrationToken: (host: IntegrationHost, input: IntegrationTokenInput) => request<IntegrationStatus>(`/integrations/${encodeURIComponent(host)}/token`, { method: 'PUT', body: JSON.stringify({ ...input, intent: 'store' }) }),
+  testIntegrationToken: (host: IntegrationHost, workspaceId?: string) => request<IntegrationStatus>(`/integrations/${encodeURIComponent(host)}/token`, { method: 'PUT', body: JSON.stringify({ intent: 'test', ...(workspaceId ? { workspace_id: workspaceId } : {}) }) }),
+  deleteIntegrationToken: (host: IntegrationHost) => request<void>(`/integrations/${encodeURIComponent(host)}/token`, { method: 'DELETE' }),
   /** Server-paged workspace list; sort key: name | last_opened | last_scan | findings */
   workspacesPage: (params: { page: number; page_size?: number; sort?: string; order?: 'asc' | 'desc'; search?: string; tag?: string }, opts?: ReadOptions) => {
     const q = new URLSearchParams();
