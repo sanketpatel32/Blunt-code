@@ -134,6 +134,31 @@ func runCLIDiff(t *testing.T, adapter analyzers.Analyzer, headContent string) (i
 	return result.code, stdout.String(), stderr.String()
 }
 
+func TestDirectDiffScanRejectsWorkspaceBelowRepositoryRoot(t *testing.T) {
+	repo, baseSHA, headSHA := cliDiffRepo(t, "print('base')\n", "print('head')\n")
+	nested := filepath.Join(repo, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	app, work := cliDiffCore(t, nested, &cliDiffAnalyzer{})
+	cfg := scanConfig{path: nested, profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10, diff: baseSHA, head: headSHA}
+	var stdout, stderr bytes.Buffer
+	result := runSingleScan(app, cfg, work, scans.Baseline{}, &stdout, &stderr, nil)
+	if result.code != 3 {
+		t.Fatalf("exit=%d stdout=%q stderr=%q, want operational rejection", result.code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "diff scans require the workspace root to be the repository root") {
+		t.Fatalf("repository-root rejection missing from stderr: %q", stderr.String())
+	}
+	var scanCount int
+	if err := app.db.SQL.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM scans`).Scan(&scanCount); err != nil {
+		t.Fatal(err)
+	}
+	if scanCount != 0 {
+		t.Fatalf("rejected diff created %d scan rows", scanCount)
+	}
+}
+
 func TestDirectDiffScanExitZeroOneAndThree(t *testing.T) {
 	t.Run("pass exits zero", func(t *testing.T) {
 		code, stdout, stderr := runCLIDiff(t, &cliDiffAnalyzer{}, "print('head')\n")

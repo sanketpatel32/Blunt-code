@@ -234,6 +234,26 @@ func revParse(ctx context.Context, repo, rev string) (string, error) {
 	return "", err
 }
 
+// WorktreeRoot returns the top-level directory of the working tree containing
+// repo. Git accepts any subdirectory as -C, so callers that need a root
+// boundary must compare this answer rather than the input path.
+func WorktreeRoot(ctx context.Context, repo string) (string, error) {
+	root, err := worktreeRoot(ctx, repo)
+	return root, redactDiagnostic(err)
+}
+
+func worktreeRoot(ctx context.Context, repo string) (string, error) {
+	out, err := runGitChecked(ctx, repo, 1<<20, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	root := strings.TrimSpace(string(out))
+	if root == "" {
+		return "", fmt.Errorf("git rev-parse --show-toplevel: empty result")
+	}
+	return root, nil
+}
+
 func unbornHEAD(ctx context.Context, repo string) bool {
 	branchOut, err := runGitChecked(ctx, repo, 1<<20, "symbolic-ref", "-q", "HEAD")
 	if err != nil {
