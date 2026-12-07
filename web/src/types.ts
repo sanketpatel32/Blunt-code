@@ -1,3 +1,31 @@
+
+export type IntegrationHost = 'github.com' | 'bitbucket.org';
+export type IntegrationSource = 'env' | 'vault' | 'gh' | 'gcm' | 'anonymous';
+export type IntegrationCredentialKind = 'anonymous' | 'github_token' | 'bitbucket_user_api_token' | 'bitbucket_access_token';
+export type IntegrationIdentityState = 'available' | 'identity_less' | 'unverified' | 'anonymous' | 'error';
+export type IntegrationRepoAccess = 'validated' | 'unverified' | 'anonymous' | 'error';
+
+/** Server-reported forge connection state. Token material is never part of this shape. */
+export interface IntegrationStatus {
+  host: IntegrationHost;
+  connected: boolean;
+  source: IntegrationSource;
+  credential_kind: IntegrationCredentialKind;
+  identity?: { username: string; display_name?: string; id?: string };
+  identity_state: IntegrationIdentityState;
+  repo_access: IntegrationRepoAccess;
+  message?: string;
+  workspace_id?: string;
+  repository?: string;
+}
+
+export interface IntegrationTokenInput {
+  token?: string;
+  email?: string;
+  workspace_id?: string;
+  intent?: 'store' | 'test';
+}
+
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
 
 export interface Workspace {
@@ -33,6 +61,7 @@ export interface Scan {
   workspace_id: string;
   state: string;
   profile?: string;
+  kind?: string;
   started_at?: string | null;
   finished_at?: string | null;
   total_findings?: number;

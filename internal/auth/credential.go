@@ -153,9 +153,9 @@ func (c Credential) GitAuthHeader() string {
 	return "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pair))
 }
 
-// redactionValues returns every derived form that may appear in a process or
+// RedactionValues returns every derived form that may appear in a process or
 // forge error. Values are ordered longest-first by redact.Credentials.
-func (c Credential) redactionValues() []string {
+func (c Credential) RedactionValues() []string {
 	if c.Token == "" {
 		return nil
 	}

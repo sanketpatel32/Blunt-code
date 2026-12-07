@@ -17,6 +17,7 @@ import (
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
 	"bluntcode/internal/events"
+	"bluntcode/internal/localai"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
 	"bluntcode/internal/tools"
@@ -30,18 +31,19 @@ const APIVersion = "v1"
 var sseHeartbeatInterval = 15 * time.Second
 
 type Server struct {
-	db         *database.DB
-	bus        *events.Bus
-	scans      *scans.Service
-	tools      *tools.Service
-	paths      config.Paths
-	version    string
-	log        *slog.Logger
-	mux        *http.ServeMux
-	shutdown   func()
-	openFolder func(dir string) error
-	cache      *workspaceCaches
-	token      string
+	db           *database.DB
+	integrations integrationDeps
+	bus          *events.Bus
+	scans        *scans.Service
+	tools        *tools.Service
+	paths        config.Paths
+	version      string
+	log          *slog.Logger
+	mux          *http.ServeMux
+	shutdown     func()
+	openFolder   func(dir string) error
+	cache        *workspaceCaches
+	token        string
 	// diffPRRepo is the P4-owned resolver for app-owned PR content stores.
 	// It stays nil in D4, so PR previews report source_unavailable rather
 	// than reading the registered workspace root.
@@ -108,7 +110,7 @@ func New(db *database.DB, bus *events.Bus, scanService *scans.Service, toolServi
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{db: db, bus: bus, scans: scanService, tools: toolService, paths: paths, version: version, log: logger, mux: http.NewServeMux(), openFolder: openFolderInExplorer, cache: newWorkspaceCaches(), token: mustToken(), checkRoot: checkWorkspaceRoot, rootTimeout: rootCheckTimeout}
+	s := &Server{db: db, bus: bus, scans: scanService, tools: toolService, paths: paths, version: version, log: logger, mux: http.NewServeMux(), openFolder: openFolderInExplorer, cache: newWorkspaceCaches(), token: mustToken(), integrations: newIntegrationDeps(paths.DataDir), checkRoot: checkWorkspaceRoot, rootTimeout: rootCheckTimeout}
 	s.routes()
 	return s
 }
@@ -145,6 +147,9 @@ func (s *Server) SetDiffPreviewRepoResolver(fn scans.PRPreviewRepoResolver) {
 }
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.health)
+	s.mux.HandleFunc("GET /api/v1/integrations", s.listIntegrations)
+	s.mux.HandleFunc("PUT /api/v1/integrations/{host}/token", s.putIntegrationToken)
+	s.mux.HandleFunc("DELETE /api/v1/integrations/{host}/token", s.deleteIntegrationToken)
 	s.mux.HandleFunc("GET /api/v1/session", s.session)
 	s.mux.HandleFunc("GET /api/v1/meta", s.meta)
 	s.mux.HandleFunc("GET /api/v1/stats", s.globalStats)
@@ -208,6 +213,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/fixed", s.fixedFindings)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/compare", s.scanCompare)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/findings/{findingID}/preview", s.findingPreview)
+	s.mux.HandleFunc("POST /api/v1/scans/{id}/findings/{findingID}/ai-remediation", s.findingLocalAI)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/report", s.report)
 	s.mux.Handle("GET /api/v1/scans/{id}/report.md", exportDeadline(http.HandlerFunc(s.reportMarkdown)))
 	s.mux.Handle("GET /api/v1/scans/{id}/report.sarif", exportDeadline(http.HandlerFunc(s.reportSARIF)))
@@ -331,9 +337,12 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Offline     *bool `json:"offline"`
-		OpenBrowser *bool `json:"open_browser"`
-		UpdateCheck *bool `json:"update_check"`
+		Offline         *bool   `json:"offline"`
+		OpenBrowser     *bool   `json:"open_browser"`
+		UpdateCheck     *bool   `json:"update_check"`
+		LocalAIEnabled  *bool   `json:"local_ai_enabled"`
+		LocalAIEndpoint *string `json:"local_ai_endpoint"`
+		LocalAIModel    *string `json:"local_ai_model"`
 	}
 	if err := decode(r, &input); err != nil {
 		var syntax *json.SyntaxError
@@ -341,11 +350,11 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "INVALID_JSON", invalidJSONMessage)
 			return
 		}
-		fail(w, 400, "INVALID_SETTINGS", "Provide offline, open_browser, or update_check as a boolean.")
+		fail(w, 400, "INVALID_SETTINGS", "Provide valid settings fields.")
 		return
 	}
-	if input.Offline == nil && input.OpenBrowser == nil && input.UpdateCheck == nil {
-		fail(w, 400, "INVALID_SETTINGS", "Provide offline, open_browser, or update_check as a boolean.")
+	if input.Offline == nil && input.OpenBrowser == nil && input.UpdateCheck == nil && input.LocalAIEnabled == nil && input.LocalAIEndpoint == nil && input.LocalAIModel == nil {
+		fail(w, 400, "INVALID_SETTINGS", "Provide at least one settings field.")
 		return
 	}
 	value, err := s.db.AppSettings(r.Context())
@@ -361,6 +370,19 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.UpdateCheck != nil {
 		value.UpdateCheck = *input.UpdateCheck
+	}
+	if input.LocalAIEnabled != nil {
+		value.LocalAIEnabled = *input.LocalAIEnabled
+	}
+	if input.LocalAIEndpoint != nil {
+		value.LocalAIEndpoint = strings.TrimSpace(*input.LocalAIEndpoint)
+	}
+	if input.LocalAIModel != nil {
+		value.LocalAIModel = strings.TrimSpace(*input.LocalAIModel)
+	}
+	if err := localai.ValidateConfig(localai.Config{Enabled: value.LocalAIEnabled, Endpoint: value.LocalAIEndpoint, Model: value.LocalAIModel}); err != nil {
+		fail(w, 422, "INVALID_LOCAL_AI_CONFIG", err.Error())
+		return
 	}
 	if err := s.db.SaveAppSettings(r.Context(), value); err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not save application settings.")

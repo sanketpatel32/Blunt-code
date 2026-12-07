@@ -41,9 +41,9 @@ type RepoRef struct {
 // one. ID is host-specific: numeric text for GitHub, an Atlassian account ID or
 // UUID for Bitbucket.
 type Identity struct {
-	Username    string
-	DisplayName string
-	ID          string
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"`
+	ID          string `json:"id,omitempty"`
 }
 
 // Forge is the read-only pull request API used by PR scans.

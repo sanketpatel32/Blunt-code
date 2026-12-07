@@ -163,3 +163,29 @@ describe('SettingsPage storage cleanup', () => {
     expect(notify).toHaveBeenCalledWith({ kind: 'success', text: expect.stringContaining('Storage cleaned: reclaimed 100.0 MB') });
   });
 });
+
+describe('SettingsPage local AI', () => {
+  it('saves an explicit loopback endpoint, model, and opt-in together', async () => {
+    const fetchMock = settingsMock();
+    const { host } = await renderPage(fetchMock);
+    const type = async (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+      await act(async () => {
+        setter.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    await type(host.querySelector<HTMLInputElement>('input[type="url"]')!, 'http://127.0.0.1:11434/v1/chat/completions');
+    await type(host.querySelector<HTMLInputElement>('input[placeholder="local-model"]')!, 'local-fake');
+    await act(async () => { host.querySelector<HTMLInputElement>('.local-ai-enable input[type="checkbox"]')!.click(); });
+    await act(async () => { button(host, 'Save local AI settings')!.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/settings', expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({
+        local_ai_enabled: true,
+        local_ai_endpoint: 'http://127.0.0.1:11434/v1/chat/completions',
+        local_ai_model: 'local-fake',
+      }),
+    }));
+  });
+});

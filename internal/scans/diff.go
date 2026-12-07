@@ -284,13 +284,6 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 	baseScanID := ""
 	completed := false
 	defer func() {
-		if tempRoot != "" {
-			if err := os.RemoveAll(tempRoot); err != nil {
-				log.Printf("diff scan %s: could not remove temporary root %s: %v", scan.ID, tempRoot, err)
-			}
-		}
-	}()
-	defer func() {
 		panicValue := recover()
 		if completed {
 			return
@@ -303,6 +296,18 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 			state, summary = "cancelled", "Cancelled by user."
 		}
 		s.finishDiffAbnormal(scan.ID, baseScanID, state, summary)
+	}()
+	// Deferred cleanup is registered after the abnormal-completion handler so
+	// it runs first (defers run LIFO): a terminal scan state must never be
+	// observable while the scan's materialization root still exists. The
+	// success path cleans up explicitly before writing its terminal state for
+	// the same reason.
+	defer func() {
+		if tempRoot != "" {
+			if err := os.RemoveAll(tempRoot); err != nil {
+				log.Printf("diff scan %s: could not remove temporary root %s: %v", scan.ID, tempRoot, err)
+			}
+		}
 	}()
 
 	if ctx.Err() != nil {
@@ -421,6 +426,15 @@ func (s *Service) runDiff(ctx context.Context, scan core.Scan, work core.Workspa
 	}
 	if ctx.Err() != nil {
 		return
+	}
+
+	// Everything that reads the materialized roots is done; remove them before
+	// any terminal state becomes observable so completion implies cleanup.
+	if tempRoot != "" {
+		if err := os.RemoveAll(tempRoot); err != nil {
+			log.Printf("diff scan %s: could not remove temporary root %s: %v", scan.ID, tempRoot, err)
+		}
+		tempRoot = ""
 	}
 
 	baseState := diffExecutionState(baseExecution)
