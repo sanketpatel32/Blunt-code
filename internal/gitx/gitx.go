@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -110,7 +111,7 @@ func runGitInDir(ctx context.Context, repo, dir string, outputLimit int, args ..
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	env := gitEnv()
+	env := gitEnv(ctx)
 	if repo != "" && bareGitDir(repo) {
 		env = isolatedGitEnv(nil)
 	}
@@ -169,13 +170,28 @@ func commandLabel(args []string) string {
 	return ""
 }
 
-func gitEnv() []string {
+type indexFileContextKey struct{}
+
+// WithIndexFile pins SourceIndex git operations in ctx to one index file.
+// The path is caller-owned and must be absolute; callers use this only for
+// scan-scoped overrides, never for input supplied as a filesystem path.
+func WithIndexFile(ctx context.Context, indexPath string) context.Context {
+	if indexPath == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, indexFileContextKey{}, indexPath)
+}
+
+func gitEnv(ctx context.Context) []string {
 	env := os.Environ()
 	// Repository location is explicit in every gitx call. A hook or caller's
 	// relative GIT_DIR would otherwise redirect or break every command, while
 	// GIT_INDEX_FILE must survive so SourceIndex really is the committing index.
 	env = removeEnv(env, "GIT_DIR")
 	env = removeEnv(env, "GIT_WORK_TREE")
+	if indexPath, ok := ctx.Value(indexFileContextKey{}).(string); ok && indexPath != "" {
+		env = upsertEnv(env, "GIT_INDEX_FILE", indexPath)
+	}
 	env = upsertEnv(env, "GIT_TERMINAL_PROMPT", "0")
 	return upsertEnv(env, "GCM_INTERACTIVE", "never")
 }
@@ -272,6 +288,52 @@ func unbornHEAD(ctx context.Context, repo string) bool {
 	}
 	result, err := runGit(ctx, repo, 1<<20, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	return err == nil && result.ExitCode == 1
+}
+
+// GitDir resolves the repository or linked-worktree git directory without
+// consulting GIT_INDEX_FILE, which is intentionally unrelated to the default
+// index location.
+func GitDir(ctx context.Context, repo string) (string, error) {
+	out, err := runGitChecked(ctx, repo, 1<<20, "rev-parse", "--git-dir")
+	if err != nil {
+		return "", redactDiagnostic(err)
+	}
+	path, err := cleanGitOutputPath(repo, strings.TrimSpace(string(out)))
+	if err != nil {
+		return "", redactDiagnostic(err)
+	}
+	return path, nil
+}
+
+// GitPath resolves one git path (for example hooks) exactly as
+// `git rev-parse --git-path` does, including core.hooksPath and worktree
+// layouts. Relative output is interpreted from the repository working directory
+// because every gitx call uses -C before running git.
+func GitPath(ctx context.Context, repo, name string) (string, error) {
+	path, err := gitPath(ctx, repo, name)
+	return path, redactDiagnostic(err)
+}
+
+func gitPath(ctx context.Context, repo, name string) (string, error) {
+	if strings.TrimSpace(name) == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\\") {
+		return "", fmt.Errorf("git path name is invalid")
+	}
+	out, err := runGitChecked(ctx, repo, 1<<20, "rev-parse", "--git-path", name)
+	if err != nil {
+		return "", err
+	}
+	return cleanGitOutputPath(repo, strings.TrimSpace(string(out)))
+}
+
+func cleanGitOutputPath(base, value string) (string, error) {
+	if value == "" {
+		return "", fmt.Errorf("git returned an empty path")
+	}
+	clean := filepath.Clean(filepath.FromSlash(value))
+	if !filepath.IsAbs(clean) {
+		clean = filepath.Join(base, clean)
+	}
+	return filepath.Clean(clean), nil
 }
 
 // MergeBase returns the best common ancestor of two revisions. The special

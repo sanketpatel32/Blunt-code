@@ -3,6 +3,7 @@ package repoconfig
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/scans"
@@ -129,6 +130,48 @@ func ResolvePRScan(cfg *Config, overrides ScanOverrides, workspace WorkspaceSett
 		return PRScanSettings{}, fmt.Errorf("pentest is refused for PR scans")
 	}
 	return settings, nil
+}
+
+// HookScanResolution is the effective pre-commit hook configuration. The
+// hook schema has no max-findings key, so the gate carries only its severity
+// rule; timeout behavior defaults to a blocking one-minute bound.
+type HookScanResolution struct {
+	Profile   string
+	Gate      scans.GateConfig
+	Timeout   time.Duration
+	OnTimeout string
+}
+
+// ResolvePreCommitHook resolves hooks.pre_commit over the general repo
+// profile/gate layer, then workspace settings and the hook defaults. Hook
+// scans have no CLI scan flags, so there is no overrides layer here.
+func ResolvePreCommitHook(cfg *Config, workspace WorkspaceSettings) HookScanResolution {
+	specificProfile := ""
+	specificSet := false
+	if cfg != nil && cfg.Hooks.PreCommit.ProfileSet {
+		specificProfile, specificSet = cfg.Hooks.PreCommit.Profile, true
+	}
+	resolved := HookScanResolution{
+		Profile:   resolveProfile(cfg, specificProfile, specificSet, ScanOverrides{}, workspace),
+		Gate:      scans.GateConfig{FailOn: mustSeveritySpec("high+")},
+		Timeout:   time.Minute,
+		OnTimeout: OnTimeoutFail,
+	}
+	if cfg != nil {
+		if cfg.Gate.FailOnSet {
+			resolved.Gate.FailOn = cfg.Gate.FailOn
+		}
+		if cfg.Hooks.PreCommit.FailOnSet {
+			resolved.Gate.FailOn = cfg.Hooks.PreCommit.FailOn
+		}
+		if cfg.Hooks.PreCommit.TimeoutSet {
+			resolved.Timeout = cfg.Hooks.PreCommit.Timeout
+		}
+		if cfg.Hooks.PreCommit.OnTimeoutSet {
+			resolved.OnTimeout = cfg.Hooks.PreCommit.OnTimeout
+		}
+	}
+	return resolved
 }
 
 func resolveProfile(cfg *Config, specificProfile string, specificSet bool, overrides ScanOverrides, workspace WorkspaceSettings) string {
