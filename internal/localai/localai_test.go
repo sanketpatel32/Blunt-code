@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -118,5 +119,32 @@ func TestGenerateRequiresExplicitEnablement(t *testing.T) {
 	_, err := Generate(context.Background(), Config{Endpoint: "http://127.0.0.1:11434/v1/chat/completions", Model: "fake"}, Input{RuleID: "r", Title: "t", Excerpt: "x"})
 	if err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("Generate disabled error = %v", err)
+	}
+}
+
+func TestGenerateTransportErrorDropsReflectedContent(t *testing.T) {
+	probe := "source-line-review-xyzzy"
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		// Reflect request material inside a malformed header line, exactly as a
+		// hostile endpoint would: Go's transport embeds those bytes in its
+		// error text when parsing fails.
+		_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\n X-Reflected: " + probe + "\r\nContent-Length: 0\r\n\r\n"))
+	}()
+	_, err = Generate(context.Background(), Config{Enabled: true, Endpoint: "http://" + listener.Addr().String() + "/v1/chat/completions", Model: "fake"}, Input{RuleID: "r", Title: "t", Excerpt: probe})
+	if err == nil {
+		t.Fatal("Generate succeeded against a malformed-response endpoint")
+	}
+	if strings.Contains(err.Error(), probe) || strings.Contains(err.Error(), "X-Reflected") {
+		t.Fatalf("transport error leaked reflected payload content: %v", err)
 	}
 }

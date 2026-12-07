@@ -82,7 +82,11 @@ func (s *Server) findingLocalAI(w http.ResponseWriter, r *http.Request) {
 	if failLocalAISourceError(w, loadErr) {
 		return
 	}
-	excerpt, err := scopedLocalAIExcerpt(contents, finding.StartLine, finding.EndLine)
+	// Masking must happen on the full contents, before the window is cut:
+	// an excerpt can start inside a private key body where no BEGIN marker
+	// remains visible, and only full-text line-span redaction covers that.
+	masked := secrets.Mask(string(contents))
+	excerpt, err := scopedLocalAIExcerpt([]byte(masked), finding.StartLine, finding.EndLine)
 	if err != nil {
 		fail(w, 422, "SOURCE_UNAVAILABLE", "This finding has no usable source location for local AI remediation.")
 		return

@@ -268,3 +268,53 @@ func TestLocalAIRefusesUnpinnedFullScanSource(t *testing.T) {
 		t.Fatalf("unpinned full-scan source reached local provider: %v", captured.Load())
 	}
 }
+
+func TestLocalAIPayloadNeverContainsPrivateKeyMaterial(t *testing.T) {
+	keyBody := "MIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAreview"
+	cases := map[string]func() (string, int){
+		// The reviewer's probe: a complete key block inside the excerpt window.
+		"block inside window": func() (string, int) {
+			var lines []string
+			for i := 1; i <= 50; i++ {
+				lines = append(lines, fmt.Sprintf("line %d", i))
+			}
+			lines[21] = "-----BEGIN PRIVATE KEY-----"
+			lines[22] = keyBody
+			lines[23] = "-----END PRIVATE KEY-----"
+			return strings.Join(lines, "\n") + "\n", 25
+		},
+		// The window opens inside the key body: no BEGIN marker survives in the
+		// excerpt, so only full-content masking can protect this case.
+		"window opens mid key body": func() (string, int) {
+			lines := []string{"-----BEGIN PRIVATE KEY-----"}
+			for i := 2; i <= 60; i++ {
+				lines = append(lines, keyBody+fmt.Sprintf("%d", i))
+			}
+			lines = append(lines, "-----END PRIVATE KEY-----")
+			return strings.Join(lines, "\n") + "\n", 30
+		},
+	}
+	for name, fixture := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := testServer(t)
+			pinned, findingLine := fixture()
+			f := finding("test", "RULE", "main.py", "review me", analyzers.SeverityHigh, analyzers.CategorySecurity)
+			f.Title, f.StartLine, f.EndLine = "Use parameterized queries", findingLine, findingLine
+			scanID, findingID, _ := createPinnedDiffFinding(t, s, pinned, f)
+			var captured atomic.Value
+			fake := localAIFake(t, &captured)
+			saveLocalAISettings(t, s, fake.URL)
+			response := send(t, s, http.MethodPost, "/api/v1/scans/"+scanID+"/findings/"+findingID+"/ai-remediation", "")
+			if response.Code != 200 {
+				t.Fatalf("local AI response = %d %s", response.Code, response.Body.String())
+			}
+			raw, _ := captured.Load().(string)
+			if raw == "" {
+				t.Fatal("provider captured no payload")
+			}
+			if strings.Contains(raw, "PRIVATE KEY") || strings.Contains(raw, "MIIBVQIBADAN") {
+				t.Fatalf("payload contains private key material:\n%s", raw)
+			}
+		})
+	}
+}

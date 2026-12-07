@@ -198,7 +198,7 @@ func Generate(ctx context.Context, cfg Config, input Input) (Output, error) {
 	req.Header.Set("Accept", "application/json")
 	resp, err := newClient().Do(req)
 	if err != nil {
-		return Output{}, err
+		return Output{}, transportError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
@@ -235,4 +235,41 @@ func Generate(ctx context.Context, cfg Config, input Input) (Output, error) {
 		model = cfg.Model
 	}
 	return Output{Text: strings.TrimSpace(decoded.Choices[0].Message.Content), Model: model}, nil
+}
+
+// transportError maps a client.Do failure to a payload-safe error. A hostile
+// or compromised endpoint can reflect request material in malformed protocol
+// elements, and Go's transport embeds those bytes in its error text — so only
+// connection-class facts that cannot carry reflected content are preserved.
+func transportError(err error) error {
+	// Sentinel errors are static package text: they carry no reflected bytes
+	// and callers switch on them, so they pass through unchanged.
+	if errors.Is(err, ErrRedirectRefused) || errors.Is(err, ErrEndpointNotLoopback) {
+		return err
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return errors.New("local AI request cancelled")
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("local AI request timed out")
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return errors.New("local AI endpoint refused the connection")
+	case errors.Is(err, syscall.ECONNRESET):
+		return errors.New("local AI endpoint reset the connection")
+	case errors.Is(err, syscall.ECONNABORTED):
+		return errors.New("local AI connection was aborted")
+	case errors.Is(err, syscall.ETIMEDOUT):
+		return errors.New("local AI connection timed out")
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		return errors.New("local AI endpoint is unreachable")
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return errors.New("local AI endpoint name resolution failed")
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return errors.New("local AI request timed out")
+	}
+	return errors.New("local AI request failed: transport or protocol error")
 }
