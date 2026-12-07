@@ -94,6 +94,10 @@ func cloudURL(scanID, findingID, action string) string {
 	return "/api/v1/scans/" + scanID + "/findings/" + findingID + "/cloud-ai/" + action
 }
 
+func cloudSendBody(payloadSHA256, confirmationSHA256 string) string {
+	return `{"payload_sha256":"` + payloadSHA256 + `","confirmation_sha256":"` + confirmationSHA256 + `"}`
+}
+
 func TestCloudAISettingsAndCredentialVaultNeverExposeKey(t *testing.T) {
 	s := testServer(t)
 	_, vault := installCloudTestDeps(t, s)
@@ -183,7 +187,7 @@ func TestCloudAIPreviewAndSendUseExactServerPayloadAndConfirmation(t *testing.T)
 	if doer.calls != 0 {
 		t.Fatalf("preview sent provider request %d times", doer.calls)
 	}
-	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), `{"confirmation_sha256":"`+preview.ConfirmationSHA256+`"}`)
+	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), cloudSendBody(preview.PayloadSHA256, preview.ConfirmationSHA256))
 	if response.Code != 200 {
 		t.Fatalf("send = %d %s", response.Code, response.Body.String())
 	}
@@ -212,17 +216,26 @@ func TestCloudAIRefusesStaleTamperedConfirmationAndOffline(t *testing.T) {
 	scanID, findingID := seedCloudFinding(t, s)
 	previewResponse := send(t, s, http.MethodPost, cloudURL(scanID, findingID, "preview"), "")
 	var preview struct {
+		PayloadSHA256      string `json:"payload_sha256"`
 		ConfirmationSHA256 string `json:"confirmation_sha256"`
 	}
 	if err := json.Unmarshal(previewResponse.Body.Bytes(), &preview); err != nil {
 		t.Fatal(err)
 	}
-	response := send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), `{"confirmation_sha256":"0000000000000000000000000000000000000000000000000000000000000000"}`)
+	response := send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), `{"confirmation_sha256":"`+preview.ConfirmationSHA256+`"}`)
+	if response.Code != 422 || !strings.Contains(response.Body.String(), "INVALID_CLOUD_AI_CONFIRMATION") {
+		t.Fatalf("missing payload hash = %d %s", response.Code, response.Body.String())
+	}
+	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), cloudSendBody("0000000000000000000000000000000000000000000000000000000000000000", preview.ConfirmationSHA256))
+	if response.Code != 409 || !strings.Contains(response.Body.String(), "CLOUD_AI_CONFIRMATION_STALE") {
+		t.Fatalf("tampered payload hash = %d %s", response.Code, response.Body.String())
+	}
+	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), cloudSendBody(preview.PayloadSHA256, "0000000000000000000000000000000000000000000000000000000000000000"))
 	if response.Code != 409 || !strings.Contains(response.Body.String(), "CLOUD_AI_CONFIRMATION_STALE") {
 		t.Fatalf("tampered confirmation = %d %s", response.Code, response.Body.String())
 	}
 	saveCloudSettings(t, s, "https://other.example.test/v1/chat/completions")
-	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), `{"confirmation_sha256":"`+preview.ConfirmationSHA256+`"}`)
+	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), cloudSendBody(preview.PayloadSHA256, preview.ConfirmationSHA256))
 	if response.Code != 409 {
 		t.Fatalf("changed endpoint reused confirmation: %d %s", response.Code, response.Body.String())
 	}
@@ -233,7 +246,7 @@ func TestCloudAIRefusesStaleTamperedConfirmationAndOffline(t *testing.T) {
 	if response.Code != 409 || !strings.Contains(response.Body.String(), "CLOUD_AI_OFFLINE") {
 		t.Fatalf("offline preview = %d %s", response.Code, response.Body.String())
 	}
-	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), `{"confirmation_sha256":"`+preview.ConfirmationSHA256+`"}`)
+	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), cloudSendBody(preview.PayloadSHA256, preview.ConfirmationSHA256))
 	if response.Code != 409 || !strings.Contains(response.Body.String(), "CLOUD_AI_OFFLINE") {
 		t.Fatalf("offline send = %d %s", response.Code, response.Body.String())
 	}
@@ -274,17 +287,54 @@ func TestCloudAIRefusesUnsafeDestinationAndRedirect(t *testing.T) {
 	saveCloudSettings(t, s, "https://api.example.test/v1/chat/completions")
 	previewResponse := send(t, s, http.MethodPost, cloudURL(scanID, findingID, "preview"), "")
 	var preview struct {
+		PayloadSHA256      string `json:"payload_sha256"`
 		ConfirmationSHA256 string `json:"confirmation_sha256"`
 	}
 	if err := json.Unmarshal(previewResponse.Body.Bytes(), &preview); err != nil {
 		t.Fatal(err)
 	}
 	doer.status = http.StatusFound
-	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), `{"confirmation_sha256":"`+preview.ConfirmationSHA256+`"}`)
+	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), cloudSendBody(preview.PayloadSHA256, preview.ConfirmationSHA256))
 	if response.Code != 502 || !strings.Contains(response.Body.String(), "CLOUD_AI_REDIRECT_REFUSED") {
 		t.Fatalf("redirect send = %d %s", response.Code, response.Body.String())
 	}
 	if doer.calls != 1 {
 		t.Fatalf("unexpected provider calls %d", doer.calls)
+	}
+}
+
+func TestCloudAIPayloadNeverContainsPrivateKeyMaterial(t *testing.T) {
+	keyBody := "MIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAreview"
+	// The excerpt window opens inside the key body, so no BEGIN marker survives
+	// unless masking happened on the complete pinned source before slicing.
+	pinned := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END PRIVATE KEY-----\n"
+	s := testServer(t)
+	doer, _ := installCloudTestDeps(t, s)
+	saveCloudSettings(t, s, "https://api.example.test/v1/chat/completions")
+	f := finding("test", "RULE", "main.py", "review me", analyzers.SeverityHigh, analyzers.CategorySecurity)
+	f.Title, f.StartLine, f.EndLine = "Use parameterized queries", 30, 30
+	scanID, findingID, _ := createPinnedDiffFinding(t, s, pinned, f)
+
+	response := send(t, s, http.MethodPost, cloudURL(scanID, findingID, "preview"), "")
+	if response.Code != 200 {
+		t.Fatalf("preview = %d %s", response.Code, response.Body.String())
+	}
+	var preview struct {
+		Payload            string `json:"payload"`
+		PayloadSHA256      string `json:"payload_sha256"`
+		ConfirmationSHA256 string `json:"confirmation_sha256"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(preview.Payload, "PRIVATE KEY") || strings.Contains(preview.Payload, "MIIBVQIBADAN") {
+		t.Fatalf("preview payload contains private key material:\n%s", preview.Payload)
+	}
+	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), cloudSendBody(preview.PayloadSHA256, preview.ConfirmationSHA256))
+	if response.Code != 200 {
+		t.Fatalf("send = %d %s", response.Code, response.Body.String())
+	}
+	if strings.Contains(string(doer.body), "PRIVATE KEY") || strings.Contains(string(doer.body), "MIIBVQIBADAN") {
+		t.Fatalf("sent payload contains private key material:\n%s", doer.body)
 	}
 }

@@ -199,8 +199,10 @@ var blockedIPv6Prefixes = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("100::/64"),
 	netip.MustParsePrefix("2001::/23"), // protocol assignments, Teredo, benchmarking, documentation
+	netip.MustParsePrefix("2002::/16"), // 6to4 transition addresses embed IPv4 destinations
 	netip.MustParsePrefix("fc00::/7"),  // unique local/private
 	netip.MustParsePrefix("fe80::/10"), // link-local
+	netip.MustParsePrefix("fec0::/10"), // deprecated site-local
 	netip.MustParsePrefix("ff00::/8"),  // multicast
 }
 
@@ -420,7 +422,7 @@ func (c *Client) Send(ctx context.Context, prepared Prepared, key []byte) (Outpu
 	}
 	resp, err := c.doer.Do(req)
 	if err != nil {
-		return Output{}, err
+		return Output{}, transportError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
@@ -433,7 +435,7 @@ func (c *Client) Send(ctx context.Context, prepared Prepared, key []byte) (Outpu
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseLen+1))
 	if err != nil {
-		return Output{}, err
+		return Output{}, errors.New("cloud AI response could not be read safely")
 	}
 	if len(body) > maxResponseLen {
 		return Output{}, errors.New("cloud AI response is too large")
@@ -444,6 +446,43 @@ func (c *Client) Send(ctx context.Context, prepared Prepared, key []byte) (Outpu
 	default:
 		return parseAnthropicResponse(body, prepared)
 	}
+}
+
+// transportError maps a client.Do failure to a payload-safe error. A hostile
+// or compromised endpoint can reflect request material in malformed protocol
+// elements, and Go's transport embeds those bytes in its error text - so only
+// connection-class facts that cannot carry reflected content are preserved.
+func transportError(err error) error {
+	// Sentinel errors are static package text: they carry no reflected bytes
+	// and callers switch on them, so they pass through unchanged.
+	if errors.Is(err, ErrRedirectRefused) || errors.Is(err, ErrEndpointNotPublic) {
+		return err
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return errors.New("cloud AI request canceled")
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("cloud AI request timed out")
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return errors.New("cloud AI endpoint refused the connection")
+	case errors.Is(err, syscall.ECONNRESET):
+		return errors.New("cloud AI endpoint reset the connection")
+	case errors.Is(err, syscall.ECONNABORTED):
+		return errors.New("cloud AI connection was aborted")
+	case errors.Is(err, syscall.ETIMEDOUT):
+		return errors.New("cloud AI connection timed out")
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		return errors.New("cloud AI endpoint is unreachable")
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return errors.New("cloud AI endpoint name resolution failed")
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return errors.New("cloud AI request timed out")
+	}
+	return errors.New("cloud AI request failed: transport or protocol error")
 }
 
 func parseOpenAIResponse(body []byte, prepared Prepared) (Output, error) {

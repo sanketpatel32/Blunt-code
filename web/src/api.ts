@@ -188,7 +188,7 @@ export const api = {
   findingPreview: (scanId: string, findingId: string, opts?: ReadOptions) => request<SourcePreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/preview`, opts),
   findingLocalAI: (scanId: string, findingId: string) => request<LocalAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/ai-remediation`, { method: 'POST' }),
   cloudAIPreview: (scanId: string, findingId: string) => request<CloudAIPreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/preview`, { method: 'POST' }),
-  cloudAISend: (scanId: string, findingId: string, confirmationSHA256: string) => request<CloudAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/send`, { method: 'POST', body: JSON.stringify({ confirmation_sha256: confirmationSHA256 }) }),
+  cloudAISend: (scanId: string, findingId: string, payloadSHA256: string, confirmationSHA256: string) => request<CloudAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/send`, { method: 'POST', body: JSON.stringify({ payload_sha256: payloadSHA256, confirmation_sha256: confirmationSHA256 }) }),
   report: (id: string, opts?: ReadOptions) => request<Report>(`/scans/${encodeURIComponent(id)}/report`, opts),
   fixedFindings: (scanId: string, opts?: ReadOptions) => request<FixedFindingsResponse>(`/scans/${encodeURIComponent(scanId)}/fixed`, opts),
   /** Diff one scan against another; pass (newer, older) so "new"/"fixed" read correctly. `available:false` means no diff could be computed. */

@@ -54,6 +54,8 @@ func TestValidateEndpointRequiresHTTPSPublicDestination(t *testing.T) {
 		"https://[fe80::1]/v1/chat/completions",
 		"https://[ff02::1]/v1/chat/completions",
 		"https://[64:ff9b::7f00:1]/v1/chat/completions",
+		"https://[2002:a9fe:a9fe::]/v1/chat/completions",
+		"https://[fec0::1]/v1/chat/completions",
 		"https://user:pass@api.openai.com/v1/chat/completions",
 		"https://api.openai.com/v1/chat/completions?x=1",
 		"api.openai.com/v1/chat/completions",
@@ -75,10 +77,26 @@ func TestPublicDialControlChecksActualResolvedIP(t *testing.T) {
 		"127.0.0.1:443", "10.0.0.8:443", "192.168.1.10:443", "169.254.169.254:443",
 		"100.64.0.1:443", "224.0.0.1:443", "[::1]:443", "[fc00::1]:443", "[fe80::1]:443",
 		"[::ffff:8.8.8.8]:443", "[::ffff:127.0.0.1]:443", "[fd00:ec2::254]:443",
+		"[2002:a9fe:a9fe::]:443", "[fec0::1]:443",
 	} {
 		if err := publicDialControl("tcp", address, nil); !errors.Is(err, ErrEndpointNotPublic) {
 			t.Errorf("publicDialControl(%s) = %v, want ErrEndpointNotPublic", address, err)
 		}
+	}
+}
+
+func TestSecureTransportDialContextRefusesResolvedLoopback(t *testing.T) {
+	client := newClient()
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport = %T, want *http.Transport", client.Transport)
+	}
+	// localhost exercises the post-resolution dial boundary without depending on
+	// external network access: every resolved loopback address must be refused
+	// before a connection attempt can carry payload bytes.
+	_, err := transport.DialContext(context.Background(), "tcp", "localhost:443")
+	if !errors.Is(err, ErrEndpointNotPublic) {
+		t.Fatalf("DialContext(localhost) = %v, want ErrEndpointNotPublic", err)
 	}
 }
 
@@ -213,6 +231,21 @@ func TestConfirmationDigestBindsFindingDestinationProfileAndPayload(t *testing.T
 	}
 }
 
+type errorBody struct{ err error }
+
+func (b errorBody) Read([]byte) (int, error) { return 0, b.err }
+func (b errorBody) Close() error             { return nil }
+
+type errorDoer struct{ err error }
+
+func (d errorDoer) Do(*http.Request) (*http.Response, error) { return nil, d.err }
+
+type responseErrorDoer struct{ err error }
+
+func (d responseErrorDoer) Do(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: errorBody{err: d.err}}, nil
+}
+
 type fakeDoer struct {
 	calls    int
 	request  *http.Request
@@ -281,6 +314,38 @@ func TestSendAnthropicUsesMessagesHeadersAndParsesTextBlocks(t *testing.T) {
 	}
 	if got := fake.request.Header.Get("Authorization"); got != "" {
 		t.Fatalf("Anthropic request unexpectedly used Authorization header")
+	}
+}
+
+func TestSendTransportErrorDropsReflectedPayloadAndCredential(t *testing.T) {
+	prepared, err := Prepare(validConfig(ProviderOpenAICompatible), Input{RuleID: "r", Title: "t", Excerpt: "source-line-review-xyzzy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reflected := errors.New("transport reflected source-line-review-xyzzy and " + testKey)
+	_, err = NewClient(errorDoer{err: reflected}).Send(context.Background(), prepared, []byte(testKey))
+	if err == nil {
+		t.Fatal("Send succeeded with a transport failure")
+	}
+	if strings.Contains(err.Error(), "source-line-review-xyzzy") || strings.Contains(err.Error(), testKey) || strings.Contains(err.Error(), "transport reflected") {
+		t.Fatalf("transport error leaked reflected payload or credential material: %v", err)
+	}
+}
+
+func TestSendResponseReadErrorDropsReflectedPayload(t *testing.T) {
+	prepared, err := Prepare(validConfig(ProviderOpenAICompatible), Input{RuleID: "r", Title: "t", Excerpt: "source-line-review-xyzzy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Framing/trailer errors from a hostile peer must not carry reflected
+	// payload text into user-facing errors.
+	reader := responseErrorDoer{err: errors.New("trailer reflected source-line-review-xyzzy")}
+	_, err = NewClient(reader).Send(context.Background(), prepared, []byte(testKey))
+	if err == nil {
+		t.Fatal("Send succeeded with a response-read failure")
+	}
+	if strings.Contains(err.Error(), "source-line-review-xyzzy") || strings.Contains(err.Error(), "trailer reflected") {
+		t.Fatalf("response-read error leaked reflected payload content: %v", err)
 	}
 }
 

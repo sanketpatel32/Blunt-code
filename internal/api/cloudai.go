@@ -262,7 +262,11 @@ func (s *Server) buildCloudAIRequest(w http.ResponseWriter, r *http.Request) (pr
 	if failLocalAISourceError(w, loadErr) {
 		return preparedCloudAI{}, false
 	}
-	excerpt, err := scopedLocalAIExcerpt(contents, finding.StartLine, finding.EndLine)
+	// Masking must happen on the full contents, before the window is cut:
+	// an excerpt can start inside a private key body where no BEGIN marker
+	// remains visible, and only full-text line-span redaction covers that.
+	masked := secrets.Mask(string(contents))
+	excerpt, err := scopedLocalAIExcerpt([]byte(masked), finding.StartLine, finding.EndLine)
 	if err != nil {
 		fail(w, 422, "SOURCE_UNAVAILABLE", "This finding has no usable source location for cloud AI remediation.")
 		return preparedCloudAI{}, false
@@ -305,6 +309,7 @@ func (s *Server) cloudAIPreview(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) cloudAISend(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		PayloadSHA256      string `json:"payload_sha256"`
 		ConfirmationSHA256 string `json:"confirmation_sha256"`
 	}
 	if err := decode(r, &input); err != nil {
@@ -313,23 +318,28 @@ func (s *Server) cloudAISend(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "INVALID_JSON", invalidJSONMessage)
 			return
 		}
-		fail(w, 400, "INVALID_CLOUD_AI_REQUEST", "Provide only the preview confirmation_sha256.")
+		fail(w, 400, "INVALID_CLOUD_AI_REQUEST", "Provide only the preview payload_sha256 and confirmation_sha256.")
 		return
 	}
+	input.PayloadSHA256 = strings.TrimSpace(input.PayloadSHA256)
 	input.ConfirmationSHA256 = strings.TrimSpace(input.ConfirmationSHA256)
-	if len(input.ConfirmationSHA256) != 64 {
-		fail(w, 422, "INVALID_CLOUD_AI_CONFIRMATION", "The confirmation SHA256 is missing or invalid.")
+	if len(input.PayloadSHA256) != 64 || len(input.ConfirmationSHA256) != 64 {
+		fail(w, 422, "INVALID_CLOUD_AI_CONFIRMATION", "The payload or confirmation SHA256 is missing or invalid.")
+		return
+	}
+	if _, err := hex.DecodeString(input.PayloadSHA256); err != nil {
+		fail(w, 422, "INVALID_CLOUD_AI_CONFIRMATION", "The payload or confirmation SHA256 is missing or invalid.")
 		return
 	}
 	if _, err := hex.DecodeString(input.ConfirmationSHA256); err != nil {
-		fail(w, 422, "INVALID_CLOUD_AI_CONFIRMATION", "The confirmation SHA256 is missing or invalid.")
+		fail(w, 422, "INVALID_CLOUD_AI_CONFIRMATION", "The payload or confirmation SHA256 is missing or invalid.")
 		return
 	}
 	built, ok := s.buildCloudAIRequest(w, r)
 	if !ok {
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(input.ConfirmationSHA256), []byte(built.confirmationSHA256)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(input.PayloadSHA256), []byte(built.payloadSHA256)) != 1 || subtle.ConstantTimeCompare([]byte(input.ConfirmationSHA256), []byte(built.confirmationSHA256)) != 1 {
 		fail(w, 409, "CLOUD_AI_CONFIRMATION_STALE", "The cloud AI request changed after preview. Preview it again before sending.")
 		return
 	}

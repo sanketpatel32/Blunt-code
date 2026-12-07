@@ -28,9 +28,10 @@ are refused.
 Before any cloud request is sent, Blunt Code rebuilds the payload on the server
 from the selected finding and the scan's pinned source, redacts it, and shows
 you the exact serialized provider request payload (authorization headers are
-excluded). Sending requires an explicit confirmation of the server's SHA256 for
-that payload, finding, scan profile, provider, endpoint, and model. Changing any
-of those, enabling offline mode, or changing the payload makes the confirmation
+excluded), its payload SHA256, and a separate confirmation SHA256 that binds the
+payload to the finding, scan profile, provider, endpoint, and model. Sending
+requires explicit confirmation of both hashes. Changing any of those values,
+enabling offline mode, or changing the payload makes the confirmation
 stale. Free-form prompts and caller-supplied source excerpts are never accepted;
 secret findings are never sent; generated text remains read-only and is never
 applied, executed, or posted elsewhere.

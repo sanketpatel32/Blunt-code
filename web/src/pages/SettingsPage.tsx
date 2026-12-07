@@ -268,34 +268,26 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
           <div className="setting local-ai-setting">
             <div>
               <h3>Cloud AI remediation (bring your own key)</h3>
-              <p>Off by default. Before anything is sent, Blunt Code shows the exact redacted provider payload and its SHA256. You must explicitly confirm that preview for each finding; secret findings are never sent, offline mode refuses all cloud requests, and the response is read-only. The key is stored only in the encrypted Windows vault and never in settings.</p>
+              <p>Off by default. Before anything is sent, Blunt Code shows the exact redacted provider payload and its SHA256 values. You must explicitly confirm that preview for each finding; secret findings are never sent, offline mode refuses all cloud requests, and the response is read-only. The key is stored only in the encrypted Windows vault and never in settings.</p>
             </div>
             {settings.data ? (
               <form className="local-ai-form" onSubmit={(event) => { event.preventDefault(); void saveCloudAI(); }}>
-                <label>
-                  <span>Provider</span>
-                  <select value={cloudAIProvider} onChange={(event) => setCloudAIProvider(event.target.value)} disabled={saving || cloudKeyBusy}>
-                    <option value="openai-compatible">OpenAI-compatible</option>
-                    <option value="anthropic">Anthropic Messages</option>
-                  </select>
-                </label>
-                <label>
-                  <span>HTTPS endpoint</span>
-                  <input type="url" value={cloudAIEndpoint} onChange={(event) => setCloudAIEndpoint(event.target.value)} placeholder={cloudAIProvider === 'anthropic' ? 'https://api.anthropic.com/v1/messages' : 'https://api.openai.com/v1/chat/completions'} disabled={saving || cloudKeyBusy} />
-                </label>
-                <label>
-                  <span>Model</span>
-                  <input type="text" value={cloudAIModel} onChange={(event) => setCloudAIModel(event.target.value)} placeholder={cloudAIProvider === 'anthropic' ? 'claude-opus-5-5' : 'gpt-5.2'} disabled={saving || cloudKeyBusy} />
-                </label>
-                <label>
-                  <span>{settings.data.cloud_ai_key_configured ? 'Replace provider key (leave blank to keep it)' : 'Provider key'}</span>
-                  <input type="password" value={cloudAIKey} onChange={(event) => setCloudAIKey(event.target.value)} autoComplete="off" disabled={saving || cloudKeyBusy || settings.data.cloud_ai_vault_available === false} />
-                </label>
+                <label htmlFor="cloud-ai-provider"><span>Provider</span></label>
+                <select id="cloud-ai-provider" value={cloudAIProvider} onChange={(event) => setCloudAIProvider(event.target.value)} disabled={saving || cloudKeyBusy}>
+                  <option value="openai-compatible">OpenAI-compatible</option>
+                  <option value="anthropic">Anthropic Messages</option>
+                </select>
+                <label htmlFor="cloud-ai-endpoint"><span>HTTPS endpoint</span></label>
+                <input id="cloud-ai-endpoint" type="url" value={cloudAIEndpoint} onChange={(event) => setCloudAIEndpoint(event.target.value)} placeholder={cloudAIProvider === 'anthropic' ? 'https://api.anthropic.com/v1/messages' : 'https://api.openai.com/v1/chat/completions'} disabled={saving || cloudKeyBusy} />
+                <label htmlFor="cloud-ai-model"><span>Model</span></label>
+                <input id="cloud-ai-model" type="text" value={cloudAIModel} onChange={(event) => setCloudAIModel(event.target.value)} placeholder={cloudAIProvider === 'anthropic' ? 'claude-opus-5-5' : 'gpt-5.2'} disabled={saving || cloudKeyBusy} />
+                <label htmlFor="cloud-ai-key"><span>{settings.data.cloud_ai_key_configured ? 'Replace provider key (leave blank to keep it)' : 'Provider key'}</span></label>
+                <input id="cloud-ai-key" type="password" value={cloudAIKey} onChange={(event) => setCloudAIKey(event.target.value)} autoComplete="off" disabled={saving || cloudKeyBusy || settings.data.cloud_ai_vault_available === false} />
                 {settings.data.cloud_ai_vault_available === false && <p className="muted" role="note">Encrypted cloud AI keys are unavailable on this operating system.</p>}
-                <label className="local-ai-enable">
-                  <input type="checkbox" checked={cloudAIEnabled} onChange={(event) => setCloudAIEnabled(event.target.checked)} disabled={saving || cloudKeyBusy} />
-                  <span>Enable cloud AI after payload confirmation</span>
-                </label>
+                <div className="local-ai-enable">
+                  <input id="cloud-ai-enable" type="checkbox" checked={cloudAIEnabled} onChange={(event) => setCloudAIEnabled(event.target.checked)} disabled={saving || cloudKeyBusy} />
+                  <label htmlFor="cloud-ai-enable"><span>Enable cloud AI after payload confirmation</span></label>
+                </div>
                 <div className="cloud-ai-actions">
                   <Button type="submit" variant="outline" size="sm" disabled={saving || cloudKeyBusy}>{saving ? 'Saving...' : 'Save cloud AI settings'}</Button>
                   {settings.data.cloud_ai_key_configured && <Button type="button" variant="ghost" size="sm" disabled={saving || cloudKeyBusy} onClick={() => void removeCloudAIKey()}>{cloudKeyBusy ? 'Removing key…' : 'Remove key'}</Button>}

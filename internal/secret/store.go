@@ -52,6 +52,9 @@ func (s Store) Save(value []byte) error {
 }
 
 func (s Store) Delete() error {
+	if !Supported() {
+		return ErrUnsupported
+	}
 	if s.Path == "" {
 		return fmt.Errorf("credential storage path is required")
 	}

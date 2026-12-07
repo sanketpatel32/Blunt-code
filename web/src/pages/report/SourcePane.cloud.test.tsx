@@ -54,6 +54,8 @@ describe('SourcePane cloud AI confirmation', () => {
     expect(host.textContent).toContain('Exact redacted provider payload');
     expect(host.textContent).toContain('{"model":"gpt-test","redacted":"***"}');
     expect(host.textContent).toContain(confirmation);
+    expect(host.textContent).toContain('https://api.example.test/v1/chat/completions');
+    expect(host.textContent).toContain('standard');
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/cloud-ai/send'))).toBe(false);
     const sendButton = button(host, 'Send confirmed payload') as HTMLButtonElement;
     expect(sendButton.disabled).toBe(true);
@@ -62,7 +64,7 @@ describe('SourcePane cloud AI confirmation', () => {
     await act(async () => { button(host, 'Send confirmed payload')!.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
     const sendCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/cloud-ai/send'));
     expect(sendCall).toBeTruthy();
-    expect(JSON.parse(String((sendCall![1] as RequestInit).body))).toEqual({ confirmation_sha256: confirmation });
+    expect(JSON.parse(String((sendCall![1] as RequestInit).body))).toEqual({ payload_sha256: 'b'.repeat(64), confirmation_sha256: confirmation });
     expect(host.textContent).toContain('read-only cloud output');
     expect(host.textContent).toContain('Read-only cloud suggestion');
   });

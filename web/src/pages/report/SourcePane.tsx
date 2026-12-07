@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, type CloudAIPreview } from '../../api';
 import type { Finding } from '../../types';
 import { message } from '../../lib/notice';
@@ -70,6 +70,7 @@ export function SourcePane({
 }) {
   const preview = useLoad((signal) => api.findingPreview(scanId, finding.id, { signal }), [scanId, finding.id]);
   const settings = useLoad(api.settings, []);
+  const cloudConfirmID = useId();
   const [copied, setCopied] = useState(false);
   const [aiCopied, setAICopied] = useState(false);
   const [aiBusy, setAIBusy] = useState(false);
@@ -170,7 +171,7 @@ export function SourcePane({
     setCloudBusy(true);
     setCloudError('');
     try {
-      const result = await api.cloudAISend(scanId, finding.id, cloudPreview.confirmation_sha256);
+      const result = await api.cloudAISend(scanId, finding.id, cloudPreview.payload_sha256, cloudPreview.confirmation_sha256);
       if (requestSeq === aiRequestSeq.current) {
         setCloudResult({ text: result.text });
         setCloudPreview(null);
@@ -256,13 +257,19 @@ export function SourcePane({
           {cloudError && <p className="local-ai-error" role="alert">{cloudError}</p>}
           {cloudPreview && <div className="cloud-ai-preview">
             <strong>Exact redacted provider payload (authorization headers excluded)</strong>
+            <div className="cloud-ai-destination">
+              <span className="cloud-ai-detail">Provider: <code>{cloudPreview.provider}</code></span>
+              <span className="cloud-ai-detail">Destination: <code>{cloudPreview.endpoint}</code></span>
+              <span className="cloud-ai-detail">Model: <code>{cloudPreview.model}</code></span>
+              <span className="cloud-ai-detail">Scan profile: <code>{cloudPreview.scan_profile}</code></span>
+            </div>
             <pre><code>{cloudPreview.payload}</code></pre>
             <span className="cloud-ai-hash">Payload SHA256: <code>{cloudPreview.payload_sha256}</code></span>
             <span className="cloud-ai-hash">Confirmation SHA256: <code>{cloudPreview.confirmation_sha256}</code></span>
-            <label className="cloud-ai-confirm">
-              <input type="checkbox" checked={cloudConfirmed} onChange={(event) => setCloudConfirmed(event.target.checked)} disabled={cloudBusy} />
-              <span>I reviewed this exact payload and confirmation SHA256 for this finding and destination.</span>
-            </label>
+            <div className="cloud-ai-confirm">
+              <input id={cloudConfirmID} type="checkbox" checked={cloudConfirmed} onChange={(event) => setCloudConfirmed(event.target.checked)} disabled={cloudBusy} />
+              <label htmlFor={cloudConfirmID}>I reviewed this exact payload and both SHA256 values for this finding and destination.</label>
+            </div>
             <button type="button" className="button secondary" disabled={!cloudConfirmed || cloudBusy} onClick={() => void sendCloudAI()}>{cloudBusy ? 'Sending confirmed payload…' : 'Send confirmed payload'}</button>
           </div>}
           {cloudResult && <div className="local-ai-result">
