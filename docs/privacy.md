@@ -82,7 +82,7 @@ HTTPS to those exact origins. Redirects are refused, and pagination links that
 point elsewhere are rejected. Separately from this forge traffic, the analyzers
 that run on the scanned diff make their own managed downloads — on a `deep`
 profile, for example, OSV advisory archives — exactly as on a local scan; those
-destinations are the ones already listed in the outbound-requests table above,
+destinations are the ones already listed in the outbound-requests table below,
 never the PR content.
 
 - **When.** Only when you open the **Pull requests** tab, run `bluntcode pr`,

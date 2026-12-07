@@ -297,8 +297,10 @@ deliberately; nothing is scanned.
   because it needs a remote name to find the remote's branches. Most path
   spellings are rejected too, but a path that is spelled exactly like a valid
   remote name (for example `mirror` or `backup/repo`) can't be told apart from
-  one: the hook then finds no remote-tracking branches and scans the push as a
-  whole-tree first push rather than refusing it. Add a remote
+  one. The push is then treated as if that were the remote name: when git
+  reports a remote tip that is present locally, the branch still scans
+  tip-to-tip; otherwise it falls back to a whole-tree first-push scan. Add a
+  remote
   (`git remote add backup <url>`) and push to it.
 - Hook scans use the analyzers installed on this machine. A missing or failing
   analyzer makes the result incomplete, which blocks (exit 3).
