@@ -132,6 +132,11 @@ type scanConfig struct {
 	gate        scans.GateConfig
 	failOnSet   bool
 	baselineSet bool
+	// pr is the `bluntcode pr scan` target (number or URL); prRequest is the
+	// prepared local request. PR scans exit on the server-computed verdict,
+	// whose gate comes from --fail-on or the PR's base commit config.
+	pr        string
+	prRequest *scans.DiffRequest
 }
 
 // parseScanFlags parses and validates the scan command line. Parse and
@@ -633,7 +638,9 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 	timedOut := false
 	var scan core.Scan
 	var err error
-	if cfg.diff != "" {
+	if cfg.prRequest != nil {
+		scan, err = app.scans.StartDiff(ctx, work, *cfg.prRequest)
+	} else if cfg.diff != "" {
 		diffSource := "local"
 		if cfg.hookPreCommit {
 			diffSource = "hook"
@@ -650,7 +657,11 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		return scanRunResult{code: 3, timedOut: timedOut}
 	}
 	if !cfg.quiet {
-		fmt.Fprintf(stderr, "scanning %s (profile %s, timeout %s)\n", work.RootPath, cfg.profile, cfg.timeout)
+		profile := cfg.profile
+		if profile == "" {
+			profile = "from base config"
+		}
+		fmt.Fprintf(stderr, "scanning %s (profile %s, timeout %s)\n", work.RootPath, profile, cfg.timeout)
 	}
 	// Subscribe after start: the bus replays its per-scan history, so no
 	// already-emitted event (including an instant terminal one) is lost.
@@ -773,6 +784,9 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 	code := scanExitCode(summary.state, summary.timedOut)
 	if summary.diffScan && summary.diffVerdict == "incomplete" {
 		code = 3
+	}
+	if cfg.pr != "" {
+		return scanRunResult{code: prVerdictExitCode(code, summary.diffVerdict, stderr), timedOut: timedOut}
 	}
 	// Baseline mode always reports how much debt was inherited versus what the
 	// scan added, even without gate flags (which leave the exit code alone).

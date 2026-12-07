@@ -89,6 +89,7 @@ type cachedTree struct {
 
 type prScanRequestBuilder interface {
 	BuildRequest(ctx context.Context, work core.Workspace, prInput, profile string) (scans.DiffRequest, error)
+	ListOpen(ctx context.Context, work core.Workspace, filter string) (prscan.PRList, error)
 }
 
 type prScanRefCleaner interface {
@@ -232,6 +233,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/scans", s.startScan)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/diff-scans", s.startDiffScan)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/pr-scans", s.startPRScan)
+	s.mux.HandleFunc("GET /api/v1/workspaces/{id}/pull-requests", s.listPullRequests)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("POST /api/v1/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("GET /api/v1/scans", s.recentScans)

@@ -72,6 +72,8 @@ bluntcode pentest probe <url> [--scope standard|full] [--json] # dynamic DAST pr
 bluntcode stats [path] | trends <path> | risk <path>      # risk scores (0-100), grades, trends
 bluntcode update check [--json]                           # check for newer releases
 bluntcode auth <login|status|logout> [github|bitbucket]      # forge credentials; login token on stdin only
+bluntcode pr list [path] [--mine|--review] [--json]         # open PRs of the workspace's origin repo
+bluntcode pr scan <number|url> [path] [--profile quick|standard|deep] [--fail-on high+] [--format ...] # scan one PR
 bluntcode agent docs | agent scan <path> [scan flags]     # agent helper, docs dump
 bluntcode llm | llms                                      # cat this file to stdout
 ```
@@ -83,6 +85,11 @@ bluntcode llm | llms                                      # cat this file to std
 - `bluntcode auth logout github|bitbucket` removes only Blunt Code's encrypted vault entry and never changes git config, gh, GCM, or environment variables.
 - Chain: GitHub `GH_TOKEN`/`GITHUB_TOKEN` -> vault -> `gh` -> GCM -> anonymous. Bitbucket user API token pair or access token env -> vault -> GCM -> anonymous. Vault is Windows-only; Bitbucket GCM requires linked-repository plus bounded PR validation, so `auth status` does not claim it without a repo.
 - Repository access validation is separate from optional user identity; access tokens can be valid without identity.
+
+### Pull requests (`bluntcode pr`)
+- `bluntcode pr list [path]` lists open PRs of the workspace's `origin` (github.com or bitbucket.org). `--mine`/`--review` need a credential with a user identity; otherwise exit 3.
+- `bluntcode pr scan <number|url> [path]` fetches the PR into Blunt Code's own git store (the user's repo gains no refs), scans the changes untrusted against the merge-base, and exits like `scan`: 0 pass, 1 Introduced findings tripped the gate (verdict `block`), 2 usage, 3 failure/incomplete/offline, 4 cancelled.
+- The gate comes from `--fail-on`, else the PR base commit's `.bluntcode.yml`, else high+. `pentest` is refused. Offline mode refuses both commands. Both go through the app's API when it is open.
 
 ### `bluntcode scan` exit codes
 - `0` completed with full coverage and gate passed
