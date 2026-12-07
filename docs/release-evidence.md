@@ -101,7 +101,7 @@ Each has a `Normalize`-level test asserting the parsed finding set (see the matc
 2. `powershell -File scripts/smoke.ps1 -ExePath <temp>\BluntCode-X.Y.Z\bluntcode.exe` — must print all probes passing and exit 0.
 3. The release process itself (per AGENTS.md ship rule) additionally builds from the exact tagged commit in a clean worktree and verifies the 4 assets; the zip-sha256 is recorded in the release notes.
 
-Linux packaging is automated in `.github/workflows/ci.yml` (`linux-package`): CI builds `BluntCode-X.Y.Z-linux-amd64.tar.gz`, signs its checksum with a disposable Ed25519 key, verifies the checksum and signature, extracts the archive, confirms the static binary, and runs a disposable Git fixture through packaged `bluntcode scan --diff`; the fixture must exit 1 and print `introduced 1 · related 0 · fixed 0 · block`. No real release key or secret is present in CI artifacts.
+Linux packaging is automated in `.github/workflows/ci.yml` (`linux-package`): CI builds `BluntCode-X.Y.Z-linux-amd64.tar.gz`, signs its checksum with a disposable Ed25519 key (using the package script's explicit test-key bypass, not the release path), verifies the checksum and signature, extracts the archive, confirms the static binary, and runs a disposable Git fixture through packaged `bluntcode scan --diff`; the fixture must exit 1 and print `introduced 1 · related 0 · fixed 0 · block`. No real release key or secret is present in CI artifacts.
 
 **Open:** the Windows zip procedure above is still manual; CI does not build or smoke-test the Windows release zip.
 

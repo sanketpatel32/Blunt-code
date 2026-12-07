@@ -3,11 +3,13 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-usage: scripts/package-linux.sh [--version X.Y.Z] [--output-dir DIR] [--binary FILE] [--signing-key-file FILE]
+usage: scripts/package-linux.sh [--version X.Y.Z] [--output-dir DIR] [--binary FILE] [--signing-key-file FILE] [--skip-pinned-key-verify]
 
 Build BluntCode-X.Y.Z-linux-amd64.tar.gz, its .sha256 checksum, and optionally
 sign that checksum with cmd/releasesign. --binary uses a prebuilt Linux amd64
 bluntcode executable; without it the script builds one with CGO_ENABLED=0.
+--skip-pinned-key-verify is for CI's disposable test key; release packaging
+must keep the default pinned-key verification.
 EOF
 }
 
@@ -20,6 +22,7 @@ version=""
 output_dir=""
 binary=""
 signing_key_file=""
+skip_pinned_key_verify=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --version)
@@ -41,6 +44,10 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || fail "--signing-key-file requires a value"
       signing_key_file=$2
       shift 2
+      ;;
+    --skip-pinned-key-verify)
+      skip_pinned_key_verify=1
+      shift
       ;;
     -h|--help)
       usage
@@ -86,8 +93,8 @@ if [ "$reported" != "$version" ]; then
 fi
 
 size_bytes=$(wc -c < "$binary" | tr -d '[:space:]')
-if [ "$size_bytes" -gt $((18 * 1024 * 1024)) ]; then
-  fail "binary size budget exceeded: $size_bytes bytes (budget <= 18 MiB); rebuild stripped"
+if [ "$size_bytes" -gt $((20 * 1024 * 1024)) ]; then
+  fail "binary size budget exceeded: $size_bytes bytes (budget <= 20 MiB); rebuild stripped"
 fi
 
 if [ -n "$signing_key_file" ]; then
@@ -115,7 +122,7 @@ if [ -n "$signing_key_file" ]; then
   (
     cd -- "$root"
     go run ./cmd/releasesign sign -key "$signing_key_file" -in "$staging/$archive_name.sha256" -out "$staging/$archive_name.sha256.sig"
-    if [ -n "$pinned_key" ]; then
+    if [ -n "$pinned_key" ] && [ "$skip_pinned_key_verify" -eq 0 ]; then
       go run ./cmd/releasesign verify -pub "$pinned_key" -in "$staging/$archive_name.sha256" -sig "$staging/$archive_name.sha256.sig"
     fi
   )

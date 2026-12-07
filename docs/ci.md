@@ -199,6 +199,8 @@ pipelines:
     '**':
       - step:
           name: Blunt Code diff gate
+          clone:
+            depth: full
           script:
             - apt-get update -qq
             - apt-get install -y -qq ca-certificates curl git coreutils gzip tar
@@ -217,8 +219,9 @@ pipelines:
 Bitbucket's `pull-requests` trigger merges the destination branch into the
 checkout before the step runs, so omitting `--head` scans that checkout as the
 head. `BITBUCKET_PR_DESTINATION_COMMIT` pins the destination tip the pipeline
-reported. Atlassian does not trigger pull-request pipelines for pull requests
-from forked repositories.
+reported; `clone: depth: full` keeps that commit and the merge ancestry
+available because Bitbucket's default clone is shallow. Atlassian does not
+trigger pull-request pipelines for pull requests from forked repositories.
 
 ## Baselines: adopt the gate without drowning in old debt
 

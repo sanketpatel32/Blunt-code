@@ -70,7 +70,7 @@ jobs:
           key="$RUNNER_TEMP/bluntcode-release-signing.key"
           trap 'rm -f "$key"' EXIT
           public_key=$(go run ./cmd/releasesign keygen -out "$key")
-          ./scripts/package-linux.sh --output-dir dist --signing-key-file "$key"
+          ./scripts/package-linux.sh --output-dir dist --signing-key-file "$key" --skip-pinned-key-verify
           echo "BLUNT_TEST_SIGNING_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
       - name: Verify and smoke-test Linux package
         shell: bash
