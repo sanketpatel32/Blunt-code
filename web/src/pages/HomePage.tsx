@@ -22,9 +22,7 @@ import { Activity, AlertTriangle, CalendarDays, ChevronRight, Clock3, FolderChec
 import { StatTile } from '../components/viz/StatTile';
 import { Sparkline } from '../components/viz/Sparkline';
 import { Ring } from '../components/viz/Ring';
-import { SeverityDonut } from '../components/viz/Charts';
-
-import { SEVERITY_ORDER, trendPointsFromScans } from '../lib/chartData';
+import { SEVERITY_COLOR, SEVERITY_ORDER, trendPointsFromScans } from '../lib/chartData';
 import { isActiveScanState } from '../lib/scanEvents';
 import { GRADE_BANDS, bandFor, coverageText, gradeDepth, riskGrade, riskScore, severityCountsOf } from '../lib/risk';
 import { GradeTile } from '../components/GradeTile';
@@ -117,6 +115,7 @@ export function HomePage({ go, onAdd, notify }: { go: (r: Route) => void; onAdd:
   );
   const workspaceItems = workspaces.data?.items ?? [];
   const workspaceTotal = workspaces.data?.total ?? workspaceItems.length;
+  const ledgerSearchActive = ledgerFilter.trim() !== '';
   const ledgerHasPrev = ledgerPage > 1;
   const ledgerHasNext = workspaces.data?.has_next === true;
   const tools = useLoad(api.tools, []);
@@ -478,7 +477,7 @@ export function HomePage({ go, onAdd, notify }: { go: (r: Route) => void; onAdd:
                 worst thing present. */}
             {verdictTallied && verdict && verdict.totalFindings > 0 && (
               <div className="verdict-donut">
-                <SeverityDonut counts={verdict.counts} size={112} onSelect={(sev) => go({ page: 'search', q: `severity=${sev}` })} />
+                <StaticSeverityDonut counts={verdict.counts} size={112} onSelect={(sev) => go({ page: 'search', q: `severity=${sev}` })} />
               </div>
             )}
 
@@ -527,10 +526,13 @@ export function HomePage({ go, onAdd, notify }: { go: (r: Route) => void; onAdd:
             <StatTile icon={Clock3} value={verdict?.lastFinished ? relativeTime(verdict.lastFinished) : '—'} label="Last scan" />
             <StatTile
               icon={Wrench}
-              value={`${readyTools}/${totalTools}`}
+              value={tools.error || tools.loading ? '—' : `${readyTools}/${totalTools}`}
               label="Tools ready"
-              tone={totalTools ? (readyTools === totalTools ? 'ok' : readyTools === 0 ? 'warn' : undefined) : undefined}
-              extra={readyTools > 0 ? <Ring value={readyTools} max={totalTools} size={36} stroke={4} tone="var(--color-success)" label={`${readyTools} of ${totalTools} optional tools ready`}><span /></Ring> : undefined}
+              // A tools-endpoint outage used to render as "0/0 · warning" — a
+              // scan-health signal indistinguishable from real tool failures.
+              title={tools.error ? 'Tool status unavailable — the tools endpoint did not answer' : undefined}
+              tone={tools.error ? undefined : totalTools ? (readyTools === totalTools ? 'ok' : readyTools === 0 ? 'warn' : undefined) : undefined}
+              extra={!tools.error && readyTools > 0 ? <Ring value={readyTools} max={totalTools} size={36} stroke={4} tone="var(--color-success)" label={`${readyTools} of ${totalTools} optional tools ready`}><span /></Ring> : undefined}
             />
           </div>}
         </section>
@@ -599,7 +601,7 @@ export function HomePage({ go, onAdd, notify }: { go: (r: Route) => void; onAdd:
             <SkeletonTable rows={5} cols={4} className="board-skeleton" />
           ) : workspaces.error ? (
             <ErrorPanel error={workspaces.error} retry={workspaces.reload} />
-          ) : !ledgerBase.length && workspaceTotal === 0 ? (
+          ) : !ledgerSearchActive && !ledgerBase.length && workspaceTotal === 0 ? (
             <Empty
               title="No workspaces yet"
               icon={<FolderIcon />}
@@ -607,10 +609,15 @@ export function HomePage({ go, onAdd, notify }: { go: (r: Route) => void; onAdd:
             >
               Choose a folder. Blunt Code never changes your source files.
             </Empty>
+          ) : !ledgerRows.length && ledgerSearchActive ? (
+            <div className="board-empty-filter">
+              <p>No workspaces match “{ledgerFilter.trim()}”.</p>
+              <Button variant="ghost" size="sm" onClick={() => setLedgerFilter('')}>Clear filter</Button>
+            </div>
           ) : !ledgerRows.length ? (
             <div className="board-empty-filter">
-              <p>No workspaces match “{ledgerFilter}”.</p>
-              <Button variant="ghost" size="sm" onClick={() => setLedgerFilter('')}>Clear filter</Button>
+              <p>No workspaces on page {ledgerPage}.</p>
+              <Button variant="ghost" size="sm" onClick={() => setLedgerPage(1)}>Go to first page</Button>
             </div>
           ) : (
             <div className="ledger-scroll" tabIndex={-1}>
@@ -713,7 +720,7 @@ export function HomePage({ go, onAdd, notify }: { go: (r: Route) => void; onAdd:
             )}
           </DataPanel>
 
-          <p className="board-foot-note px-1 text-sm text-[var(--color-ink-muted)]">
+          <p className="board-foot-note px-1 text-sm text-[var(--color-ink-faint)]">
             Tools: <button type="button" className="text-button" onClick={() => go({ page: 'tools' })}>Manage optional analyzers</button>
             {tools.data && !tools.loading && !tools.error && (
               <span className="tabular-nums"> · {readyTools}/{totalTools} ready</span>
@@ -757,6 +764,64 @@ function nextStepLabel(counts: Record<Severity, number>): string {
 function nextStepQuery(counts: Record<Severity, number>): string | undefined {
   const worst = worstBand(counts);
   return worst ? `severity=${worst}` : undefined;
+}
+
+/** Static severity donut for the home verdict. Recharts animates every slice
+ *  from empty whenever the fleet counts refresh, which made the composition
+ *  visibly restart behind the same totals; this SVG renders only final
+ *  geometry. Segments stay clickable and keyboard-operable. */
+function StaticSeverityDonut({ counts, size = 112, onSelect }: { counts: Record<Severity, number>; size?: number; onSelect: (severity: Severity) => void }) {
+  const total = SEVERITY_ORDER.reduce((sum, severity) => sum + (counts[severity] ?? 0), 0);
+  if (total <= 0) return null;
+  const stroke = 14;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const gap = total > 0 && SEVERITY_ORDER.filter((severity) => counts[severity] > 0).length > 1 ? 1.4 : 0;
+  let offset = 0;
+  const segments = SEVERITY_ORDER.filter((severity) => counts[severity] > 0).map((severity) => {
+    const value = counts[severity] ?? 0;
+    const length = Math.max(0, (value / total) * circumference - gap);
+    const segment = { severity, value, length, offset };
+    offset += (value / total) * circumference;
+    return segment;
+  });
+  const label = `Severity breakdown: ${SEVERITY_ORDER.map((severity) => `${counts[severity] ?? 0} ${severity}`).join(', ')}`;
+
+  return (
+    <span className="home-severity-donut" style={{ width: size, height: size }}>
+      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} role="group" aria-label={label}>
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--color-rule-faint)" strokeWidth={stroke} />
+        {segments.map((segment) => (
+          <g
+            key={segment.severity}
+            role="button"
+            tabIndex={0}
+            aria-label={`Show ${segment.value} ${segment.severity} findings`}
+            onClick={() => onSelect(segment.severity)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onSelect(segment.severity);
+              }
+            }}
+          >
+            <circle
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              fill="none"
+              stroke={SEVERITY_COLOR[segment.severity]}
+              strokeWidth={stroke}
+              strokeDasharray={`${segment.length} ${Math.max(0, circumference - segment.length)}`}
+              strokeDashoffset={-segment.offset}
+              transform={`rotate(-90 ${size / 2} ${size / 2})`}
+            />
+          </g>
+        ))}
+      </svg>
+      <span className="viz-donut-center" aria-hidden="true"><b>{total}</b></span>
+    </span>
+  );
 }
 
 /** Global severity tally with drill-down into findings search.

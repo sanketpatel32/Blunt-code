@@ -129,7 +129,13 @@ export function HistoryPage({ workspaceId, go }: { workspaceId: string; go: (r: 
     if (pair.a && scan.id !== pair.a) { setPair({ a: pair.a, b: scan.id }); syncCompareParams(pair.a, scan.id); }
     else { setPair({ a: scan.id }); syncCompareParams(scan.id); }
   };
-  const onComparePick = (scan: Scan) => (pair.a ? chooseSecond(scan) : startCompare(scan));
+  const onComparePick = (scan: Scan) => {
+    // With a comparison already open the rows keep their compare menus so the
+    // pair can be CHANGED without closing the panel first: a fresh pick here
+    // restarts the selection with this scan as the new base.
+    if (pair.a && pair.b) { startCompare(scan); return; }
+    return pair.a ? chooseSecond(scan) : startCompare(scan);
+  };
   // Escape is the keyboard way out of any compare state — mid-selection or a shown panel.
   useEffect(() => {
     if (!pair.a && !pendingPartial) return;
@@ -148,22 +154,40 @@ export function HistoryPage({ workspaceId, go }: { workspaceId: string; go: (r: 
   const latestPair = comparable.length >= 2 ? { a: comparable[0].id, b: comparable[1].id } : undefined;
   const stripBaseId = pendingPartial?.id ?? pair.a;
   const stripBaseScan = pendingPartial ?? (pair.a ? knownScans.get(pair.a) : undefined);
-  // Rows always offer "Compare with…" in the row menu; once a base is picked
-  // they swap to "Compare with this". With the pair complete the panel is up,
-  // so the rows drop compare controls entirely.
-  const tableCompareProps = pair.b ? {} : pair.a ? { compareBaseId: pair.a, onComparePick } : { onComparePick };
+  // Rows always offer "Compare with…" in the row menu — even while a finished
+  // comparison is on screen, so changing the pair never requires closing the
+  // panel first. Once a base is picked the rows swap to "Compare with this".
+  const tableCompareProps = pair.a && !pair.b ? { compareBaseId: pair.a, onComparePick } : { onComparePick };
+  const compareLatestPair = () => {
+    if (!latestPair) return;
+    setPair(latestPair);
+    syncCompareParams(latestPair.a, latestPair.b);
+  };
+  // The header action is present while scans load too (disabled), so the
+  // toolbar does not jump down when the first page resolves.
+  const compareAction = pair.b
+    ? <button type="button" className="button secondary" onClick={cancelCompare}>Hide comparison</button>
+    : pair.a
+      ? undefined
+      : <button type="button" className="button secondary" disabled={!latestPair} title={!latestPair ? 'At least two completed scans are required' : undefined} onClick={compareLatestPair}>Compare latest two scans</button>;
+  const clearDateFilters = () => { dateFilter.setFrom(''); dateFilter.setTo(''); setPage(1); syncPageParam(1); };
+  const showDateControls = !view.error || !!view.data;
+  // ISO dates compare correctly as strings. An inverted range can never match a
+  // scan, so without a hint the user reads the resulting empty table as missing
+  // data rather than as a typo.
+  const datesInverted = !!dateFilter.from && !!dateFilter.to && dateFilter.from > dateFilter.to;
   return (
     <div className="page workspace-page">
       {/* No workspace sub-nav: the app rail lists this workspace's pages while
           you are inside it. */}
       <div className="workspace-page-body">
-        <PageHeader title={workspace.data?.name ? <><TitleName>{workspace.data.name}</TitleName> — History</> : 'Scan history'} actions={!pair.a && latestPair ? <button type="button" className="button secondary" onClick={() => { setPair(latestPair); syncCompareParams(latestPair.a, latestPair.b); }}>Compare latest two scans</button> : undefined} />
+        <PageHeader title={workspace.data?.name ? <><TitleName>{workspace.data.name}</TitleName> — History</> : 'Scan history'} actions={compareAction} />
         <HistoryTiles workspaceId={workspaceId} total={filtering ? (state.data?.total_unfiltered ?? state.data?.total) : state.data?.total} />
-        <FilterBar
+        {showDateControls && <FilterBar
           className="history-toolbar"
           liveRange
           meta={<span className="history-count">{countLine}</span>}
-          onClear={dateFilter.hasFilter ? () => { dateFilter.setFrom(''); dateFilter.setTo(''); setPage(1); syncPageParam(1); } : undefined}
+          onClear={dateFilter.hasFilter ? clearDateFilters : undefined}
           clearLabel="Clear"
           filters={(
             <>
@@ -181,14 +205,15 @@ export function HistoryPage({ workspaceId, go }: { workspaceId: string; go: (r: 
                 inactive — hence `data-empty`, which fades and dashes the field.
                 The "leave empty" explanation rides on `title`, NOT on the
                 accessible name: the label stays short and stable. */}
-            <label className="history-filter-field"><span className="history-filter-label">From</span><span className="history-filter-input-wrap"><input type="date" value={dateFilter.from} onChange={(e)=>{dateFilter.setFrom(e.target.value); setPage(1); syncPageParam(1);}} className="history-filter-input" data-empty={dateFilter.from ? undefined : ''} aria-label="Filter from date" title="Leave empty for no lower bound" /></span></label>
-            <label className="history-filter-field"><span className="history-filter-label">To</span><span className="history-filter-input-wrap"><input type="date" value={dateFilter.to} onChange={(e)=>{dateFilter.setTo(e.target.value); setPage(1); syncPageParam(1);}} className="history-filter-input" data-empty={dateFilter.to ? undefined : ''} aria-label="Filter to date" title="Leave empty for no upper bound" /></span></label>
+            <label className="history-filter-field"><span className="history-filter-label">From</span><span className="history-filter-input-wrap"><input type="date" value={dateFilter.from} onChange={(e)=>{dateFilter.setFrom(e.target.value); setPage(1); syncPageParam(1);}} className="history-filter-input" data-empty={dateFilter.from ? undefined : ''} aria-label="Filter from date" aria-invalid={datesInverted || undefined} title="Leave empty for no lower bound" /></span></label>
+            <label className="history-filter-field"><span className="history-filter-label">To</span><span className="history-filter-input-wrap"><input type="date" value={dateFilter.to} onChange={(e)=>{dateFilter.setTo(e.target.value); setPage(1); syncPageParam(1);}} className="history-filter-input" data-empty={dateFilter.to ? undefined : ''} aria-label="Filter to date" aria-invalid={datesInverted || undefined} title="Leave empty for no upper bound" /></span></label>
             </>
           )}
-        />
+        />}
+        {showDateControls && datesInverted && <p className="history-filter-warning" role="status">The From date is after the To date, so no scan can match. Swap or clear the dates.</p>}
         {(pendingPartial || compareSelecting) && stripBaseId && <CompareStrip baseId={stripBaseId} baseScan={stripBaseScan} pendingScan={pendingPartial} onCancel={cancelCompare} onAccept={acceptPartial} />}
-        {pair.a && pair.b && <ComparePanel aId={pair.a} bId={pair.b} onClose={cancelCompare} />}
-        {view.loading ? <SkeletonTable rows={6} cols={5} /> : view.error ? <ErrorPanel error={view.error} retry={view.reload} actions={view.error.includes('NOT_FOUND') && <button type="button" className="button secondary" onClick={() => go({ page: 'workspaces' })}>Back to Workspaces</button>} /> : <HistoryTable scans={state.data?.items ?? []} go={go} paging={{ page, pageSize: historyPageSize, total: state.data?.total ?? 0, hasNext: state.data?.has_next ?? false, onPage: gotoPage }} serverFiltered={filtering} dateFrom={dateFilter.from} dateTo={dateFilter.to} {...tableCompareProps} />}
+        {pair.a && pair.b && <ComparePanel aId={pair.a} bId={pair.b} onClose={cancelCompare} go={go} />}
+        {view.loading ? <SkeletonTable rows={6} cols={5} /> : view.error ? <ErrorPanel error={view.error} retry={view.reload} actions={view.error.includes('NOT_FOUND') && <button type="button" className="button secondary" onClick={() => go({ page: 'workspaces' })}>Back to Workspaces</button>} /> : <HistoryTable scans={state.data?.items ?? []} go={go} paging={{ page, pageSize: historyPageSize, total: state.data?.total ?? 0, hasNext: state.data?.has_next ?? false, onPage: gotoPage }} serverFiltered={filtering} dateFrom={dateFilter.from} dateTo={dateFilter.to} onClearDates={dateFilter.hasFilter ? clearDateFilters : undefined} unfilteredTotal={filtering ? (state.data?.total_unfiltered ?? state.data?.total) : undefined} {...tableCompareProps} />}
       </div>
     </div>
   );
@@ -266,11 +291,15 @@ const disambiguatingStamp = new Intl.DateTimeFormat(undefined, { hour: '2-digit'
  * the only remaining discriminator. Add the time exactly when the relative
  * label stops carrying order.
  */
-function historyWhenLabel(stampValue: string | undefined | null, stampTime: number): { relative: string; absolute: string | null } {
+function historyWhenLabel(stampValue: string | undefined | null, stampTime: number, forceClock = false): { relative: string; absolute: string | null } {
   const relative = relativeTime(stampValue);
   if (Number.isNaN(stampTime)) return { relative, absolute: null };
   const age = Date.now() - stampTime;
-  const needsClock = age < 0 || age >= 7 * DAY_MS;
+  // forceClock: the row's relative label is not unique on this page — a burst
+  // of CI runs minutes apart all read "21 minutes ago", which is no label at
+  // all when it is the same on every row. The clock (with seconds) is the
+  // discriminator the relative label failed to be.
+  const needsClock = forceClock || age < 0 || age >= 7 * DAY_MS;
   return { relative, absolute: needsClock ? disambiguatingStamp.format(stampTime) : null };
 }
 
@@ -313,7 +342,7 @@ export function scanMatchesDateRange(scan: Scan, dateFrom?: string, dateTo?: str
 }
 
 function findingsCounts(scan: Scan) {
-  return { critical: scan.critical_count ?? 0, high: scan.high_count ?? 0, medium: scan.medium_count ?? 0, low: scan.low_count ?? 0 };
+  return { critical: scan.critical_count ?? 0, high: scan.high_count ?? 0, medium: scan.medium_count ?? 0, low: scan.low_count ?? 0, info: scan.info_count ?? 0 };
 }
 
 function hasMarkdownExport(scan: Scan) {
@@ -325,21 +354,24 @@ function triggerDownload(href: string) {
   void openSigned(href);
 }
 
-const severityOrder = ['critical', 'high', 'medium', 'low'] as const;
+const severityOrder = ['critical', 'high', 'medium', 'low', 'info'] as const;
 
 /** The findings cell reads as severity-composed counts — colored numbers via the
  *  severity tokens ("2 critical · 14 high"), zero buckets omitted — replacing the
- *  old misaligned pill bar. When the API total exceeds the four categorized
- *  buckets, the full total leads ("500 findings · 2 critical · 480 low"). */
+ *  old misaligned pill bar. Info is one of the buckets: leaving it out made the
+ *  visible split sum to less than the scan's total on every row that had info
+ *  findings, so the numbers could never be reconciled. When the API total still
+ *  exceeds the categorized buckets, the full total leads
+ *  ("500 findings · 2 critical · 480 low"). */
 function FindingsCell({ scan }: { scan: Scan }) {
   const counts = findingsCounts(scan);
-  const categorized = counts.critical + counts.high + counts.medium + counts.low;
+  const categorized = counts.critical + counts.high + counts.medium + counts.low + counts.info;
   const total = scan.total_findings ?? categorized;
   // A scan that never finished has no meaningful zero — "0 findings" would read
   // as scanned-and-clean; only finished scans may claim a clean sheet.
   if (!total) return <span className="findings-zero tabular-nums">{scan.state === 'completed' || scan.state === 'completed_with_warnings' ? '0' : '—'}</span>;
   return (
-    <span className="findings-inline tabular-nums" title={categorized > 0 ? `${counts.critical} critical · ${counts.high} high · ${counts.medium} medium · ${counts.low} low` : undefined}>
+    <span className="findings-inline tabular-nums" title={categorized > 0 ? severityOrder.filter((severity) => counts[severity] > 0).map((severity) => `${counts[severity]} ${severity}`).join(' · ') : undefined}>
       {total > categorized && <span className="findings-total">{count(total)}</span>}
       {severityOrder.filter((severity) => counts[severity] > 0).map((severity) => (
         <span key={severity} className={`findings-sev sev-${severity}`}>{count(counts[severity])} <em>{severity}</em></span>
@@ -388,7 +420,7 @@ function scanRowMenuItems(scan: Scan, compareBaseId?: string, onComparePick?: (s
   return items;
 }
 
-export function HistoryTable({ scans, go, paging, serverFiltered, dateFrom, dateTo, compareBaseId, onComparePick }: { scans: Scan[]; go: (r: Route) => void; paging?: HistoryPaging; /** When true, rows are already date-filtered by the server; skip client re-filtering. */ serverFiltered?: boolean; dateFrom?: string; dateTo?: string; compareBaseId?: string; onComparePick?: (scan: Scan) => void }) {
+export function HistoryTable({ scans, go, paging, serverFiltered, dateFrom, dateTo, onClearDates, unfilteredTotal, compareBaseId, onComparePick }: { scans: Scan[]; go: (r: Route) => void; paging?: HistoryPaging; /** When true, rows are already date-filtered by the server; skip client re-filtering. */ serverFiltered?: boolean; dateFrom?: string; dateTo?: string; /** Recovery action rendered inside the filtered empty state. */ onClearDates?: () => void; /** Scan count with no date filter applied — tells "no scans at all" apart from "the filter excluded everything" when the server does the filtering. */ unfilteredTotal?: number; compareBaseId?: string; onComparePick?: (scan: Scan) => void }) {
   const [clientPage, setClientPage] = useState(0);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const toggleExpanded = (id: string) => setExpanded((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
@@ -417,17 +449,37 @@ export function HistoryTable({ scans, go, paging, serverFiltered, dateFrom, date
   const shownFrom = windowTotal ? first + 1 : 0;
   const shownTo = Math.min(first + pageSize, windowTotal);
 
+  // Rows whose relative labels collide on this page ("21 minutes ago" on every
+  // row of a CI burst) earn the clock stamp even though they are recent — the
+  // whole point of the Date column is telling same-day scans apart.
+  const relativeLabelCounts = new Map<string, number>();
+  for (const scan of visibleScans) {
+    const label = relativeTime(scan.finished_at ?? scan.started_at ?? '');
+    relativeLabelCounts.set(label, (relativeLabelCounts.get(label) ?? 0) + 1);
+  }
+  // Band counts are exact only when the whole list fits on one page. Paged,
+  // the same band continues onto other pages and the page-local slice count
+  // ("Today (6)" repeated on all four pages) reads as the band's real total.
+  const bandCountsExact = pageCount <= 1;
+
   const newestScanId = scans[0]?.id;
   useEffect(() => { if (!serverMode && newestScanId !== undefined) setClientPage(0); }, [newestScanId, serverMode]);
 
-  if (!scans.length && !windowTotal) return <Empty title="No scans yet" icon={<span style={{ display: 'grid', placeItems: 'center', width: 48, height: 48, color: 'var(--color-ink-faint)' }}><ScanIcon /></span>}>Analyze this workspace to create the first report.</Empty>;
   // Active date filters that match nothing earn an empty state, not a bare
-  // table with "Showing 0–0 of 0". (A transient over-range server page — empty
-  // slice but total > 0 with no filters — keeps the pagination below; the page
-  // resets itself to 1.)
-  if ((dateFrom || dateTo) && (serverFiltered ? windowTotal === 0 : dateFiltered.length === 0)) return <Empty title="No scans match these dates" icon={<span style={{ display: 'grid', placeItems: 'center', width: 48, height: 48, color: 'var(--color-ink-faint)' }}><ScanIcon /></span>}>Try widening the range or clearing the date filters.</Empty>;
+  // table with "Showing 0–0 of 0". This must be checked BEFORE the no-scans-at-all
+  // state: server filtering reports total 0 for both, and the filter exclusion
+  // case used to fall into "No scans yet — analyze this workspace" while the
+  // toolbar beside it counted two dozen existing scans. The one exception: the
+  // workspace genuinely has zero scans (the unfiltered total says so), where the
+  // first-run message is the truthful one even with a filter typed in.
+  // (A transient over-range server page — empty slice but total > 0 with no
+  // filters — keeps the pagination below; the page resets itself to 1.)
+  const filterActive = !!(dateFrom || dateTo);
+  const filterExcludedAll = filterActive && (serverFiltered ? windowTotal === 0 && unfilteredTotal !== 0 : scans.length > 0 && dateFiltered.length === 0);
+  if (filterExcludedAll) return <Empty title="No scans match these dates" icon={<span style={{ display: 'grid', placeItems: 'center', width: 48, height: 48, color: 'var(--color-ink-faint)' }}><ScanIcon /></span>} action={onClearDates ? <button type="button" className="button secondary" onClick={onClearDates}>Clear dates</button> : undefined}>Try widening the range or clearing the date filters.</Empty>;
+  if (!scans.length && !windowTotal) return <Empty title="No scans yet" icon={<span style={{ display: 'grid', placeItems: 'center', width: 48, height: 48, color: 'var(--color-ink-faint)' }}><ScanIcon /></span>}>Analyze this workspace to create the first report.</Empty>;
 
-  return <><div style={{ position: 'relative' }}><DataTableShell ref={tableWrapRef} className="history-table-wrap history-timeline overflow-x-auto overscroll-x-contain rounded-[var(--radius-card)] border border-[var(--color-rule-faint)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]"><table className="table-dense rtable"><caption className="sr-only">Scan history for this workspace</caption><thead className="sticky top-0 z-[1] bg-[var(--color-surface-muted)]"><tr><th scope="col">Date</th><th scope="col">Status</th><th scope="col">Findings</th><th scope="col">Duration</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead><tbody>{historyDateBands(visibleScans).map(({ band, scans: banded }) => <Fragment key={band}><tr className="history-band-row"><th className="history-band" colSpan={5} scope="colgroup" data-count={String(banded.length)} data-date={band}>{band}</th></tr>{banded.map((scan) => {
+  return <><div style={{ position: 'relative' }}><DataTableShell ref={tableWrapRef} className="history-table-wrap history-timeline overflow-x-auto overscroll-x-contain rounded-[var(--radius-card)] border border-[var(--color-rule-faint)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]"><table className="table-dense rtable"><caption className="sr-only">Scan history for this workspace</caption><thead className="sticky top-0 z-[1] bg-[var(--color-surface-muted)]"><tr><th scope="col">Date</th><th scope="col">Status</th><th scope="col">Findings</th><th scope="col">Duration</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead><tbody>{historyDateBands(visibleScans).map(({ band, scans: banded }) => <Fragment key={band}><tr className="history-band-row"><th className="history-band" colSpan={5} scope="colgroup" data-count={bandCountsExact ? String(banded.length) : undefined} data-date={band}>{band}</th></tr>{banded.map((scan) => {
     const stateDisplay = scanStateDisplay(scan.state);
     const tone = scan.id === scans[0].id ? scan.state === 'failed' ? 'row-danger' : scan.state === 'completed_with_warnings' ? 'row-warning' : '' : '';
     const isOpen = expanded.has(scan.id);
@@ -436,9 +488,9 @@ export function HistoryTable({ scans, go, paging, serverFiltered, dateFrom, date
     const stampTime = new Date(stampValue).getTime();
     // Recent scans read "2 hours ago · Sep 15, 14:05"; older ones fall back to
     // the absolute short date that relativeTime already produces by itself.
-    const when = historyWhenLabel(stampValue, stampTime);
+    const when = historyWhenLabel(stampValue, stampTime, (relativeLabelCounts.get(relativeTime(stampValue)) ?? 0) > 1);
     const menuItems = scanRowMenuItems(scan, compareBaseId, onComparePick);
-    return <Fragment key={scan.id}><tr className={[tone, isOpen ? 'is-expanded' : ''].filter(Boolean).join(' ') || undefined}><td title={preciseDate(stampValue)}><span className="history-date"><button type="button" className="history-disclose" aria-expanded={isOpen} aria-controls={`history-detail-${scan.id}`} aria-label={`${isOpen ? 'Hide' : 'Show'} details for the scan from ${relativeTime(stampValue)}`} onClick={() => toggleExpanded(scan.id)}><span className="disclose-arrow" aria-hidden="true">▸</span></button><span className="history-when"><span className="history-relative">{when.relative}</span>{when.absolute && <><span className="history-abs-sep" aria-hidden="true">·</span><span className="history-abs">{when.absolute}</span></>}</span></span></td><td data-label="Status"><div className="history-status"><Badge variant={stateDisplay.variant} className="whitespace-nowrap">{stateDisplay.label}</Badge>{scan.profile && <span className="badge profile-badge">{scan.profile}</span>}</div></td><td data-label="Findings"><FindingsCell scan={scan} /></td><td data-label="Duration">{compactDuration(scan.duration_ms)}</td><td className="rtable-actions"><div className="table-actions history-actions"><button type="button" className="text-button" onClick={() => go({ page: 'scan', id: scan.id })}>Open report</button>{compareBaseId === scan.id && <span className="compare-base-tag">Base scan</span>}<RowMenu label={`Actions for scan ${scan.id}`} items={menuItems} /></div></td></tr>{isOpen && <tr className="history-detail-row rtable-sub"><td colSpan={5}><div className="history-detail" id={`history-detail-${scan.id}`}><dl className="history-detail-meta"><div><dt>Started</dt><dd>{preciseDate(scan.started_at)}</dd></div><div><dt>Finished</dt><dd>{preciseDate(scan.finished_at)}</dd></div>{scan.profile && <div><dt>Profile</dt><dd>{scan.profile}</dd></div>}</dl>{scan.snapshot && <p className="history-coverage">Selected {scan.snapshot.selected_file_count ?? 0} of {scan.snapshot.candidate_file_count ?? 0} candidate files{skipCoverageSummary(scan.snapshot.skip_counts) && <>, skipped {skipCoverageSummary(scan.snapshot.skip_counts)}</>}{(scan.snapshot.exclusions?.length ?? 0) > 0 && <> · {scan.snapshot.exclusions!.length} exclusion{scan.snapshot.exclusions!.length === 1 ? '' : 's'} in effect</>}</p>}{scan.error_summary && <div className="inline-warning">Warning: {scan.error_summary}</div>}{runs.length > 0 && <ul className="history-analyzers">{runs.map((run) => <li key={run.analyzer_id}><span>{analyzerName(run.analyzer_id)}</span><span className={`state ${run.status}`}>{run.status.replaceAll('_', ' ')}</span></li>)}</ul>}</div></td></tr>}</Fragment>;
+    return <Fragment key={scan.id}><tr className={[tone, isOpen ? 'is-expanded' : ''].filter(Boolean).join(' ') || undefined}><td title={preciseDate(stampValue)}><span className="history-date"><button type="button" className="history-disclose" aria-expanded={isOpen} aria-controls={`history-detail-${scan.id}`} aria-label={`${isOpen ? 'Hide' : 'Show'} details for the scan from ${relativeTime(stampValue)}`} onClick={() => toggleExpanded(scan.id)}><span className="disclose-arrow" aria-hidden="true">▸</span></button><span className="history-when"><span className="history-relative">{when.relative}</span>{when.absolute && <><span className="history-abs-sep" aria-hidden="true">·</span><span className="history-abs">{when.absolute}</span></>}</span></span></td><td data-label="Status"><div className="history-status"><Badge variant={stateDisplay.variant} className="whitespace-nowrap">{stateDisplay.label}</Badge>{scan.profile && <span className="badge profile-badge">{scan.profile}</span>}</div></td><td data-label="Findings"><FindingsCell scan={scan} /></td><td data-label="Duration">{compactDuration(scan.duration_ms)}</td><td className="rtable-actions"><div className="table-actions history-actions"><button type="button" className="text-button" onClick={() => go({ page: 'scan', id: scan.id })}>Open report</button>{compareBaseId === scan.id && <span className="compare-base-tag">Base scan</span>}<RowMenu label={`Actions for scan ${scan.id}`} items={menuItems} /></div></td></tr>{isOpen && <tr className="history-detail-row rtable-sub"><td colSpan={5}><div className="history-detail" id={`history-detail-${scan.id}`}><dl className="history-detail-meta"><div><dt>Started</dt><dd>{preciseDate(scan.started_at)}</dd></div><div><dt>Finished</dt><dd>{preciseDate(scan.finished_at)}</dd></div>{scan.profile && <div><dt>Profile</dt><dd>{scan.profile}</dd></div>}</dl>{scan.snapshot && <p className="history-coverage">Selected {scan.snapshot.selected_file_count ?? 0} of {scan.snapshot.candidate_file_count ?? 0} candidate files{skipCoverageSummary(scan.snapshot.skip_counts) && <>, skipped {skipCoverageSummary(scan.snapshot.skip_counts)}</>}{(scan.snapshot.exclusions?.length ?? 0) > 0 && <> · {scan.snapshot.exclusions!.length} exclusion{scan.snapshot.exclusions!.length === 1 ? '' : 's'} in effect</>}</p>}{scan.error_summary && <div className="inline-warning">{scan.state === 'failed' || scan.state === 'interrupted' ? 'Failure reason' : 'Warning'}: {scan.error_summary}</div>}{!scan.error_summary && scan.state === 'failed' && <div className="inline-warning">Failure reason: not recorded — the scan did not finish, but no error detail was stored with it.</div>}{runs.length > 0 && <ul className="history-analyzers">{runs.map((run) => <li key={run.analyzer_id}><span>{analyzerName(run.analyzer_id)}</span><span className={`state ${run.status}`}>{run.status.replaceAll('_', ' ')}</span></li>)}</ul>}</div></td></tr>}</Fragment>;
   })}</Fragment>)}</tbody></table></DataTableShell>{scrollCue && <div aria-hidden="true" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: '2.25rem', pointerEvents: 'none', borderRadius: '0 var(--radius-card) var(--radius-card) 0', background: 'linear-gradient(to right, transparent, var(--color-surface))' }} />}</div><ListFooter variant="toolbar" className="history-pagination" liveRange={!paging} rangeClassName={!paging ? 'history-pagination-count tabular-nums' : undefined} rangeText={!paging ? <>Showing <strong>{shownFrom} to {shownTo}</strong> of <strong>{windowTotal}</strong> scans</> : undefined} pagination={{ 'aria-label': 'Scan history pagination', hasPrevious: serverMode ? paging!.page > 1 : currentPage > 0, hasNext: serverMode ? !!paging!.hasNext : currentPage < pageCount - 1, onPrevious: () => serverMode ? paging!.onPage(paging!.page - 1) : setClientPage(currentPage - 1), onNext: () => serverMode ? paging!.onPage(paging!.page + 1) : setClientPage(currentPage + 1), currentPage: serverMode ? paging!.page : currentPage + 1, pageCount, variant: 'outline' }} /></>;
 }
 
@@ -446,7 +498,19 @@ export function HistoryTable({ scans, go, paging, serverFiltered, dateFrom, date
 function HistoryTiles({ workspaceId, total }: { workspaceId: string; total?: number }) {
   const trends = useLoad((signal) => api.trends(workspaceId, undefined, { signal }), [workspaceId]);
   const points = (trends.data ?? []).filter((point) => typeof point.score === 'number');
-  if (points.length === 0) return null;
+  // While the trend request is in flight the tiles paint as placeholders so the
+  // toolbar and table below them do not jump when the real values land; a
+  // workspace with no completed scans at all still hides the row.
+  if (points.length === 0) {
+    if (!trends.loading || trends.data) return null;
+    return (
+      <div className="stat-tiles history-tiles" aria-busy="true">
+        <StatTile icon={Gauge} value="—" label="Latest grade" />
+        <StatTile icon={Activity} value="—" label="Completed scans" />
+        <StatTile icon={HistoryIcon} value="—" label="All runs" />
+      </div>
+    );
+  }
   const latest = points[points.length - 1]!;
   const scores = points.map((point) => Math.round(point.score ?? 0));
   const tone = latest.grade === 'A' ? 'ok' : latest.grade === 'B' ? 'warn' : 'danger';
@@ -454,7 +518,9 @@ function HistoryTiles({ workspaceId, total }: { workspaceId: string; total?: num
     <div className="stat-tiles history-tiles">
       <StatTile icon={Gauge} tone={tone} value={`${latest.grade ?? '—'} · ${scores[scores.length - 1]}`} label="Latest grade" />
       <StatTile icon={Activity} value={points.length} label="Completed scans" extra={scores.length > 1 ? <Sparkline values={scores} label={`Risk score trend: ${scores.join(', ')}`} /> : undefined} />
-      {typeof total === 'number' && <StatTile icon={HistoryIcon} value={total} label="All runs" />}
+      {/* Always three tiles: the scan count arriving late used to pop a third
+          card into the row and shift the toolbar under the user's cursor. */}
+      <StatTile icon={HistoryIcon} value={typeof total === 'number' ? total : '—'} label="All runs" />
     </div>
   );
 }

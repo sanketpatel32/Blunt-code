@@ -19,12 +19,16 @@ export function parseRoute(pathname = window.location.pathname, search = window.
   const withQuery = (route: Route): Route => (rawQuery ? { ...route, q: rawQuery } : route);
   const segments = pathname.split('/').filter(Boolean).map(decodeSegment);
   if (!segments.length) return withQuery({ page: 'home' });
-  if (segments[0] === 'workspaces' && segments[2] === 'pentest') return withQuery({ page: 'pentest', id: segments[1] });
-  if (segments[0] === 'workspaces' && segments[2] === 'files') return withQuery({ page: 'files', id: segments[1] });
-  if (segments[0] === 'workspaces' && segments[2] === 'scans') return withQuery({ page: 'history', id: segments[1] });
-  if (segments[0] === 'workspaces' && segments[2] === 'pull-requests') return withQuery({ page: 'pulls', id: segments[1] });
-  if (segments[0] === 'workspaces' && segments[1]) return withQuery({ page: 'workspace', id: segments[1] });
-  if (segments[0] === 'workspaces') return withQuery({ page: 'workspaces' });
+  if (segments[0] === 'workspaces' && segments[1] && segments[2] === 'pentest' && segments.length === 3) return withQuery({ page: 'pentest', id: segments[1] });
+  if (segments[0] === 'workspaces' && segments[1] && segments[2] === 'files' && segments.length === 3) return withQuery({ page: 'files', id: segments[1] });
+  if (segments[0] === 'workspaces' && segments[1] && segments[2] === 'scans' && segments.length === 3) return withQuery({ page: 'history', id: segments[1] });
+  if (segments[0] === 'workspaces' && segments[1] && segments[2] === 'pull-requests' && segments.length === 3) return withQuery({ page: 'pulls', id: segments[1] });
+  if (segments[0] === 'workspaces' && segments[1] && segments.length === 2) return withQuery({ page: 'workspace', id: segments[1] });
+  // Every other /workspaces shape is unknown — a mistyped or stale subpath
+  // ("/workspaces/{id}/pull-requets") must read as "page not found", never
+  // silently render the list or the overview behind the wrong address.
+  if (segments[0] === 'workspaces' && segments.length === 1) return withQuery({ page: 'workspaces' });
+  if (segments[0] === 'workspaces') return withQuery({ page: 'not-found' });
   if (segments[0] === 'scans' && segments[1]) return withQuery({ page: 'scan', id: segments[1] });
   // A hidden feature's address reads as "page not found", not a crash or a dead page.
   if (segments[0] === 'rules' && !FEATURES.ruleStudio) return withQuery({ page: 'not-found' });

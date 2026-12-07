@@ -110,6 +110,64 @@ describe('PullRequestsPage', () => {
     expect(go).toHaveBeenCalledWith({ page: 'scan', id: 's2' });
   });
 
+  it('links row titles out to the forge PR and drops unsafe URLs', async () => {
+    const items = [
+      pr({ number: 1, url: 'https://github.com/acme/app/pull/1' }),
+      pr({ number: 2, url: 'javascript:alert(1)' }),
+    ];
+    const { host } = await renderPage(mockFetch(() => json({ repository: 'github.com/acme/app', items, omitted: 0, identity_available: false })));
+    const rows = [...host.querySelectorAll('tbody tr')];
+    const link = rows[0].querySelector('a.pr-title-link') as HTMLAnchorElement;
+    expect(link).toBeTruthy();
+    expect(link.href).toBe('https://github.com/acme/app/pull/1');
+    expect(link.target).toBe('_blank');
+    expect(link.rel).toContain('noreferrer');
+    // Unsafe URLs fall back to plain text — never a javascript: href.
+    expect(rows[1].querySelector('a.pr-title-link')).toBeNull();
+    expect(rows[1].querySelector('.pr-title')).toBeTruthy();
+  });
+
+  it('filters rows client-side by title, number, author, or branch and offers a clear action', async () => {
+    const items = [
+      pr({ number: 1, title: 'Add login rate limit', author: 'alice' }),
+      pr({ number: 2, title: 'Fix flaky test', author: 'bob', head_branch: 'fix/flaky' }),
+    ];
+    const { host } = await renderPage(mockFetch(() => json({ repository: 'github.com/acme/app', items, omitted: 0, identity_available: false })));
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(2);
+    const search = host.querySelector('input[type="search"]') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    const type = (value: string) => { setter.call(search, value); search.dispatchEvent(new Event('input', { bubbles: true })); };
+    await act(async () => { type('flaky'); });
+    await flush();
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(host.textContent).toContain('1 of 2');
+    await act(async () => { type('nothing matches this'); });
+    await flush();
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(0);
+    expect(host.textContent).toContain('No pull requests match');
+    await act(async () => { button(host, 'Clear filter')!.click(); });
+    await flush();
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(2);
+  });
+
+  it('locks only the starting row while a scan POST is in flight', async () => {
+    let resolvePost: ((response: Response) => void) | undefined;
+    const items = [pr({ number: 1 }), pr({ number: 2 })];
+    const { host } = await renderPage(mockFetch(
+      () => json({ repository: 'github.com/acme/app', items, omitted: 0, identity_available: false }),
+      () => json({ id: 'scan-new', workspace_id: 'w1', state: 'queued' }, 202),
+    ));
+    const rows = [...host.querySelectorAll('tbody tr')];
+    const firstScan = rows[0].querySelector('td.rtable-actions button') as HTMLButtonElement;
+    const secondScan = rows[1].querySelector('td.rtable-actions button') as HTMLButtonElement;
+    await act(async () => { firstScan.click(); });
+    // Only the triggered row shows the in-flight state; every other row stays usable.
+    expect((rows[0].querySelector('td.rtable-actions button') as HTMLButtonElement).disabled).toBe(true);
+    expect((rows[0].querySelector('td.rtable-actions button') as HTMLButtonElement).textContent).toBe('Starting…');
+    expect((rows[1].querySelector('td.rtable-actions button') as HTMLButtonElement).disabled).toBe(false);
+    expect(resolvePost).toBeUndefined(); // the mock resolves immediately; state clears after navigation
+  });
+
   it('offers Mine / Review requested when an identity exists and refetches with the filter', async () => {
     const fetchMock = mockFetch(() => json({ repository: 'github.com/acme/app', items: [pr()], omitted: 0, identity_available: true }));
     const { host } = await renderPage(fetchMock);

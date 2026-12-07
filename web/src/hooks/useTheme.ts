@@ -8,9 +8,9 @@ export const THEME_STORAGE_KEY = 'bluntcode-theme';
  * sRGB equivalents of the --color-surface token per theme (loop 108).
  * The browser/OS chrome sits directly against the sticky nav, which paints
  * --color-surface — not --color-paper — so these are derived from surface,
- * converted out of oklch(100% 0 0) / oklch(19% 0.013 268).
+ * converted out of oklch(100% 0 0) / oklch(21.5% 0.022 265).
  */
-export const THEME_COLORS: Record<Theme, string> = { light: '#ffffff', dark: '#11141a' };
+export const THEME_COLORS: Record<Theme, string> = { light: '#ffffff', dark: '#141924' };
 
 function readStoredTheme(): Theme | null {
   try {

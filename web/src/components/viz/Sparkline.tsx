@@ -12,6 +12,7 @@ export function Sparkline({ values, width = 96, height = 28, label, tone = 'var(
   const [lx, ly] = pts[pts.length - 1];
   return (
     <svg className={`viz-spark ${className ?? ''}`} viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={label ?? `Trend: ${values.join(', ')}`}>
+      <title>{label ?? `Trend: ${values.join(', ')}`}</title>
       <polygon points={area} fill={tone} opacity={0.12} />
       <polyline points={line} fill="none" stroke={tone} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
       <circle cx={lx} cy={ly} r={2.4} fill={tone} />

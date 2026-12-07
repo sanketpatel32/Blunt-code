@@ -8,6 +8,7 @@ import { Button, buttonVariants } from './ui/button';
 import SwitchButton from './kokonutui/switch-button';
 import {
   Check,
+  Command as CommandIcon,
   FileCode,
   FolderCog,
   HelpCircle,
@@ -88,7 +89,7 @@ const NAV_HINTS: Record<Route['page'], string> = {
 };
 
 export function AppShell({ workspace, route, onNavigate, onClose, theme, onToggleTheme, onShowShortcuts, seqArmed = false }: { workspace?: Workspace; route: Route; onNavigate: (route: Route) => void; onAdd?: () => void; onClose: () => void; theme: Theme; onToggleTheme: () => void; onShowShortcuts?: () => void; seqArmed?: boolean }) {
-  const { t, locale, setLocale } = useT();
+  const { t } = useT();
   const reduced = useReducedMotion();
   const [mobileOpen, setMobileOpen] = React.useState(false);
 
@@ -196,8 +197,8 @@ export function AppShell({ workspace, route, onNavigate, onClose, theme, onToggl
             onClick={openCommandPalette}
             title="Search and commands (Ctrl+K)"
           >
-            <Search className="rail-search-icon" aria-hidden="true" />
-            <span>{t('nav.search')}</span>
+            <CommandIcon className="rail-search-icon" aria-hidden="true" />
+            <span>{t('common.commands')}</span>
           </button>
 
           {/* Settings and About only. The theme toggle used to sit in this list
@@ -224,42 +225,7 @@ export function AppShell({ workspace, route, onNavigate, onClose, theme, onToggl
                 bell it belongs to. */}
             <NotificationsCenter routeKey={href(route)} side="top" align="start" />
             {seqArmed && <span className="seq-hint" aria-hidden="true">g…</span>}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="rail-util-btn" aria-label="More options" title="More options">
-                  <MoreDots />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="min-w-[13rem] p-1">
-                <DropdownMenuItem onSelect={() => onShowShortcuts?.()} className="gap-2 cursor-pointer">
-                  <HelpCircle className="h-4 w-4 text-[var(--color-ink-faint)]" aria-hidden="true" />
-                  <span className="font-medium">{t('common.shortcuts')}</span>
-                  <DropdownMenuShortcut>?</DropdownMenuShortcut>
-                </DropdownMenuItem>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="gap-2 cursor-pointer">
-                    <Languages className="h-4 w-4 text-[var(--color-ink-faint)]" aria-hidden="true" />
-                    <span className="font-medium">{t('common.language')}</span>
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="min-w-[11rem] p-1">
-                    {LOCALES.map((l) => (
-                      <DropdownMenuItem key={l.value} onSelect={() => setLocale(l.value as never)} className="flex items-center justify-between gap-2 cursor-pointer">
-                        <span className="flex items-center gap-2">
-                          <span className="font-mono font-semibold">{l.label}</span>
-                          <span className="text-[var(--color-ink-soft)]">{l.name}</span>
-                        </span>
-                        {locale === l.value && <Check className="h-3.5 w-3.5 text-[var(--color-accent-strong)]" />}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onClose} className="nav-danger-item gap-2 cursor-pointer text-[var(--color-danger)] focus:text-[var(--color-danger)]">
-                  <Power className="h-4 w-4" aria-hidden="true" />
-                  <span className="font-medium">{t('common.closeApp')}</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <UtilityMenu onShowShortcuts={onShowShortcuts} onClose={onClose} />
           </div>
         </div>
       </aside>
@@ -303,13 +269,59 @@ export function AppShell({ workspace, route, onNavigate, onClose, theme, onToggl
               you are, and the Menu sheet carries every destination including
               this workspace's own sections. */}
           <Button variant="ghost" size="icon" className="rail-util-btn" onClick={openCommandPalette} aria-label="Search and commands" title="Search and commands (Ctrl+K)">
-            <Search className="h-4 w-4" aria-hidden="true" />
+            <CommandIcon className="h-4 w-4" aria-hidden="true" />
           </Button>
           <NotificationsCenter routeKey={href(route)} />
           <SwitchButton className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'rail-util-btn')} theme={theme} onThemeChange={(next) => { if (next !== theme) onToggleTheme(); }} aria-label={theme === 'dark' ? t('common.switchToLight') : t('common.switchToDark')} title={theme === 'dark' ? t('common.switchToLight') : t('common.switchToDark')} />
+          <UtilityMenu onShowShortcuts={onShowShortcuts} onClose={onClose} />
         </div>
       </header>
     </>
+  );
+}
+
+/** App-level utilities that are not destinations. The rail and the phone bar
+ *  are both in the DOM (CSS picks one), so this menu is a component rather
+ *  than a copy: shortcuts, language and Close stay reachable at every width. */
+function UtilityMenu({ onShowShortcuts, onClose }: { onShowShortcuts?: () => void; onClose: () => void }) {
+  const { t, locale, setLocale } = useT();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" className="rail-util-btn" aria-label="More options" title="More options">
+          <MoreDots />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-[13rem] p-1">
+        <DropdownMenuItem onSelect={() => onShowShortcuts?.()} className="gap-2 cursor-pointer">
+          <HelpCircle className="h-4 w-4 text-[var(--color-ink-faint)]" aria-hidden="true" />
+          <span className="font-medium">{t('common.shortcuts')}</span>
+          <DropdownMenuShortcut>?</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className="gap-2 cursor-pointer">
+            <Languages className="h-4 w-4 text-[var(--color-ink-faint)]" aria-hidden="true" />
+            <span className="font-medium">{t('common.language')}</span>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="min-w-[11rem] p-1">
+            {LOCALES.map((l) => (
+              <DropdownMenuItem key={l.value} onSelect={() => setLocale(l.value as never)} className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="flex items-center gap-2">
+                  <span className="font-mono font-semibold">{l.label}</span>
+                  <span className="text-[var(--color-ink-soft)]">{l.name}</span>
+                </span>
+                {locale === l.value && <Check className="h-3.5 w-3.5 text-[var(--color-accent-strong)]" />}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onClose} className="nav-danger-item gap-2 cursor-pointer text-[var(--color-danger)] focus:text-[var(--color-danger)]">
+          <Power className="h-4 w-4" aria-hidden="true" />
+          <span className="font-medium">{t('common.closeApp')}</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

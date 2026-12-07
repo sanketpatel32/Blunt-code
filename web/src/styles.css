@@ -119,6 +119,14 @@
   border-color: var(--color-accent);
   color: var(--color-ink);
 }
+.history-filter-input[aria-invalid='true'] { border-color: var(--color-danger); }
+/* Inverted From/To pair: the empty table below cannot explain itself, so the
+   warning sits with the inputs that caused it. */
+.history-filter-warning {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-danger-text);
+}
 /* Outer table card — dense rows via .table-dense; only vertical rhythm and
    hover are tuned locally so rows land in the 40-48px band. */
 .history-table-wrap {
@@ -216,6 +224,18 @@ tr.is-expanded .history-date::before { border-color: var(--color-accent); backgr
 .findings-sev.sev-critical, .findings-sev.sev-high { color: var(--color-danger-text); }
 .findings-sev.sev-medium { color: var(--color-warning-text); }
 .findings-sev.sev-low { color: var(--color-sev-low); }
+.findings-sev.sev-info { color: var(--color-sev-info); }
+/* Phone cards: the findings breakdown must wrap inside the card. The cell's own
+   nowrap (kept for desktop rows) otherwise overflows the card's right edge and
+   the severity counts clip mid-number. */
+@media (max-width: 40rem) {
+  .rtable td[data-label] .findings-inline {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 2px;
+    white-space: normal;
+  }
+}
 /* Row actions — one visible control ("Open report"), overflow menu right. */
 .history-actions { justify-content: flex-end; gap: var(--space-xs); }
 /* Detail inner card — 2-col dl + pills with 3px left accent */
@@ -252,6 +272,19 @@ tr.is-expanded .history-date::before { border-color: var(--color-accent); backgr
   border-left: 3px solid var(--color-accent);
   border-radius: var(--radius-pill);
   color: var(--color-ink-soft); font: 500 var(--text-xs) var(--font-mono);
+}
+/* The tiles' sparkline sits in the grid, not painted over them: as an
+   absolutely positioned overlay it landed right across the "Completed scans"
+   label once the columns narrowed (~768px tablet). Scoped to this page's tiles
+   so the shared tile primitive stays untouched. */
+.history-tiles .stat-tile { grid-template-columns: auto 1fr auto; }
+.history-tiles .stat-tile-extra {
+  position: static;
+  transform: none;
+  grid-row: 1 / span 2;
+  grid-column: 3;
+  align-self: center;
+  justify-self: end;
 }
 /* Pagination — quiet footer. The scan total lives once, in the toolbar's
    meta slot; this row only reports position ("Page 2 of 3"). Standalone
@@ -341,6 +374,69 @@ tr.is-expanded .history-date::before { border-color: var(--color-accent); backgr
 }
 .compare-section-toggle[aria-expanded='true'] .disclose-arrow { transform: rotate(90deg); }
 .compare-section .what-changed-list { margin-top: var(--space-xs); }
+/* Tablet scan history (641–768px): the five-column table measures ~1,037px
+   against a ~644px shell there, so Duration, Open report and the row menu
+   clipped away behind a horizontal scroll nobody could discover. Below 40rem
+   every .rtable collapses into cards; this scan-history-scoped copy extends
+   the same card layout up to 48rem without moving the shared breakpoint the
+   other tables live by. */
+@media (min-width: 40.01rem) and (max-width: 48rem) {
+  /* :has() lifts specificity over the Tailwind utility classes the shell div
+     carries (overflow-x-auto, border, shadow) — same trick the ≤40rem shared
+     card layer uses. */
+  .history-table-wrap:has(> .rtable) {
+    overflow: visible; border: 0; background: transparent; box-shadow: none; border-radius: 0;
+  }
+  .history-table-wrap table.rtable { min-width: 0 !important; width: 100%; border-collapse: separate; }
+  .history-table-wrap .rtable thead { position: fixed; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .history-table-wrap .rtable, .history-table-wrap .rtable tbody, .history-table-wrap .rtable tr, .history-table-wrap .rtable td, .history-table-wrap .rtable tbody th { display: block; }
+  .history-table-wrap .rtable tbody tr:not(.history-band-row):not(.rtable-sub) {
+    position: relative;
+    margin: 0 0 var(--space-sm);
+    padding: 12px 14px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-xs);
+  }
+  .history-table-wrap .rtable tbody tr:hover > td { background: transparent; }
+  .history-table-wrap .rtable td {
+    position: static !important;
+    border: 0 !important;
+    padding: 3px 0 !important;
+    white-space: normal !important;
+    background: transparent !important;
+    text-align: left !important;
+    max-width: none !important;
+    width: auto !important;
+  }
+  .history-table-wrap .rtable td[data-label] { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); min-height: 30px; }
+  .history-table-wrap .rtable td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    color: var(--color-ink-faint);
+  }
+  .history-table-wrap .rtable td[data-label] > * { min-width: 0; text-align: right; }
+  .history-table-wrap .rtable td:first-child { padding-bottom: 6px !important; }
+  .history-table-wrap .rtable td.rtable-actions {
+    margin-top: 6px; padding-top: 10px !important; border-top: 1px solid var(--color-rule-faint) !important;
+  }
+  .history-table-wrap .rtable td[data-label] .findings-inline { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; white-space: normal; }
+  .history-table-wrap .rtable td.rtable-actions .table-actions { justify-content: flex-start; flex-wrap: wrap; }
+  .history-table-wrap .rtable .history-band-row th { padding: var(--space-md) 2px var(--space-xs); background: transparent; border: 0; }
+  .history-table-wrap .rtable tbody tr:not(.history-band-row):not(.rtable-sub):has(+ .rtable-sub) {
+    margin-bottom: -1px;
+    border-bottom: 0;
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+  }
+  .history-table-wrap .rtable .rtable-sub { margin: 0 0 var(--space-sm); }
+  .history-table-wrap .rtable .rtable-sub > td { padding: 10px 14px !important; border: 1px solid var(--color-rule-faint) !important; border-radius: 0 0 var(--radius-card) var(--radius-card); }
+  /* The timeline spine and the disclosure circle are row-table furniture;
+     in the card stack the band headers carry the chronology alone. */
+  .history-table-wrap.history-timeline tbody::before { content: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .history-detail { animation: none; }
   .history-disclose .disclose-arrow { transition: none; }
@@ -2144,7 +2240,9 @@ dialog.modal-dialog.code-preview-dialog { width: min(58rem, calc(100% - 2 * var(
 .palette-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .command-palette kbd { flex: none; padding: var(--space-3xs) var(--space-xs); border: var(--rule) solid var(--color-rule); border-radius: var(--radius-xs); background: var(--color-surface-muted); color: var(--color-ink-faint); font: 600 var(--text-xs)/1.5 var(--font-mono); }
 .command-palette .palette-empty { padding: var(--space-md); color: var(--color-ink-faint); font-size: var(--text-sm); text-align: center; }
-.command-palette footer { display: flex; gap: var(--space-md); margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: var(--rule) solid var(--color-rule-faint); color: var(--color-ink-faint); font-size: var(--text-xs); }
+.command-palette footer { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-md); margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: var(--rule) solid var(--color-rule-faint); color: var(--color-ink-faint); font-size: var(--text-xs); }
+.command-palette footer > span { white-space: nowrap; }
+.command-palette footer .palette-note { white-space: normal; overflow-wrap: anywhere; min-width: 0; margin-left: auto; text-align: right; }
 .command-palette footer kbd { margin-right: var(--space-3xs); }
 
 /* ── Settings ──────────────────────────────────────────────────── */
@@ -2909,6 +3007,10 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
   color: var(--color-ink-soft);
   text-wrap: pretty;
 }
+.home-severity-donut { position: relative; display: inline-block; flex: none; }
+.home-severity-donut svg { display: block; }
+.home-severity-donut g[role='button'] { cursor: pointer; }
+.home-severity-donut g[role='button']:focus-visible { outline: var(--rule-focus) solid var(--color-focus); outline-offset: 2px; }
 .verdict-tally { display: flex; flex-direction: column; gap: var(--space-md); min-width: 0; }
 .verdict-bar { height: 1.25rem; background: var(--color-surface-muted); border-radius: var(--radius-button); overflow: hidden; }
 /* Segment layout is board-scoped: styles.css carries only the container track and seg-* colors.
@@ -3068,7 +3170,7 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
 .board-filter input {
   width: 10rem;
   padding: var(--space-2xs) var(--space-sm);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-button);
   border: var(--rule) solid var(--color-field-edge);
   background: var(--color-surface);
   font-size: var(--text-xs);
@@ -3102,7 +3204,11 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
    1440×900 with hero/metrics above. Footer pagination stays outside the scroll.
    Spec intent: desktop density via scroll, not client slice or fewer rows. */
 .board-ledger .ledger-scroll {
-  max-height: min(26rem, calc(100dvh - var(--nav-h, 3.5rem) - 20rem));
+  /* Fill the height the stretched board surface already has. A zero flex-basis
+     keeps twenty-five rows from making the pair taller than the activity
+     column; the scroll viewport then uses the space that actually exists. */
+  flex: 1 1 0;
+  min-height: 18rem;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -3204,7 +3310,7 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
 /* The path broke every few characters ("/worksp ace/blu ntcode-") in the
    ~128px identity column; one truncated line reads, and the full path stays
    in the title and behind the copy button. */
-.ledger-identity .path-copy code { font-size: 12px; overflow: hidden; overflow-wrap: normal; white-space: nowrap; text-overflow: ellipsis; }
+.ledger-identity .path-copy code { font-size: var(--text-2xs); overflow: hidden; overflow-wrap: normal; white-space: nowrap; text-overflow: ellipsis; }
 .ledger-languages {
   /* Wraps, never ellipsises: a clipped text node still lays out at full width
      and the "+N" tail ran under the score cell beside it (73). */
@@ -3306,6 +3412,13 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
   border-color: var(--color-rule-strong);
   color: var(--color-ink);
 }
+/* The row override removes the buttons' box-shadow, which is also where the
+   Tailwind focus ring lives. Keep the quiet row style but restore a visible
+   keyboard focus indicator with an outline the override cannot erase. */
+.ledger-actions [aria-label='Scan actions'] button:focus-visible {
+  outline: var(--rule-focus) solid var(--color-focus);
+  outline-offset: 2px;
+}
 /* The chevron half stays a square so the pair still reads as one control. */
 .ledger-actions [aria-label='Scan actions'] button.rounded-l-none {
   padding-inline: 0.4rem;
@@ -3314,11 +3427,11 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
 .ledger-confirm { grid-column: 1 / -1; }
 
 /* ── Activity feed ───────────────────────────────────────────────── */
-.feed-filters { display: inline-flex; gap: var(--space-3xs); padding: 2px; border-radius: var(--radius-xs); border: var(--rule) solid var(--color-rule-faint); background: var(--color-surface); }
+.feed-filters { display: inline-flex; gap: var(--space-3xs); padding: 2px; border-radius: var(--radius-button); border: var(--rule) solid var(--color-rule-faint); background: var(--color-surface); }
 .feed-filter-btn {
   padding: var(--space-3xs) var(--space-sm);
   border: none;
-  border-radius: calc(var(--radius-xs) - 1px);
+  border-radius: calc(var(--radius-button) - 2px);
   background: none;
   font: 600 var(--text-2xs) var(--font-body);
   color: var(--color-ink-faint);
@@ -3347,12 +3460,13 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
 }
 .trend-bars i:last-child { opacity: 1; }
 .feed-list { margin: 0; padding: var(--space-2xs) 0 var(--space-sm); list-style: none; }
-.feed-row { display: flex; align-items: stretch; gap: var(--space-sm); padding: 0 var(--space-lg); }
+.feed-row { display: flex; align-items: stretch; flex-wrap: wrap; gap: 0 var(--space-sm); padding: 0 var(--space-lg); }
 .feed-row + .feed-row { border-top: var(--rule) solid var(--color-rule-faint); }
 .feed-workspace {
   display: inline-flex;
   align-items: center;
-  max-width: 9rem;
+  flex: 0 1 9rem;
+  min-width: 0;
   padding: var(--space-sm) 0;
   border: none;
   background: none;
@@ -3363,11 +3477,12 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
 }
 .feed-workspace:hover { color: var(--color-accent-strong); text-decoration: underline; }
 .feed-detail {
-  flex: 1;
-  display: grid;
-  grid-template-columns: auto auto 1fr auto;
+  flex: 1 1 13rem;
+  display: flex;
   align-items: center;
-  gap: var(--space-xs);
+  flex-wrap: wrap;
+  row-gap: var(--space-3xs);
+  column-gap: var(--space-xs);
   min-width: 0;
   padding: var(--space-sm) 0;
   border: none;
@@ -3391,9 +3506,9 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.feed-findings { display: inline-flex; align-items: center; gap: var(--space-xs); font-size: var(--text-xs); color: var(--color-ink-soft); flex: none; }
-.feed-findings-text { min-width: 0; white-space: nowrap; }
-.feed-time { font-size: var(--text-2xs); color: var(--color-ink-faint); white-space: nowrap; }
+.feed-findings { display: inline-flex; align-items: center; gap: var(--space-xs); font-size: var(--text-xs); color: var(--color-ink-soft); flex: 0 1 auto; min-width: 0; }
+.feed-findings-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed-time { margin-left: auto; padding-left: var(--space-xs); font-size: var(--text-2xs); color: var(--color-ink-faint); white-space: nowrap; }
 
 /* ── Engines foot ────────────────────────────────────────────────── */
 .board-foot {
@@ -3475,7 +3590,6 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
      that is the whole viewport minus padding, so nothing changes — but the
      explicit cap keeps it from ever competing with the number's line. */
   .verdict-hero-ctx { max-width: none; }
-  .feed-detail { grid-template-columns: 1fr auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .board-live-dot { animation: none; }
@@ -4868,7 +4982,7 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
     text-decoration: none;
     white-space: nowrap;
   }
-  .app-topbar .brand-mark { width: 1.6rem; height: 1.6rem; border-radius: 0.45rem; }
+  .app-topbar .brand-mark { width: 1.6rem; height: 1.6rem; border-radius: var(--radius-md); }
 }
 /* The rail replaced a full-width nav band, so the page gutter is now the rail
    plus breathing room rather than a fixed band height. --nav-h stays for the
@@ -5783,6 +5897,17 @@ a.stat-tile:hover { border-color: var(--color-rule-strong); }
 /* v0.48 · Overview verdict, graphical */
 .verdict-tiles { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--color-rule-faint); }
 .verdict-tiles .stat-tile { box-shadow: none; background: var(--color-surface-muted, var(--color-surface)); }
+/* Same in-flow extra treatment as the scan history tiles: the ring/sparkline
+   reserves real width instead of overlapping the label on narrow columns. */
+.verdict-tiles .stat-tile { grid-template-columns: auto 1fr auto; }
+.verdict-tiles .stat-tile-extra {
+  position: static;
+  transform: none;
+  grid-row: 1 / span 2;
+  grid-column: 3;
+  align-self: center;
+  justify-self: end;
+}
 .verdict-hero-ctx { display: inline-flex; align-items: center; gap: 6px; }
 .verdict-caveat { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 3px 10px; border-radius: 999px; background: color-mix(in oklab, var(--sev-fill-medium) 18%, transparent); color: var(--color-ink-soft); font-weight: 500; }
 .verdict-caveat svg { color: var(--color-sev-medium); }
@@ -5867,6 +5992,27 @@ a.stat-tile:hover { border-color: var(--color-rule-strong); }
 .compare-stat[data-tone='ok'] .compare-count { color: var(--color-ok, var(--color-ink)); }
 .compare-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--color-ink-faint); font-size: var(--text-xs); }
 .what-changed-list > li { min-width: 0; }
+.compare-row-open {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.compare-row-open:hover { border-color: var(--color-rule-strong); background: var(--color-surface-muted); }
+.compare-row-open:focus-visible { outline: var(--rule-focus) solid var(--color-focus); outline-offset: 2px; }
+.what-changed-more-button {
+  margin-top: var(--space-2xs);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent-strong);
+  font: 600 var(--text-xs) var(--font-mono);
+  cursor: pointer;
+}
+.what-changed-more-button:hover { text-decoration: underline; }
+.what-changed-more-button:focus-visible { outline: var(--rule-focus) solid var(--color-focus); outline-offset: 2px; }
+.compare-panel-secondary { margin: var(--space-sm) 0 0; text-align: center; }
 .what-changed-row code { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 40rem) {
   .compare-panel { padding: var(--space-md); }
@@ -6009,6 +6155,11 @@ a.stat-tile:hover { border-color: var(--color-rule-strong); }
 .pr-paste-hint { margin: 0; font-size: var(--text-xs); flex: 1 1 18rem; }
 .pr-inbox-filters { justify-self: start; }
 .pr-inbox-omitted { margin: 0; font-size: var(--text-sm); }
+.pr-inbox-search { display: flex; align-items: center; gap: var(--space-sm); margin: var(--space-sm) 0; }
+.pr-inbox-search-input { max-width: 26rem; }
+.pr-inbox-search-count { font-size: var(--text-sm); white-space: nowrap; }
+.pr-title-link { text-decoration: none; }
+.pr-title-link:hover { text-decoration: underline; text-underline-offset: 2px; color: var(--color-accent); }
 .pr-inbox-table .pr-num { width: 4.5rem; color: var(--color-ink-soft); }
 .pr-inbox-table td.pr-title-cell { white-space: normal; max-width: 36rem; }
 .pr-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: 600; color: var(--color-ink); }
