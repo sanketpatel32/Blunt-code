@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import type { Finding } from '../../types';
 import { message } from '../../lib/notice';
@@ -41,6 +41,7 @@ export function editorUrl(root: string | undefined, finding: Finding): string | 
  */
 export function SourcePane({
   scanId,
+  scanKind,
   finding,
   workspaceId,
   onClose,
@@ -53,6 +54,8 @@ export function SourcePane({
   workspaceRoot,
 }: {
   scanId: string;
+  /** Diff scans are the only rows with a pinned source side safe for G2. */
+  scanKind?: string;
   finding: Finding;
   workspaceId: string;
   onClose: () => void;
@@ -66,14 +69,32 @@ export function SourcePane({
   workspaceRoot?: string;
 }) {
   const preview = useLoad((signal) => api.findingPreview(scanId, finding.id, { signal }), [scanId, finding.id]);
+  const settings = useLoad(api.settings, []);
   const [copied, setCopied] = useState(false);
+  const [aiCopied, setAICopied] = useState(false);
+  const [aiBusy, setAIBusy] = useState(false);
+  const [aiError, setAIError] = useState('');
+  const [aiResult, setAIResult] = useState<{ text: string } | null>(null);
+  const aiRequestSeq = useRef(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
   useEffect(() => { setCommentsOpen(false); }, [finding.id]);
+  useEffect(() => {
+    aiRequestSeq.current += 1;
+    setAIResult(null);
+    setAIError('');
+    setAIBusy(false);
+    setAICopied(false);
+  }, [finding.id, scanId]);
   useEffect(() => {
     if (!copied) return;
     const timer = window.setTimeout(() => setCopied(false), 2000);
     return () => window.clearTimeout(timer);
   }, [copied]);
+  useEffect(() => {
+    if (!aiCopied) return;
+    const timer = window.setTimeout(() => setAICopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [aiCopied]);
   /** Esc closes the pane wherever focus sits; arrows walk findings while focus is inside the pane.
    *  An open dialog (suppress, notes…) owns Escape though — closing the pane underneath it would
    *  dismiss the wrong layer, so skip and let the dialog's handler (which ignores events a pane
@@ -92,6 +113,27 @@ export function SourcePane({
   }, [onClose]);
   const copyLocation = async () => {
     if (await copyToClipboard(findingLocation(finding))) setCopied(true);
+  };
+  const pinnedDiffScan = scanKind === 'diff';
+  const localAIConfigured = pinnedDiffScan && settings.data?.local_ai_enabled === true && Boolean(settings.data.local_ai_endpoint && settings.data.local_ai_model);
+  const requestLocalAI = async () => {
+    const requestSeq = ++aiRequestSeq.current;
+    setAIBusy(true);
+    setAIError('');
+    setAIResult(null);
+    try {
+      const result = await api.findingLocalAI(scanId, finding.id);
+      if (requestSeq === aiRequestSeq.current) setAIResult({ text: result.text });
+    } catch (error) {
+      if (requestSeq === aiRequestSeq.current) setAIError(message(error));
+    } finally {
+      if (requestSeq === aiRequestSeq.current) setAIBusy(false);
+    }
+  };
+  const copyLocalAI = async () => {
+    if (!aiResult) return;
+    if (await copyToClipboard(aiResult.text)) setAICopied(true);
+    else setAIError('Could not copy the local AI remediation.');
   };
   const data = preview.data;
   const suppressed = finding.status === 'suppressed';
@@ -124,6 +166,25 @@ export function SourcePane({
           <span className="fix-suggestion-label">Suggested replacement — review it before editing; nothing is applied for you.</span>
           <pre><code>{fixSuggestion}</code></pre>
         </div>}
+        <div className="local-ai-panel" aria-live="polite">
+          <div>
+            <strong>Local AI remediation</strong>
+            <p>Explicit request only. Sends the rule, title, and redacted context of up to 20 lines before and after the finding to your configured loopback model; the response is never applied or executed.</p>
+          </div>
+          {localAIConfigured ? (
+            <button type="button" className="button secondary" disabled={aiBusy} onClick={() => void requestLocalAI()}>{aiBusy ? 'Asking local model…' : 'Get local AI remediation'}</button>
+          ) : (
+            <span className="muted" role="note">{!pinnedDiffScan ? 'Local AI needs a pinned diff scan.' : settings.loading ? 'Loading local AI settings…' : 'Local AI is off in Settings.'}</span>
+          )}
+          {aiError && <p className="local-ai-error" role="alert">{aiError}</p>}
+          {aiResult && <div className="local-ai-result">
+            <div className="local-ai-result-head">
+              <span>Read-only suggestion — review before editing.</span>
+              <button type="button" className="text-button" onClick={() => void copyLocalAI()}>{aiCopied ? 'Copied' : 'Copy suggestion'}</button>
+            </div>
+            <pre><code>{aiResult.text}</code></pre>
+          </div>}
+        </div>
         {docsUrl && <a href={docsUrl} target="_blank" rel="noreferrer" title="Opens the rule's documentation">Rule docs</a>}
       </div>
       <div className="source-pane-body">

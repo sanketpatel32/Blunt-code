@@ -17,6 +17,7 @@ import (
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
 	"bluntcode/internal/events"
+	"bluntcode/internal/localai"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
 	"bluntcode/internal/tools"
@@ -212,6 +213,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/fixed", s.fixedFindings)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/compare", s.scanCompare)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/findings/{findingID}/preview", s.findingPreview)
+	s.mux.HandleFunc("POST /api/v1/scans/{id}/findings/{findingID}/ai-remediation", s.findingLocalAI)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/report", s.report)
 	s.mux.Handle("GET /api/v1/scans/{id}/report.md", exportDeadline(http.HandlerFunc(s.reportMarkdown)))
 	s.mux.Handle("GET /api/v1/scans/{id}/report.sarif", exportDeadline(http.HandlerFunc(s.reportSARIF)))
@@ -335,9 +337,12 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Offline     *bool `json:"offline"`
-		OpenBrowser *bool `json:"open_browser"`
-		UpdateCheck *bool `json:"update_check"`
+		Offline         *bool   `json:"offline"`
+		OpenBrowser     *bool   `json:"open_browser"`
+		UpdateCheck     *bool   `json:"update_check"`
+		LocalAIEnabled  *bool   `json:"local_ai_enabled"`
+		LocalAIEndpoint *string `json:"local_ai_endpoint"`
+		LocalAIModel    *string `json:"local_ai_model"`
 	}
 	if err := decode(r, &input); err != nil {
 		var syntax *json.SyntaxError
@@ -345,11 +350,11 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "INVALID_JSON", invalidJSONMessage)
 			return
 		}
-		fail(w, 400, "INVALID_SETTINGS", "Provide offline, open_browser, or update_check as a boolean.")
+		fail(w, 400, "INVALID_SETTINGS", "Provide valid settings fields.")
 		return
 	}
-	if input.Offline == nil && input.OpenBrowser == nil && input.UpdateCheck == nil {
-		fail(w, 400, "INVALID_SETTINGS", "Provide offline, open_browser, or update_check as a boolean.")
+	if input.Offline == nil && input.OpenBrowser == nil && input.UpdateCheck == nil && input.LocalAIEnabled == nil && input.LocalAIEndpoint == nil && input.LocalAIModel == nil {
+		fail(w, 400, "INVALID_SETTINGS", "Provide at least one settings field.")
 		return
 	}
 	value, err := s.db.AppSettings(r.Context())
@@ -365,6 +370,19 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.UpdateCheck != nil {
 		value.UpdateCheck = *input.UpdateCheck
+	}
+	if input.LocalAIEnabled != nil {
+		value.LocalAIEnabled = *input.LocalAIEnabled
+	}
+	if input.LocalAIEndpoint != nil {
+		value.LocalAIEndpoint = strings.TrimSpace(*input.LocalAIEndpoint)
+	}
+	if input.LocalAIModel != nil {
+		value.LocalAIModel = strings.TrimSpace(*input.LocalAIModel)
+	}
+	if err := localai.ValidateConfig(localai.Config{Enabled: value.LocalAIEnabled, Endpoint: value.LocalAIEndpoint, Model: value.LocalAIModel}); err != nil {
+		fail(w, 422, "INVALID_LOCAL_AI_CONFIG", err.Error())
+		return
 	}
 	if err := s.db.SaveAppSettings(r.Context(), value); err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not save application settings.")

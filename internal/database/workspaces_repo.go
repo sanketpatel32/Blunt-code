@@ -362,6 +362,12 @@ type AppSettings struct {
 	// UpdateCheck opts in to the UI's automatic release check on load (a GET
 	// to api.github.com). Off by default; manual checks stay explicit.
 	UpdateCheck bool `json:"update_check"`
+	// LocalAI is the explicitly configured G2 loopback remediation provider.
+	// It is disabled and empty by default; no cloud provider or credential is
+	// part of these settings.
+	LocalAIEnabled  bool   `json:"local_ai_enabled"`
+	LocalAIEndpoint string `json:"local_ai_endpoint,omitempty"`
+	LocalAIModel    string `json:"local_ai_model,omitempty"`
 }
 
 func (d *DB) AppSettings(ctx context.Context) (AppSettings, error) {

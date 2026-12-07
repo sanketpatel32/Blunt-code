@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -189,5 +190,19 @@ func TestDiffFixedRowsAndPinnedPreviewUseHeadScanID(t *testing.T) {
 	body := response.Body.String()
 	if !strings.Contains(body, "pinned source") || strings.Contains(body, "live mutation") {
 		t.Fatalf("preview did not come from the pinned SHA after live mutation: %s", body)
+	}
+
+	var captured atomic.Value
+	fake := localAIFake(t, &captured)
+	saveLocalAISettings(t, s, fake.URL)
+	request = httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/scans/"+headScan.ID+"/findings/"+fixedFindingID+"/ai-remediation", nil)
+	response = httptest.NewRecorder()
+	testHandler(s).ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("local AI fixed-row status=%d body=%s", response.Code, response.Body.String())
+	}
+	payload, _ := captured.Load().(string)
+	if !strings.Contains(payload, "pinned source") || strings.Contains(payload, "live mutation") {
+		t.Fatalf("local AI payload did not come from the pinned SHA after live mutation: %s", payload)
 	}
 }
