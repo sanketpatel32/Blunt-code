@@ -95,6 +95,52 @@ func TestRegisterManagedToolAnalyzersUsesManifestEntries(t *testing.T) {
 	}
 }
 
+func TestLinuxManifestToolResolutionAndMissingEntries(t *testing.T) {
+	const platform = "linux-amd64"
+	manifest, err := tools.DefaultManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolsRoot := t.TempDir()
+	manager := tools.Manager{Root: toolsRoot}
+	registry := analyzers.NewRegistry()
+	registerManagedToolAnalyzers(registry, manager, manifest, platform, t.TempDir(), false)
+
+	for _, id := range []string{"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "semgrep"} {
+		artifact, ok := manifest.Find(id, platform)
+		if !ok {
+			t.Fatalf("%s has no linux-amd64 manifest artifact", id)
+		}
+		adapter, ok := registry.Get(id)
+		if !ok {
+			t.Errorf("%s is not registered", id)
+			continue
+		}
+		wantExecutable := manager.Executable(artifact)
+		if artifact.InstallKind == "uv_tool" {
+			wantExecutable = manager.UvToolPaths(artifact).Executable
+		}
+		executable, version := analyzerExecutableVersion(t, adapter)
+		if executable != wantExecutable || version != artifact.Version {
+			t.Errorf("%s = executable %q version %q, want linux manifest executable %q version %q", id, executable, version, wantExecutable, artifact.Version)
+		}
+	}
+
+	for _, id := range []string{"container-trivy", "iac-checkov", "sonarqube"} {
+		if _, ok := manifest.Find(id, platform); ok {
+			t.Errorf("%s unexpectedly has a linux-amd64 manifest artifact", id)
+		}
+		adapter, ok := registry.Get(id)
+		if !ok {
+			t.Errorf("%s is not registered", id)
+			continue
+		}
+		if status := adapter.Check(context.Background(), analyzers.ToolEnvironment{}); status.Ready {
+			t.Errorf("%s Check is ready despite its missing linux-amd64 entry: %#v", id, status)
+		}
+	}
+}
+
 func TestManagedSonarArtifactsPresentRequiresEveryCompositeEntry(t *testing.T) {
 	platform := "test-os-arch"
 	ids := []string{"sonarqube-server", "sonar-scanner", "java"}

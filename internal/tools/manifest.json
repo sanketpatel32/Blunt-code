@@ -172,6 +172,114 @@
         "expect": "21.0.12"
       },
       "download_bytes": 205069442
+    },
+    {
+      "tool_id": "ruff",
+      "version": "0.16.0",
+      "platform": "linux-amd64",
+      "source_url": "https://github.com/astral-sh/ruff/releases/download/0.16.0/ruff-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "98001c995a134d95f9bc83106a7f94b552971b583f1c0ab75fb656a881e13865",
+      "archive_type": "tar.gz",
+      "executable": "ruff-x86_64-unknown-linux-gnu/ruff",
+      "license_url": "https://github.com/astral-sh/ruff/blob/0.16.0/LICENSE",
+      "checksum_url": "https://github.com/astral-sh/ruff/releases/download/0.16.0/ruff-x86_64-unknown-linux-gnu.tar.gz.sha256",
+      "smoke": {
+        "args": [
+          "--version"
+        ],
+        "expect": "0.16.0"
+      },
+      "download_bytes": 11014258
+    },
+    {
+      "tool_id": "biome",
+      "version": "2.5.6",
+      "platform": "linux-amd64",
+      "source_url": "https://github.com/biomejs/biome/releases/download/%40biomejs/biome%402.5.6/biome-linux-x64",
+      "sha256": "3cc9a0c3fa26ac26a89e8a3b203c010c9ae88e36f69a2679e79981f267ce9d57",
+      "archive_type": "binary",
+      "executable": "biome",
+      "license_url": "https://github.com/biomejs/biome/blob/%40biomejs/biome%402.5.6/LICENSE-MIT",
+      "smoke": {
+        "args": [
+          "--version"
+        ],
+        "expect": "2.5.6"
+      },
+      "download_bytes": 65792008
+    },
+    {
+      "tool_id": "gitleaks-secrets",
+      "version": "8.30.1",
+      "platform": "linux-amd64",
+      "source_url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz",
+      "sha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+      "archive_type": "tar.gz",
+      "executable": "gitleaks",
+      "license_url": "https://github.com/gitleaks/gitleaks/blob/v8.30.1/LICENSE",
+      "checksum_url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt",
+      "smoke": {
+        "args": [
+          "version"
+        ],
+        "expect": "8.30.1"
+      },
+      "download_bytes": 8230402
+    },
+    {
+      "tool_id": "osv-dependencies",
+      "version": "2.5.1",
+      "platform": "linux-amd64",
+      "source_url": "https://github.com/google/osv-scanner/releases/download/v2.5.1/osv-scanner_linux_amd64",
+      "sha256": "f9f25499a2c8cc367b3af45df2ea7eeca7fbccceab9c35079968f4b3652194be",
+      "archive_type": "binary",
+      "executable": "osv-scanner",
+      "license_url": "https://github.com/google/osv-scanner/blob/v2.5.1/LICENSE",
+      "checksum_url": "https://github.com/google/osv-scanner/releases/download/v2.5.1/osv-scanner_SHA256SUMS",
+      "smoke": {
+        "args": [
+          "--version"
+        ],
+        "expect": "2.5.1"
+      },
+      "download_bytes": 57725090
+    },
+    {
+      "tool_id": "uv",
+      "version": "0.11.16",
+      "platform": "linux-amd64",
+      "source_url": "https://github.com/astral-sh/uv/releases/download/0.11.16/uv-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "74947fe2c03315cf07e82ab3acc703eddef01aba4d5232a98e4c6825ec116131",
+      "archive_type": "tar.gz",
+      "executable": "uv-x86_64-unknown-linux-gnu/uv",
+      "license_url": "https://github.com/astral-sh/uv/blob/0.11.16/LICENSE-APACHE",
+      "checksum_url": "https://github.com/astral-sh/uv/releases/download/0.11.16/uv-x86_64-unknown-linux-gnu.tar.gz.sha256",
+      "smoke": {
+        "args": [
+          "--version"
+        ],
+        "expect": "0.11.16"
+      },
+      "download_bytes": 24014155
+    },
+    {
+      "tool_id": "semgrep",
+      "version": "1.172.0",
+      "platform": "linux-amd64",
+      "source_url": "https://files.pythonhosted.org/packages/84/a5/21624510b65271a673961a894af7511b5123d662e84c74c765560ea28b27/semgrep-1.172.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_x86_64.whl",
+      "sha256": "d8b94af4266a575287ad2cd844573743ab4fe58f6bfb6d9229327807937eade3",
+      "archive_type": "wheel",
+      "executable": "semgrep",
+      "license_url": "https://github.com/semgrep/semgrep/blob/v1.172.0/LICENSE",
+      "install_kind": "uv_tool",
+      "package": "semgrep==1.172.0",
+      "smoke": {
+        "args": [
+          "--version"
+        ],
+        "expect": "1.172.0"
+      },
+      "download_bytes": 69575334
     }
   ]
 }
