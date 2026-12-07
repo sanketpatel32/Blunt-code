@@ -32,6 +32,9 @@ records differ for older versions:
 - **AI remediation guidance, local and cloud** — deterministic offline remediation text by default; optional loopback OpenAI-compatible endpoints (G2) and bring-your-own-key cloud providers (G3) with per-request preview-and-confirm, strict egress refusal, and secret redaction covering 14 private-key formats before anything leaves the machine (#164, #173, #178).
 - **Diff scanning engine** — scans compare any two git states: changed-file enumeration with merge-base resolution, scan-scoped object materialization, per-scan isolation, untrusted-input policy that drops head-controlled analyzer configs and excludes analyzers that can't be sandboxed, and base/head classification of every finding (#159–#171).
 
+### Changed
+- **UI/UX overhaul from a rendered end-to-end audit** — 56 verified findings fixed across the scan report, workspaces, home, PR inbox, files, search and settings (#194, #196, #197, #198): the sticky report toolbar is now opaque and correctly anchored, compact-mode rows no longer blank their Finding column, unknown workspace routes 404 instead of silently rendering the overview, search keeps your results while refining, the mobile filter drawer is a true modal, the files tree is a full WAI-ARIA treeview with arrow-key navigation, and dozens of validation, focus, empty-state and tap-target fixes throughout.
+
 ### Fixed
 - **Dashboard queries are 2.3–3× faster** — scan-kind indexes plus EXPLAIN-plan guards that fail the build if the planner stops using them; timing tests reworked to resist load noise while still catching regressions (#184).
 - **Migration runner refuses duplicate versions** — two migrations sharing a version integer used to silently skip whichever sorted second; the database now fails loudly at open (#187, #188).
