@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"bluntcode/internal/database"
 	"bluntcode/internal/events"
 	"bluntcode/internal/localai"
+	"bluntcode/internal/prscan"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
 	"bluntcode/internal/secret"
@@ -51,6 +53,10 @@ type Server struct {
 	// It stays nil in D4, so PR previews report source_unavailable rather
 	// than reading the registered workspace root.
 	diffPRRepo scans.PRPreviewRepoResolver
+	// prScans owns PR request validation/preparation; prScanRefs owns the
+	// matching app-owned ref cleanup. Tests may replace either narrow seam.
+	prScans    prScanRequestBuilder
+	prScanRefs prScanRefCleaner
 	// wsLocks serializes per-workspace check-and-act sequences (active-scan
 	// probe then delete, active-scan probe then start) that are otherwise a
 	// read-then-act race on the scans table.
@@ -79,6 +85,14 @@ type Server struct {
 type cachedTree struct {
 	payload map[string]any
 	expires time.Time
+}
+
+type prScanRequestBuilder interface {
+	BuildRequest(ctx context.Context, work core.Workspace, prInput, profile string) (scans.DiffRequest, error)
+}
+
+type prScanRefCleaner interface {
+	DeleteScanRefsMany(ctx context.Context, scanIDs []string) error
 }
 
 type scanDetail struct {
@@ -119,6 +133,22 @@ func New(db *database.DB, bus *events.Bus, scanService *scans.Service, toolServi
 		logger = slog.Default()
 	}
 	s := &Server{db: db, bus: bus, scans: scanService, tools: toolService, paths: paths, version: version, log: logger, mux: http.NewServeMux(), openFolder: openFolderInExplorer, cache: newWorkspaceCaches(), token: mustToken(), integrations: newIntegrationDeps(paths.DataDir), checkRoot: checkWorkspaceRoot, rootTimeout: rootCheckTimeout, cloudAI: cloudai.NewClient(nil), cloudAIVault: fileCloudAIVault{dir: filepath.Join(paths.DataDir, "credentials")}, cloudAIVaultEnabled: secret.Supported()}
+	prStore := prscan.NewStore(paths.DataDir)
+	prService := prscan.NewService(prStore, s.integrations.resolver)
+	prService.SetOfflineChecker(func(ctx context.Context) bool {
+		settings, err := db.AppSettings(ctx)
+		return err == nil && settings.Offline
+	})
+	s.prScans = prService
+	s.prScanRefs = prStore
+	s.diffPRRepo = prStore.PreviewRepo
+	if scanService != nil {
+		scanService.SetDiffRefCleaner(func(ctx context.Context, scanIDs []string) {
+			if err := prStore.DeleteScanRefsMany(ctx, scanIDs); err != nil {
+				logger.Warn("automatic scan pruning could not remove PR refs", "error", err)
+			}
+		})
+	}
 	s.routes()
 	return s
 }
@@ -201,6 +231,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/v1/workspaces/{id}/scans", s.pruneWorkspaceScans)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/scans", s.startScan)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/diff-scans", s.startDiffScan)
+	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/pr-scans", s.startPRScan)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("POST /api/v1/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("GET /api/v1/scans", s.recentScans)

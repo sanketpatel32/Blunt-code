@@ -414,6 +414,9 @@ func writeCatFileBatch(ctx context.Context, repo, dest string, entries []listedE
 	}
 	cmd := exec.CommandContext(processCtx, "git", gitArgs(repo, "cat-file", "--batch")...)
 	cmd.Env = gitEnv(ctx)
+	if bareGitDir(repo) {
+		cmd.Env = isolatedGitEnv(nil)
+	}
 	cmd.Stdin = &input
 	stderr := process.NewCappedBuffer(1 << 20)
 	cmd.Stderr = stderr

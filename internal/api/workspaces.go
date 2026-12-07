@@ -430,10 +430,16 @@ func (s *Server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "SCAN_IN_PROGRESS", "A scan is still running on this workspace. Cancel it before removing the workspace.")
 		return
 	}
+	prScanIDs, idsErr := s.prScanIDsForWorkspace(r.Context(), workspace.ID)
+	if idsErr != nil && !errors.Is(idsErr, sql.ErrNoRows) {
+		fail(w, 500, "DATABASE_ERROR", "Could not inspect pull request scans.")
+		return
+	}
 	if err := s.db.DeleteWorkspace(r.Context(), workspace.ID); err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not delete workspace.")
 		return
 	}
+	s.cleanPRScanRefs(r.Context(), prScanIDs)
 	s.cache.invalidate(workspace.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -623,6 +629,7 @@ func (s *Server) pruneWorkspaceScans(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Could not prune scans.")
 		return
 	}
+	s.cleanPRScanRefs(r.Context(), deleted)
 	s.cache.invalidate(work.ID)
 	response := map[string]any{"deleted": deleted, "kept": keep}
 	if err := reports.RemoveFiles(s.paths.ReportsDir, orphanedReports); err != nil {
