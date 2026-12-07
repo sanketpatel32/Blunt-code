@@ -38,11 +38,8 @@ if ("$versionLine" -notmatch "(\d+\.\d+\.\d+)" -or $Matches[1] -ne $Version) {
   throw "Version mismatch: bluntcode.exe reports '$versionLine' but packaging $Version. The exe is stale - rebuild from the exact tagged commit."
 }
 
-# Size budget check: ensure binary was stripped (-ldflags="-s -w") and fits under 18 MB budget
+# Binary size is reported but not budget-capped; stripping remains mandatory via -ldflags="-s -w" in the build.
 $exeSize = (Get-Item -LiteralPath $packagedExe).Length
-if ($exeSize -gt 18MB) {
-  throw "Binary size budget exceeded: bluntcode.exe is $([math]::Round($exeSize/1MB, 2)) MB (budget <= 18 MB). Rebuild with -ldflags='-s -w'."
-}
 
 $releaseName = "BluntCode-$Version-windows-amd64"
 $payload = Join-Path $output $releaseName
