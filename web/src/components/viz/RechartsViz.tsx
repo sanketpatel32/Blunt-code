@@ -18,10 +18,28 @@ const tooltipStyle = {
 
 export type TrendDatum = { label: string; total: number; critical?: number; high?: number; medium?: number; low?: number; info?: number; grade?: string; score?: number };
 
-const shortDate = (value: string) => {
+const shortDate = (value: string, withTime = false) => {
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (Number.isNaN(d.getTime())) return value;
+  return withTime
+    ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
+
+/** Same-day scans need their time in the tick; otherwise every label repeats
+ *  the date and the axis reads as one duplicated value. */
+export function trendTickFormatter(labels: string[]): (value: string) => string {
+  const days = new Map<string, number>();
+  for (const label of labels) {
+    const d = new Date(label);
+    if (!Number.isNaN(d.getTime())) days.set(d.toDateString(), (days.get(d.toDateString()) ?? 0) + 1);
+  }
+  return (value) => {
+    const d = new Date(value);
+    const sameDay = !Number.isNaN(d.getTime()) && (days.get(d.toDateString()) ?? 0) > 1;
+    return shortDate(value, sameDay);
+  };
+}
 
 /** Stacked severity area over completed scans, oldest → newest. */
 export function TrendArea({ data, height = 180, stacked = true }: { data: TrendDatum[]; height?: number; stacked?: boolean }) {
@@ -31,7 +49,7 @@ export function TrendArea({ data, height = 180, stacked = true }: { data: TrendD
   return (
     <div className="viz-chart" role="img" aria-label={label} style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+        <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id="viz-total" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.28} />
@@ -39,9 +57,9 @@ export function TrendArea({ data, height = 180, stacked = true }: { data: TrendD
             </linearGradient>
           </defs>
           <CartesianGrid vertical={false} stroke="var(--color-rule-faint)" />
-          <XAxis dataKey="label" tickFormatter={shortDate} tick={{ fontSize: 11, fill: 'var(--color-ink-faint)' }} axisLine={false} tickLine={false} minTickGap={24} />
-          <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--color-ink-faint)' }} axisLine={false} tickLine={false} width={40} />
-          <Tooltip {...tooltipStyle} labelFormatter={(v) => shortDate(String(v))} />
+          <XAxis dataKey="label" tickFormatter={trendTickFormatter(data.map((d) => d.label))} tick={{ fontSize: 11, fill: 'var(--color-ink-faint)' }} axisLine={false} tickLine={false} minTickGap={24} />
+          <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--color-ink-faint)' }} axisLine={false} tickLine={false} width={48} />
+          <Tooltip {...tooltipStyle} labelFormatter={(v) => trendTickFormatter(data.map((d) => d.label))(String(v))} />
           {stacked && bands.length > 0
             ? bands.map((sev) => (
                 <Area key={sev} type="monotone" dataKey={sev} name={sev} stackId="s" stroke={SEVERITY_COLOR[sev]} fill={SEVERITY_COLOR[sev]} fillOpacity={0.35} strokeWidth={1.5} isAnimationActive={!reduced} animationDuration={700} />

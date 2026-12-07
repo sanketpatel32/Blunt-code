@@ -11,11 +11,12 @@ async function render(body: unknown, status = 200) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })));
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   const confirm = vi.fn();
-  await act(async () => { root.render(<ScanReviewDialog workspaceId="ws-1" workspaceName="Example" profile="deep" confirmLabel="Run deep scan" busy={false} onCancel={() => {}} onConfirm={confirm} />); });
+  const cancel = vi.fn();
+  await act(async () => { root.render(<ScanReviewDialog workspaceId="ws-1" workspaceName="Example" profile="deep" confirmLabel="Run deep scan" busy={false} onCancel={cancel} onConfirm={confirm} />); });
   for (let i = 0; i < 3; i++) await act(async () => { await Promise.resolve(); });
-  const dialog = document.querySelector('[role="dialog"]')!;
+  const dialog = document.querySelector('dialog')!;
   const button = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Run deep scan')!;
-  return { dialog, button, confirm };
+  return { dialog, button, confirm, cancel };
 }
 describe('authoritative scan review', () => {
   it('shows real selection and outbound network before explicitly starting', async () => {
@@ -41,9 +42,25 @@ describe('authoritative scan review', () => {
     expect(dialog.textContent).toContain('Folder is unavailable.');
     expect(dialog.textContent).toContain('Retry review');
   });
+  it('uses the native modal path: Cancel receives focus and Escape cancels once', async () => {
+    const { dialog, cancel } = await render(planned);
+    const cancelButton = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Cancel')!;
+    expect(document.activeElement).toBe(cancelButton);
+    await act(async () => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
   it('does not treat an invalid response as an empty or ready plan', async () => {
     const { dialog, button } = await render({});
     expect(button.disabled).toBe(true);
     expect(dialog.textContent).toContain('server did not return a scan plan');
+  });
+  it('translates scan-service unavailability into guidance without the raw code', async () => {
+    const { dialog, button } = await render({ error: { code: 'SCAN_UNAVAILABLE', message: 'Scan service is unavailable.' } }, 503);
+    expect(button.disabled).toBe(true);
+    expect(dialog.textContent).toContain('Scan service is unavailable right now');
+    expect(dialog.textContent).not.toContain('SCAN_UNAVAILABLE:');
+    expect(dialog.textContent).toContain('Retry review');
   });
 });

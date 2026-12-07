@@ -48,6 +48,15 @@ function scanTime(scan: Scan): number {
 
 /** C3 · the number is only useful once the math behind it is one hover away. */
 const RISK_SCORE_EXPLAINER = 'Weighted risk score: critical ×10, high ×5, medium ×2, low · A 0–4, B 5–19, C 20–49, D 50+';
+/** Matches the workspace-name limit the settings editor previously enforced silently. */
+const WORKSPACE_NAME_MAX = 80;
+
+function workspaceNameProblem(value: string): string {
+  const name = value.trim();
+  if (!name) return 'Enter a workspace name.';
+  if ([...name].length > WORKSPACE_NAME_MAX) return `Keep the name to ${WORKSPACE_NAME_MAX} characters or fewer.`;
+  return '';
+}
 
 export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) => void; notify: (n: Notice) => void }) {
   const workspace = useLoad((signal) => api.workspace(id, { signal }), [id]);
@@ -67,6 +76,8 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
   const [profileDraft, setProfileDraft] = useState('standard');
   const [trustDraft, setTrustDraft] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsNameError, setSettingsNameError] = useState('');
+  const settingsNameRef = useRef<HTMLInputElement>(null);
   const [pruneOpen, setPruneOpen] = useState(false);
   const [pruneKeep, setPruneKeep] = useState(20);
   const [pruning, setPruning] = useState(false);
@@ -102,6 +113,12 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
     ? rawLatest
     : withSnapshot(item?.last_completed_scan ?? newestCompletedScan);
   const fellBackToCompleted = Boolean(rawLatest && latest && rawLatest.id !== latest.id);
+  const emptyVerdictLabel = rawLatest
+    ? rawLatest.state === 'failed'
+      ? 'last scan failed'
+      : `latest scan ${rawLatest.state.replaceAll('_', ' ')}`
+    : 'no scan yet';
+  const failedWithoutCompleted = rawLatest?.state === 'failed' && !latest;
   // Plain-words bridge for the fallback above, shown next to the Latest-scan panel.
   const fallbackNotice = fellBackToCompleted && rawLatest && latest
     ? `Last scan was ${rawLatest.state.replaceAll('_', ' ')} — showing the last completed scan (${latest.total_findings ?? 0} findings, ${date(latest.finished_at ?? latest.started_at)}).`
@@ -119,8 +136,27 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
       copyTimer.current = window.setTimeout(() => setCopied(false), 1400);
     }).catch(() => {});
   }
-  function openSettings() { setNameDraft(item?.name ?? ''); setProfileDraft(item?.default_profile ?? 'standard'); setTrustDraft(Boolean(item?.trust_repo_analyzer_config)); setEditing(true); }
-  async function saveSettings() { setSavingSettings(true); try { await api.updateWorkspace(id, { name: nameDraft.trim() || undefined, default_profile: profileDraft, trust_repo_analyzer_config: trustDraft }); await workspace.reload(); setEditing(false); notify({ kind: 'success', text: 'Workspace settings saved.' }); } catch (e) { notify({ kind: 'error', text: message(e) }); } finally { setSavingSettings(false); } }
+  function openSettings() { setNameDraft(item?.name ?? ''); setProfileDraft(item?.default_profile ?? 'standard'); setTrustDraft(Boolean(item?.trust_repo_analyzer_config)); setSettingsNameError(''); setEditing(true); }
+  async function saveSettings() {
+    const name = nameDraft.trim();
+    const problem = workspaceNameProblem(nameDraft);
+    if (problem) {
+      setSettingsNameError(problem);
+      settingsNameRef.current?.focus();
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      await api.updateWorkspace(id, { name, default_profile: profileDraft, trust_repo_analyzer_config: trustDraft });
+      await workspace.reload();
+      setEditing(false);
+      notify({ kind: 'success', text: 'Workspace settings saved.' });
+    } catch (e) {
+      notify({ kind: 'error', text: message(e) });
+    } finally {
+      setSavingSettings(false);
+    }
+  }
   async function prune() { setPruning(true); try { const result = await api.pruneScans(id, pruneKeep); setPruneOpen(false); await Promise.all([workspace.reload(), scans.reload()]); notify({ kind: 'success', text: `Deleted ${result.deleted} old scan${result.deleted === 1 ? '' : 's'}; kept the newest ${result.kept}.` }); } catch (e) { notify({ kind: 'error', text: message(e) }); } finally { setPruning(false); } }
   async function remove() { setDeleting(true); try { await api.deleteWorkspace(id); go({ page: 'workspaces' }); notify({ kind: 'info', text: 'Workspace removed from Blunt Code.' }); } catch (e) { notify({ kind: 'error', text: message(e) }); setDeleting(false); } }
   if (workspace.loading) return <div className="page"><Loading /></div>;
@@ -163,10 +199,7 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
             <span className="sr-only"><LanguageBadges languages={item.languages} /></span>
           </div>
         ) : (
-          <>
-            <span className="text-xs text-[var(--color-ink-faint)]">No supported source languages found</span>
-            <span className="sr-only"><LanguageBadges languages={item.languages} /></span>
-          </>
+          <span className="text-xs text-[var(--color-ink-faint)]">No supported source languages found</span>
         )
       }
       meta={
@@ -232,23 +265,43 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
     {/* Editors submit as secondary: Run scan stays the screen's one primary. */}
     {pruneOpen && <form className="settings-editor" onSubmit={(event) => { event.preventDefault(); setPruneConfirm(true); }} aria-label="Prune scan history"><label>Keep newest<input type="number" min={1} max={100} value={pruneKeep} onChange={(event) => setPruneKeep(Number(event.target.value))} /></label><div className="editor-actions"><button type="submit" className="button secondary" disabled={pruning}>Delete older scans</button><button type="button" className="button secondary" onClick={() => setPruneOpen(false)}>Cancel</button></div></form>}
     {pruneConfirm && <ConfirmationDialog title="Delete older scan history?" description={`Keep the newest ${pruneKeep} terminal scans. Older scans, their findings, and reports will be removed permanently. Active scans and project files are retained.`} confirmLabel="Delete older scans" busy={pruning} onCancel={() => setPruneConfirm(false)} onConfirm={() => { setPruneConfirm(false); void prune(); }} />}
-    {editing && <form className="settings-editor" onSubmit={(event) => { event.preventDefault(); saveSettings(); }} aria-label="Workspace settings"><label>Name<input value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} maxLength={80} /></label><div className="settings-editor-profile"><span>Default profile</span><fieldset className="segmented" aria-label="Default profile">{['quick', 'standard', 'deep', 'pentest'].map((value) => <button key={value} type="button" aria-pressed={profileDraft === value} onClick={() => setProfileDraft(value)}>{value}</button>)}</fieldset></div><label className="settings-editor-trust"><input type="checkbox" checked={trustDraft} onChange={(event) => setTrustDraft(event.target.checked)} /> Trust this repository's analyzer config files <span className="muted">Security decision: when on, files the scanned repository ships (.gitleaks.toml, .gitleaksignore, trivy.yaml, .trivyignore, .checkov.yaml, osv-scanner.toml, ruff/pyproject.toml, biome.json) can disable rules or exclude paths from this audit. Leave off for code you do not control.</span></label><div className="editor-actions"><button type="submit" className="button secondary" disabled={savingSettings}>Save</button><button type="button" className="button secondary" onClick={() => setEditing(false)}>Cancel</button></div></form>}
+    {editing && <form className="settings-editor" noValidate onSubmit={(event) => { event.preventDefault(); void saveSettings(); }} aria-label="Workspace settings">
+      <label className="settings-editor-name" htmlFor="workspace-settings-name">
+        Name
+        <input
+          id="workspace-settings-name"
+          ref={settingsNameRef}
+          value={nameDraft}
+          onChange={(event) => { setNameDraft(event.target.value); if (settingsNameError) setSettingsNameError(''); }}
+          onBlur={() => setSettingsNameError(workspaceNameProblem(nameDraft))}
+          required
+          aria-invalid={settingsNameError ? true : undefined}
+          aria-describedby={`workspace-settings-name-count${settingsNameError ? ' workspace-settings-name-error' : ''}`}
+        />
+        <small id="workspace-settings-name-count" className="muted">{[...nameDraft.trim()].length}/{WORKSPACE_NAME_MAX} characters</small>
+        {settingsNameError && <p id="workspace-settings-name-error" className="field-error" role="alert">{settingsNameError}</p>}
+      </label>
+      <div className="settings-editor-profile"><span>Default profile</span><fieldset className="segmented" aria-label="Default profile">{['quick', 'standard', 'deep', 'pentest'].map((value) => <button key={value} type="button" aria-pressed={profileDraft === value} onClick={() => setProfileDraft(value)}>{value}</button>)}</fieldset></div>
+      <label className="settings-editor-trust"><input type="checkbox" checked={trustDraft} onChange={(event) => setTrustDraft(event.target.checked)} /> <span>Trust this repository's analyzer config files</span> <span className="muted">Security decision: when on, files the scanned repository ships (.gitleaks.toml, .gitleaksignore, trivy.yaml, .trivyignore, .checkov.yaml, osv-scanner.toml, ruff/pyproject.toml, biome.json) can disable rules or exclude paths from this audit. Leave off for code you do not control.</span></label>
+      <div className="editor-actions"><button type="submit" className="button secondary" disabled={savingSettings}>Save</button><button type="button" className="button secondary" onClick={() => setEditing(false)}>Cancel</button></div>
+    </form>}
 
+    {failedWithoutCompleted && <p className="availability-note" role="note">Last scan failed. Summary cards need a completed scan; review the failure below or run a new scan.</p>}
     {/* 3 · Verdict — three headline numbers; the rest are one click away.
         Cards grade on the effective (completed) scan; with nothing completed they
         read "—" + "no scan yet" instead of zeros that imply all-clear. */}
     {!latest && scans.loading ? <SkeletonCards count={6} /> : <section className={`workspace-verdict ${reduced ? '' : 'is-animated'}`} aria-label="Latest scan summary">
       <div className="summary-grid premium">
-        <RiskCard risk={risk.data} unscanned={!latest} />
-        <PremiumSummaryCard label="Critical + high" value={criticalHigh} tone="high" icon={<ShieldAlert className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.critical_count != null && s.high_count != null ? s.critical_count + s.high_count : undefined) : null} delay={1} />
-        <PremiumSummaryCard label="Total findings" value={latest ? latest.total_findings ?? 0 : null} icon={<BarChart3 className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.total_findings) : null} delay={2} />
+        <RiskCard risk={risk.data} unscanned={!latest} emptyLabel={emptyVerdictLabel} />
+        <PremiumSummaryCard label="Critical + high" emptyLabel={emptyVerdictLabel} value={criticalHigh} tone="high" icon={<ShieldAlert className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.critical_count != null && s.high_count != null ? s.critical_count + s.high_count : undefined) : null} delay={1} />
+        <PremiumSummaryCard label="Total findings" emptyLabel={emptyVerdictLabel} value={latest ? latest.total_findings ?? 0 : null} icon={<BarChart3 className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.total_findings) : null} delay={2} />
       </div>
-      <Disclosure label="All severity counts" hint={latest ? `${latest.total_findings ?? 0} findings` : 'no scan yet'}>
+      <Disclosure label="All severity counts" hint={latest ? `${latest.total_findings ?? 0} findings` : emptyVerdictLabel}>
         <div className="summary-grid premium">
-          <PremiumSummaryCard label="Medium" value={latest ? latest.medium_count ?? 0 : null} tone="medium" icon={<AlertTriangle className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.medium_count) : null} delay={1} />
-          <PremiumSummaryCard label="Low + info" value={latest ? (latest.low_count ?? 0) + (latest.info_count ?? 0) : null} icon={<Layers className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.low_count != null && s.info_count != null ? s.low_count + s.info_count : undefined) : null} delay={2} />
-          <PremiumSummaryCard label="New" value={latest ? latest.new_count ?? 0 : null} icon={<FileSearch className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.new_count) : null} delay={3} />
-          <PremiumSummaryCard label="Fixed" value={latest ? latest.fixed_count ?? 0 : null} icon={<ShieldCheck className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.fixed_count) : null} delay={4} />
+          <PremiumSummaryCard label="Medium" emptyLabel={emptyVerdictLabel} value={latest ? latest.medium_count ?? 0 : null} tone="medium" icon={<AlertTriangle className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.medium_count) : null} delay={1} />
+          <PremiumSummaryCard label="Low + info" emptyLabel={emptyVerdictLabel} value={latest ? (latest.low_count ?? 0) + (latest.info_count ?? 0) : null} icon={<Layers className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.low_count != null && s.info_count != null ? s.low_count + s.info_count : undefined) : null} delay={2} />
+          <PremiumSummaryCard label="New" emptyLabel={emptyVerdictLabel} value={latest ? latest.new_count ?? 0 : null} icon={<FileSearch className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.new_count) : null} delay={3} />
+          <PremiumSummaryCard label="Fixed" emptyLabel={emptyVerdictLabel} value={latest ? latest.fixed_count ?? 0 : null} icon={<ShieldCheck className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.fixed_count) : null} delay={4} />
         </div>
       </Disclosure>
     </section>}
@@ -274,7 +327,7 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
         </TabsList>
       </div>
       <TabsContent value="trends">
-        <Suspense fallback={<div className="skeleton-chart" aria-busy="true" />}>
+        <Suspense fallback={<div className="skeleton-chart" role="status" aria-busy="true"><span className="skeleton-chart-label">Loading trends…</span></div>}>
           <AnalyticsCharts
             series={trendSeries.data ?? undefined}
             trends={trendPointsFromScans(scanHistory)}
@@ -395,11 +448,11 @@ function MiniSparkline({ values }: { values: number[] }) {
 
 /* `icon` is accepted for call-site compatibility but no longer drawn: the
    icon-in-a-tinted-square stat card was a template tell; the number leads. */
-function PremiumSummaryCard({ label, value, tone, spark, delay }: { label: string; /** null = nothing has completed yet — the card reads "—" / "no scan yet" instead of a lying 0. */ value: number | null; tone?: string; icon?: ReactNode; spark?: number[] | null; delay: number }) {
+function PremiumSummaryCard({ label, value, tone, spark, delay, emptyLabel = 'no scan yet' }: { label: string; /** null = nothing has completed yet — the card reads "—" / "no scan yet" instead of a lying 0. */ value: number | null; tone?: string; icon?: ReactNode; spark?: number[] | null; delay: number; emptyLabel?: string }) {
   const unscanned = value == null;
   return <div className={`summary-card premium-card ${tone ?? ''}`} style={{ animationDelay: `${delay*40}ms` }}>
     <strong>{unscanned ? '—' : value}</strong>
-    <span className="premium-card-label">{unscanned ? 'no scan yet' : label}</span>
+    <span className="premium-card-label">{unscanned ? emptyLabel : label}</span>
     {/* Only a real multi-scan trend draws a line (sparkSeries returns null below two
         points). A flat series is a word, not a line glued to the card floor. */}
     {spark && spark.length > 1 && (new Set(spark).size > 1 ? <MiniSparkline values={spark} /> : <small className="premium-card-steady">steady · {spark.length} scans</small>)}
@@ -532,10 +585,10 @@ function LanguageDistributionDonut({ names, coverage, workspaceId, go }: { names
 function ComplianceSection({ scanId, go }: { scanId: string; go: (r: Route) => void }) {
   const report = useLoad((signal) => api.report(scanId, { signal }), [scanId]);
   const findings = report.data?.findings ?? [];
-  if (report.loading) return <div className="skeleton-chart" aria-busy="true" />;
+  if (report.loading) return <div className="skeleton-chart" role="status" aria-busy="true"><span className="skeleton-chart-label">Loading OWASP classification…</span></div>;
   if (!findings.length && !report.loading) return null;
   return (
-    <Suspense fallback={<div className="skeleton-chart" aria-busy="true" />}>
+    <Suspense fallback={<div className="skeleton-chart" role="status" aria-busy="true"><span className="skeleton-chart-label">Loading OWASP classification…</span></div>}>
       <div className="workspace-section-card">
         <ComplianceMatrix findings={findings} scanId={scanId}  />
       </div>
@@ -543,8 +596,8 @@ function ComplianceSection({ scanId, go }: { scanId: string; go: (r: Route) => v
   );
 }
 
-export function RiskCard({ risk, unscanned }: { risk?: RiskProfile | null; /** true when no completed scan exists: "—" beats a 0 that reads as all-clear. */ unscanned?: boolean }) {
-  if (!risk?.available || typeof risk.score !== 'number') return <div className="summary-card premium-card risk-hero"><GradeTile grade={null} size="lg" className="risk-grade" /><strong>{'—'}</strong><span>Risk score{unscanned ? ' · no scan yet' : ' · unavailable'}</span></div>;
+export function RiskCard({ risk, unscanned, emptyLabel = 'no scan yet' }: { risk?: RiskProfile | null; /** true when no completed scan exists: "—" beats a 0 that reads as all-clear. */ unscanned?: boolean; emptyLabel?: string }) {
+  if (!risk?.available || typeof risk.score !== 'number') return <div className="summary-card premium-card risk-hero"><GradeTile grade={null} size="lg" className="risk-grade" /><strong>{'—'}</strong><span>Risk score{unscanned ? ` · ${emptyLabel}` : ' · unavailable'}</span></div>;
   // C8 · words beat glyphs: "Risk D · ▼ 4" made screen readers say "down arrow" and
   // left everyone else guessing whether down was good. Trend direction now says
   // what happened. The delta note stays neutral ink with a decorative arrow:

@@ -277,3 +277,69 @@ describe('WorkspacePage missing workspace folder (#62)', () => {
     expect(runScan.disabled).toBe(false);
   });
 });
+
+
+describe('WorkspaceDetailPage failed latest scan', () => {
+  it('does not call a failed scan workspace unscanned', async () => {
+    const workspace = workspacePayload({
+      latest_scan: { id: 'scan-failed', workspace_id: 'ws-1', state: 'failed', total_findings: 0 },
+      last_completed_scan: undefined,
+    });
+    const host = await render(detailFetchMock({
+      scans: [scanRow({ id: 'scan-failed', state: 'failed', total_findings: 0 })],
+    }, workspace));
+    expect(host.textContent).toContain('last scan failed');
+    expect(host.textContent).toContain('Summary cards need a completed scan');
+    expect(host.textContent).not.toContain('no scan yet');
+    expect(host.textContent).not.toContain('0 of 0 analyzers ready');
+  });
+
+  it('shows the empty-language message once', async () => {
+    const host = await render(detailFetchMock({ scans: [scanRow()] }, workspacePayload({ languages: [] })));
+    const text = host.textContent ?? '';
+    expect(text.split('No supported source languages found')).toHaveLength(2);
+  });
+});
+
+describe('WorkspaceDetailPage settings validation', () => {
+  async function openSettings(host: HTMLElement) {
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label^="Actions for"]')!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true, cancelable: true }));
+    });
+    await act(async () => {});
+    const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) => candidate.textContent === 'Workspace settings')!;
+    await act(async () => {
+      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      item.click();
+    });
+    await act(async () => {});
+    return host.querySelector<HTMLElement>('.settings-editor')!;
+  }
+
+  async function setInput(input: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  it('keeps empty and overlong names inline instead of saving a silent revert or truncation', async () => {
+    const host = await render(detailFetchMock({ scans: [scanRow()] }));
+    const form = await openSettings(host);
+    const input = form.querySelector<HTMLInputElement>('#workspace-settings-name')!;
+    const save = [...form.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.type === 'submit')!;
+    await setInput(input, '   ');
+    await act(async () => { save.click(); });
+    expect(form.querySelector('#workspace-settings-name-error')?.textContent).toBe('Enter a workspace name.');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(input);
+
+    await setInput(input, 'x'.repeat(81));
+    expect(form.querySelector('#workspace-settings-name-error')).toBeNull();
+    await act(async () => { save.click(); });
+    expect(form.querySelector('#workspace-settings-name-error')?.textContent).toBe('Keep the name to 80 characters or fewer.');
+    expect(form.textContent).toContain('81/80 characters');
+  });
+});

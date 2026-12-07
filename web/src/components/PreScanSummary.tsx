@@ -20,7 +20,7 @@ export function PreScanSummary({ profile, languages, analyzers, exclusionCount }
       {/* No eligible analyzers → no fraction: a 0/0 ring reads as a stuck
           spinner, not "nothing to run". */}
       {sourceMatches.length > 0 && <Ring value={ready.length} max={sourceMatches.length} size={44} stroke={5} tone={allReady ? 'var(--color-success)' : 'var(--sev-fill-medium)'} label={`${ready.length} of ${sourceMatches.length} analyzers ready`} />}
-      <p className="pre-scan-headline"><span className="sr-only">{ready.length} of {sourceMatches.length} analyzers ready</span><strong aria-hidden="true">Analyzers</strong></p>
+      <p className="pre-scan-headline">{sourceMatches.length > 0 && <span className="sr-only">{ready.length} of {sourceMatches.length} analyzers ready</span>}<strong aria-hidden={sourceMatches.length > 0 || undefined}>Analyzers</strong></p>
       <span className="pre-scan-chips">
         <span className="viz-card-chip" title="Scan profile"><Gauge className="h-3 w-3" aria-hidden="true" />{profile}</span>
         <span className="viz-card-chip" title="Active exclusion rules"><Filter className="h-3 w-3" aria-hidden="true" />{exclusionCount} exclusion{exclusionCount === 1 ? '' : 's'}</span>

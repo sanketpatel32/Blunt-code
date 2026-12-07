@@ -246,6 +246,32 @@ describe('WorkspacesPage risk chips (Loop W3)', () => {
   });
 });
 
+describe('WorkspacesPage remove-dialog focus', () => {
+  it('returns focus to the row actions trigger after Escape dismisses removal', async () => {
+    const host = await renderPage();
+    const row = [...host.querySelectorAll<HTMLElement>('.ws-table tbody tr')].find((candidate) => candidate.textContent?.includes('Alpha'))!;
+    const trigger = row.querySelector<HTMLButtonElement>('button[aria-label^="Actions for"]')!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true, cancelable: true }));
+    });
+    await act(async () => {});
+    const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) => candidate.textContent === 'Remove workspace…')!;
+    await act(async () => {
+      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      item.click();
+    });
+    await act(async () => {});
+    const dialog = host.querySelector('dialog');
+    expect(dialog?.textContent).toContain('Remove this workspace?');
+    await act(async () => {
+      dialog!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+    expect(host.querySelector('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+});
+
 describe('WorkspacesPage missing workspace folder (#62)', () => {
   it('badges a workspace whose folder is gone and disables its scan and file actions', async () => {
     const missing = workspace({ id: 'ws-gone', name: 'Gone', root_path: 'C:\\temp\\gone', root_missing: true, root_problem: 'missing' });

@@ -1,7 +1,7 @@
 import { act, StrictMode, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AddWorkspaceDialog, folderPathProblem, ConfirmationDialog, FindingPreviewDialog, SuppressFindingDialog, SUPPRESSION_REASON_MAX } from './dialogs';
+import { AddWorkspaceDialog, folderPathProblem, normalizeFolderPath, ConfirmationDialog, FindingPreviewDialog, SuppressFindingDialog, SUPPRESSION_REASON_MAX } from './dialogs';
 import type { Finding } from '../types';
 import type { Notice } from '../lib/notice';
 import { isShownModal } from '../testDialogPolyfill';
@@ -65,6 +65,14 @@ const suppressedFinding: Finding = { ...finding, fingerprint: FINGERPRINT };
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+async function typePath(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 }
 
 function suppressDialog(close: () => void, onSuppressed: (reason: string) => void = () => {}, notify: (n: Notice) => void = () => {}) {
@@ -384,5 +392,34 @@ describe('native modal behaviour', () => {
     expect(isShownModal(dialog)).toBe(true);
     await act(async () => { press(dialog.querySelector('button')!, 'Escape'); });
     expect(host.querySelector('dialog')).toBeNull();
+  });
+});
+
+
+describe('add-workspace picker state', () => {
+  it('keeps Cancel/Escape available while a slow folder picker is open', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).includes('/system/select-folder')) return new Promise<Response>(() => {});
+      return Promise.resolve(json({}));
+    }));
+    const host = await renderHarness((close) => <AddWorkspaceDialog onClose={close} onCreated={() => {}} notify={() => {}} />);
+    await openDialog(host);
+    const dialog = host.querySelector('dialog')!;
+    const browse = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Browse…')!;
+    await act(async () => { browse.click(); });
+    expect(browse.textContent).toBe('Browsing…');
+    const submit = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.type === 'submit')!;
+    expect(submit.textContent).toBe('Add workspace');
+    await typePath(dialog.querySelector<HTMLInputElement>('#add-workspace-path')!, 'C:\\Projects\\manual');
+    expect(submit.disabled).toBe(false); // a manual path stays usable even if the picker never returns
+    const cancel = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Cancel')!;
+    expect(cancel.disabled).toBe(false);
+    await act(async () => { press(dialog, 'Escape'); });
+    expect(host.querySelector('dialog')).toBeNull();
+  });
+
+  it('strips Windows Copy-as-path quotes before validating and submitting', () => {
+    expect(normalizeFolderPath('"C:\\Projects\\example"')).toBe('C:\\Projects\\example');
+    expect(folderPathProblem('"C:\\Projects\\example"')).toBe('');
   });
 });
