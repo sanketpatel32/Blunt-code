@@ -27,6 +27,7 @@ import (
 	"bluntcode/internal/events"
 	"bluntcode/internal/instance"
 	"bluntcode/internal/reports"
+	"bluntcode/internal/scans"
 	"bluntcode/internal/workspace"
 )
 
@@ -601,17 +602,19 @@ func TestEnsureWorkspaceReusesJunctionTarget(t *testing.T) {
 
 // --- Full command runs (isolated data directory, offline mode) --------------
 
-// isolateDataDir points LOCALAPPDATA at a fresh directory, seeds offline mode,
-// and returns the data dir path, so runScanCommand never touches the real user
-// data directory, contends for the real instance lock, or downloads tools.
+// isolateDataDir points the platform data directory at a fresh directory,
+// seeds offline mode, and returns the data dir path, so runScanCommand never
+// touches the real user data directory, contends for the real instance lock,
+// or downloads tools.
 func isolateDataDir(t *testing.T) config.Paths {
 	t.Helper()
-	if runtime.GOOS != "windows" {
-		t.Skip("openCore requires managed SonarQube (Windows-only)")
-	}
 	base := t.TempDir()
-	t.Setenv("LOCALAPPDATA", base)
-	paths, err := config.NewPaths(filepath.Join(base, "BluntCode"))
+	if runtime.GOOS == "windows" {
+		t.Setenv("LOCALAPPDATA", base)
+	} else {
+		t.Setenv("XDG_DATA_HOME", base)
+	}
+	paths, err := config.DefaultPaths()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,8 +683,12 @@ func TestRunScanCommandOfflineMissingToolsFailsHonestly(t *testing.T) {
 			succeeded++
 			continue
 		}
-		if !strings.Contains(run.Error, "offline mode is enabled") {
-			t.Fatalf("analyzer %s error = %q, want offline explanation", run.ID, run.Error)
+		if runtime.GOOS == "windows" {
+			if !strings.Contains(run.Error, "offline mode is enabled") {
+				t.Fatalf("analyzer %s error = %q, want offline explanation", run.ID, run.Error)
+			}
+		} else if run.Error != scans.NotInstalledDetail {
+			t.Fatalf("analyzer %s error = %q, want missing-platform-tool explanation", run.ID, run.Error)
 		}
 	}
 	if succeeded == 0 {
@@ -691,9 +698,13 @@ func TestRunScanCommandOfflineMissingToolsFailsHonestly(t *testing.T) {
 		t.Fatalf("severity.total %d != total_findings %d", result.Severity.Total, result.TotalFindings)
 	}
 
-	// Re-scanning the same workspace (uppercased path) must reuse it.
+	// Re-scanning the same workspace (uppercased path on Windows) must reuse it.
+	rescanPath := ws
+	if runtime.GOOS == "windows" {
+		rescanPath = strings.ToUpper(ws)
+	}
 	var out2, errOut2 bytes.Buffer
-	code = runScanCommand([]string{"--quiet", "--json", strings.ToUpper(ws)}, &out2, &errOut2)
+	code = runScanCommand([]string{"--quiet", "--json", rescanPath}, &out2, &errOut2)
 	if code != 3 {
 		t.Fatalf("second scan exit code = %d", code)
 	}
@@ -742,9 +753,6 @@ func TestRunScanCommandInvalidPathsAreClean(t *testing.T) {
 // with the data-directory lock held by another process-ish holder, the scan
 // exits 3 with the dedicated message.
 func TestRunScanCommandInstanceLockContended(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("named-mutex lock is Windows-only")
-	}
 	paths := isolateDataDir(t)
 	guard, err := instance.Acquire(paths.DataDir)
 	if err != nil {

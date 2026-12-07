@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,6 +117,7 @@ func TestDirectDiffScanCommandResolvesRepoConfig(t *testing.T) {
 		{"repo severity gate replaces diff default", "print('head')\n# BC_HIGH\n", nil, "fail_on: critical, max_findings: 50", 0, true},
 		{"cli max finding piece stays independent", "print('head')\n# BC_HIGH\n# BC_HIGH\n", []string{"--max-findings", "1"}, "fail_on: critical, max_findings: 50", 1, true},
 		{"explicit empty fail-on keeps legacy form and clears repo piece", "print('head')\n# BC_HIGH\n", []string{"--fail-on", ""}, "fail_on: high+, max_findings: 50", 0, true},
+		{"explicit empty fail-on only piece clears repo gate without reviving diff default", "print('head')\n# BC_HIGH\n", []string{"--fail-on", ""}, "fail_on: critical", 0, true},
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
@@ -158,18 +160,84 @@ func TestDirectDiffScanCommandRepoSchemaErrorExitsTwo(t *testing.T) {
 	}
 }
 
-func TestApplyScanRepoConfigMissingFilePreservesLegacyInputs(t *testing.T) {
+func TestApplyScanRepoConfigMissingFileResolvesWorkspaceAndOverrides(t *testing.T) {
 	root := t.TempDir()
+	out, err := applyScanRepoConfig(scanConfig{profile: analyzers.ProfileStandard}, root, analyzers.ProfileDeep, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.profile != analyzers.ProfileDeep {
+		t.Fatalf("workspace profile = %q, want deep without a repo config", out.profile)
+	}
+	out, err = applyScanRepoConfig(scanConfig{profile: analyzers.ProfileStandard}, root, "", &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.profile != analyzers.ProfileStandard {
+		t.Fatalf("empty workspace profile = %q, want legacy standard default", out.profile)
+	}
+
 	failOn, err := scans.ParseSeveritySpec("low")
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := scanConfig{profile: analyzers.ProfileDeep, gate: scans.GateConfig{FailOn: failOn, MaxFindings: 3}, baseline: `typed.sarif`, baselineSet: true}
-	out, err := applyScanRepoConfig(in, root, analyzers.ProfileQuick, &bytes.Buffer{})
+	explicit := scanConfig{profile: analyzers.ProfileQuick, profileSet: true, gate: scans.GateConfig{FailOn: failOn, MaxFindings: 3}, baseline: `typed.sarif`, baselineSet: true}
+	out, err = applyScanRepoConfig(explicit, root, analyzers.ProfileDeep, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.profile != in.profile || out.gate != in.gate || out.baseline != in.baseline || out.baselineSet != in.baselineSet {
-		t.Fatalf("missing repo config changed scan input: in=%+v out=%+v", in, out)
+	if out.profile != explicit.profile || out.gate != explicit.gate || out.baseline != explicit.baseline || out.baselineSet != explicit.baselineSet {
+		t.Fatalf("explicit scan inputs not preserved without repo config: in=%+v out=%+v", explicit, out)
+	}
+}
+
+func TestDirectDiffScanCommandUsesWorkspaceProfileWithoutRepoConfig(t *testing.T) {
+	cases := []struct {
+		name        string
+		extraArgs   []string
+		wantProfile string
+	}{
+		{"workspace default applies", nil, analyzers.ProfileDeep},
+		{"cli profile wins", []string{"--profile", "quick"}, analyzers.ProfileQuick},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			repo, baseSHA, headSHA := cliDiffRepo(t, "print('base')\n", "print('head')\n")
+			app, work := cliDiffCore(t, repo, &cliDiffAnalyzer{})
+			work.DefaultProfile = analyzers.ProfileDeep
+			work.SettingsJSON = "{}"
+			if _, err := app.db.UpdateWorkspace(context.Background(), work); err != nil {
+				t.Fatal(err)
+			}
+			useTestScanCore(t, app)
+			args := []string{repo, "--diff", baseSHA, "--head", headSHA, "--quiet"}
+			args = append(args, item.extraArgs...)
+			var stdout, stderr bytes.Buffer
+			code := runScanCommand(args, &stdout, &stderr)
+			if code != 0 {
+				t.Fatalf("exit=%d, want 0; stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			if want := "(" + item.wantProfile + " profile)"; !strings.Contains(stdout.String(), want) {
+				t.Fatalf("effective profile missing %s from output: %q", want, stdout.String())
+			}
+		})
+	}
+}
+
+func TestApplyScanRepoConfigSanitizesUnknownKeyWarning(t *testing.T) {
+	root := t.TempDir()
+	writeScanRepoConfig(t, root, "version: 1\n\"evil\\x1b[2J\\x07\\x9b[2J\\x85key\": true\n")
+	var warnings bytes.Buffer
+	if _, err := applyScanRepoConfig(scanConfig{}, root, "", &warnings); err != nil {
+		t.Fatal(err)
+	}
+	text := warnings.String()
+	for _, banned := range []string{"\x1b", "\x07", "\u009b", "\u0085"} {
+		if strings.Contains(text, banned) {
+			t.Fatalf("control character %q reached unknown-key warning: %q", banned, text)
+		}
+	}
+	if !strings.Contains(text, "evil [2J  [2J key") {
+		t.Fatalf("sanitized unknown key missing from warning: %q", text)
 	}
 }

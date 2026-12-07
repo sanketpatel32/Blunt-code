@@ -313,7 +313,7 @@ func runPreCommitHook(stdout, stderr io.Writer) int {
 func applyHookRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr io.Writer) (scanConfig, error) {
 	repoCfg, warnings, err := repoconfig.LoadRoot(root)
 	for _, key := range warnings {
-		fmt.Fprintf(stderr, "bluntcode hook: warning: ignoring unknown .bluntcode.yml key %s\n", key)
+		fmt.Fprintf(stderr, "bluntcode hook: warning: ignoring unknown .bluntcode.yml key %s\n", terminalSafe(key))
 	}
 	if err != nil {
 		return scanConfig{}, err

@@ -235,6 +235,26 @@ func revParse(ctx context.Context, repo, rev string) (string, error) {
 	return "", err
 }
 
+// WorktreeRoot returns the top-level directory of the working tree containing
+// repo. Git accepts any subdirectory as -C, so callers that need a root
+// boundary must compare this answer rather than the input path.
+func WorktreeRoot(ctx context.Context, repo string) (string, error) {
+	root, err := worktreeRoot(ctx, repo)
+	return root, redactDiagnostic(err)
+}
+
+func worktreeRoot(ctx context.Context, repo string) (string, error) {
+	out, err := runGitChecked(ctx, repo, 1<<20, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	root := strings.TrimSpace(string(out))
+	if root == "" {
+		return "", fmt.Errorf("git rev-parse --show-toplevel: empty result")
+	}
+	return root, nil
+}
+
 func unbornHEAD(ctx context.Context, repo string) bool {
 	branchOut, err := runGitChecked(ctx, repo, 1<<20, "symbolic-ref", "-q", "HEAD")
 	if err != nil {
@@ -246,20 +266,6 @@ func unbornHEAD(ctx context.Context, repo string) bool {
 	}
 	result, err := runGit(ctx, repo, 1<<20, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	return err == nil && result.ExitCode == 1
-}
-
-// WorktreeRoot resolves the repository worktree root containing start.
-func WorktreeRoot(ctx context.Context, start string) (string, error) {
-	root, err := worktreeRoot(ctx, start)
-	return root, redactDiagnostic(err)
-}
-
-func worktreeRoot(ctx context.Context, start string) (string, error) {
-	out, err := runGitChecked(ctx, start, 1<<20, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
-	}
-	return cleanGitOutputPath(start, strings.TrimSpace(string(out)))
 }
 
 // GitPath resolves one git path (for example hooks) exactly as

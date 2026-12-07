@@ -349,16 +349,10 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 func applyScanRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr io.Writer) (scanConfig, error) {
 	repoCfg, warnings, err := repoconfig.LoadRoot(root)
 	for _, key := range warnings {
-		fmt.Fprintf(stderr, "bluntcode scan: warning: ignoring unknown .bluntcode.yml key %s\n", key)
+		fmt.Fprintf(stderr, "bluntcode scan: warning: ignoring unknown .bluntcode.yml key %s\n", terminalSafe(key))
 	}
 	if err != nil {
 		return scanConfig{}, err
-	}
-	if repoCfg == nil {
-		// A missing config keeps the pre-D5 command behavior byte-for-byte:
-		// in particular the CLI's standard default does not suddenly become
-		// the workspace default merely because resolution machinery exists.
-		return cfg, nil
 	}
 	overrides := repoconfig.ScanOverrides{
 		Profile: cfg.profile, ProfileSet: cfg.profileSet,
@@ -817,7 +811,7 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 }
 
 func cliDiffGate(cfg scanConfig) scans.GateConfig {
-	if cfg.gate.Enabled() {
+	if cfg.gate.Enabled() || cfg.failOnSet {
 		return cfg.gate
 	}
 	return scans.DefaultDiffGateConfig()
@@ -1082,13 +1076,16 @@ func scanEventData(event events.Event) map[string]any {
 // is written to the terminal. Analyzer error summaries embed untrusted tool
 // output from the scanned workspace (for example `ruff exited 1: <stderr>`),
 // and raw ESC sequences, BEL, or embedded newlines could otherwise manipulate
-// the hosting terminal or forge additional log lines. The JSON output path is
-// unaffected: encoding/json always escapes control characters itself.
+// the hosting terminal or forge additional log lines. C1 controls
+// (U+0080-U+009F) are stripped too: U+009B is the single-byte CSI introducer
+// some UTF-8 terminals honor, so control sequences do not need an ESC byte.
+// The JSON output path is unaffected: encoding/json always escapes control
+// characters itself.
 func terminalSafe(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			r = ' '
 		}
 		b.WriteRune(r)

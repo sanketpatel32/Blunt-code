@@ -78,7 +78,7 @@ tested instead of the whole repository. By default the head is the current
 worktree, so local and pre-push CI can include uncommitted edits:
 
 ```powershell
-.luntcode.exe scan . --diff origin/main --fail-on high+
+.\bluntcode.exe scan . --diff origin/main --fail-on high+
 ```
 
 Pass `--head REF` to scan a committed head instead. `--head worktree` selects

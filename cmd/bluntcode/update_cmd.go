@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"time"
 
 	"bluntcode/internal/api"
 	"bluntcode/internal/selfupdate"
 )
+
+var updateCommandSupported = runtime.GOOS == "windows"
 
 func printUpdateHelp(w io.Writer) {
 	fmt.Fprintln(w, "Blunt Code update check")
@@ -49,6 +52,10 @@ func runUpdateCheck(args []string, stdout, stderr io.Writer) int {
 	jsonOut := flags.Bool("json", false, "output JSON")
 	if err := flags.Parse(args); err != nil {
 		return 2
+	}
+	if !updateCommandSupported {
+		fmt.Fprintln(stderr, "bluntcode update check: in-app updates are Windows-only")
+		return 1
 	}
 
 	res, err := api.CheckUpdateDirect(context.Background(), version)
@@ -90,6 +97,10 @@ func runUpdateApplyStaged(args []string, stderr io.Writer) int {
 	if *payload == "" || *installDir == "" {
 		fmt.Fprintln(stderr, "bluntcode update apply-staged: --payload and --install-dir are required")
 		return 2
+	}
+	if !updateCommandSupported {
+		fmt.Fprintln(stderr, "bluntcode update apply-staged: in-app updates are Windows-only")
+		return 1
 	}
 	var log io.Writer = stderr
 	if *logPath != "" {

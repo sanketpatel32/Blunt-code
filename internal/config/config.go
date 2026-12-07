@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
 
 const AppName = "BluntCode"
+const linuxAppName = "bluntcode"
 
 // DefaultMaxScansPerWorkspace is the default retention policy limit: keep at most
 // 20 terminal scans per workspace to prevent indefinite SQLite database growth.
@@ -37,15 +39,44 @@ type Paths struct {
 }
 
 func DefaultPaths() (Paths, error) {
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		var err error
-		base, err = os.UserCacheDir()
-		if err != nil {
-			return Paths{}, fmt.Errorf("resolve local application data directory: %w", err)
-		}
+	dataDir, err := DefaultDataDir()
+	if err != nil {
+		return Paths{}, err
 	}
-	return NewPaths(filepath.Join(base, AppName))
+	return NewPaths(dataDir)
+}
+
+func DefaultDataDir() (string, error) {
+	return DataDirFromEnv(os.Getenv)
+}
+
+func DataDirFromEnv(getenv func(string) string) (string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	return dataDirFromEnv(runtime.GOOS, getenv)
+}
+
+func dataDirFromEnv(goos string, getenv func(string) string) (string, error) {
+	if goos == "windows" {
+		base := getenv("LOCALAPPDATA")
+		if base == "" {
+			var err error
+			base, err = os.UserCacheDir()
+			if err != nil {
+				return "", fmt.Errorf("resolve local application data directory: %w", err)
+			}
+		}
+		return filepath.Join(base, AppName), nil
+	}
+	if base := getenv("XDG_DATA_HOME"); base != "" {
+		return filepath.Join(base, linuxAppName), nil
+	}
+	home := getenv("HOME")
+	if home == "" {
+		return "", fmt.Errorf("resolve user data directory: neither XDG_DATA_HOME nor HOME is set")
+	}
+	return filepath.Join(home, ".local", "share", linuxAppName), nil
 }
 
 func NewPaths(dataDir string) (Paths, error) {
