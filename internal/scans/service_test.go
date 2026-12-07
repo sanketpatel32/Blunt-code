@@ -866,6 +866,29 @@ func TestDoubleCancelIsIdempotentAndThenRejected(t *testing.T) {
 	t.Fatal("canceling a finished scan must return an error")
 }
 
+// TestCancelRejectsTerminalScanWithRegisteredCancel reproduces the completion
+// cleanup race directly: a terminal row is already durable while a cancel func
+// is still registered. Cancel must trust the durable state, not the soon-to-be
+// removed registry entry.
+func TestCancelRejectsTerminalScanWithRegisteredCancel(t *testing.T) {
+	fixture := newScanFixture(t, &scriptedAnalyzer{id: "fake"})
+	scan := fixture.startScan(t)
+	if final := fixture.waitForTerminal(t, scan.ID); final.State != "completed" {
+		t.Fatalf("scan state = %q, want completed", final.State)
+	}
+	if err := fixture.service.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.service.mu.Lock()
+	fixture.service.cancels[scan.ID] = func() {}
+	fixture.service.mu.Unlock()
+
+	if err := fixture.service.Cancel(context.Background(), scan.ID); err == nil {
+		t.Fatal("canceling a scan with a durable terminal state must fail even while its cancel is still registered")
+	}
+}
+
 // TestUnwritableReportDirWithFailedAnalyzersStaysFailed covers the state
 // precedence bug: when every analyzer failed and the report also cannot be
 // written, the scan must remain failed, not silently become

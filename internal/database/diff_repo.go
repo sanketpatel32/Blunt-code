@@ -41,6 +41,7 @@ type DiffScanResultInput struct {
 	ScanID          string
 	BaseScanID      string
 	HeadSHA         string
+	HeadSource      string
 	BaseSHA         string
 	DiffSource      string
 	DiffVerdict     string
@@ -154,7 +155,7 @@ func (d *DB) persistDiffResult(ctx context.Context, input DiffScanResultInput) e
 	if err = updateFindings(input.Base); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE scans SET base_scan_id=?,head_sha=?,base_sha=?,diff_source=?,diff_verdict=?,diff_summary_json=?,pr_meta_json=? WHERE id=? AND kind='diff'`, nullIfEmpty(input.BaseScanID), nullIfEmpty(input.HeadSHA), nullIfEmpty(input.BaseSHA), nullIfEmpty(input.DiffSource), nullIfEmpty(input.DiffVerdict), input.DiffSummaryJSON, prMetaJSON, input.ScanID); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE scans SET base_scan_id=?,head_sha=?,head_source=?,base_sha=?,diff_source=?,diff_verdict=?,diff_summary_json=?,pr_meta_json=? WHERE id=? AND kind='diff'`, nullIfEmpty(input.BaseScanID), nullIfEmpty(input.HeadSHA), nullIfEmpty(input.HeadSource), nullIfEmpty(input.BaseSHA), nullIfEmpty(input.DiffSource), nullIfEmpty(input.DiffVerdict), input.DiffSummaryJSON, prMetaJSON, input.ScanID); err != nil {
 		return err
 	}
 	return tx.Commit()

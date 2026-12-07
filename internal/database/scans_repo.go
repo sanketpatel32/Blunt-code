@@ -390,8 +390,15 @@ func (d *DB) RecentScans(ctx context.Context, filter RecentScansFilter) ([]Recen
 	for rows.Next() {
 		var item RecentScan
 		var started, finished sql.NullString
-		if err := rows.Scan(&item.ID, &item.WorkspaceID, &item.State, &item.Profile, &item.Kind, &started, &finished, &item.CandidateFileCount, &item.SelectedFileCount, &item.TotalFindings, &item.CriticalCount, &item.HighCount, &item.MediumCount, &item.LowCount, &item.InfoCount, &item.BaseScanID, &item.DiffKey, &item.ErrorSummary, &item.SnapshotJSON, &item.WorkspaceName); err != nil {
+		var prMetaJSON string
+		if err := rows.Scan(&item.ID, &item.WorkspaceID, &item.State, &item.Profile, &item.Kind, &started, &finished, &item.CandidateFileCount, &item.SelectedFileCount, &item.TotalFindings, &item.CriticalCount, &item.HighCount, &item.MediumCount, &item.LowCount, &item.InfoCount, &item.BaseScanID, &item.DiffKey, &item.ErrorSummary, &item.SnapshotJSON, &item.HeadSHA, &item.HeadSource, &item.BaseSHA, &item.DiffSource, &item.DiffVerdict, &item.DiffSummaryJSON, &prMetaJSON, &item.WorkspaceName); err != nil {
 			return nil, 0, err
+		}
+		if prMetaJSON != "" && prMetaJSON != "{}" {
+			var meta core.PRScanMeta
+			if json.Unmarshal([]byte(prMetaJSON), &meta) == nil {
+				item.PRMeta = &meta
+			}
 		}
 		item.StartedAt, _ = parseNullableTime(started)
 		item.FinishedAt, _ = parseNullableTime(finished)
@@ -851,7 +858,7 @@ func (d *DB) completeScan(ctx context.Context, scanID, state, reportPath string)
 	// Suppressed findings stay stored, but they must not feed the scan record's
 	// totals or severity counts. The workspace join resolves the scan's
 	// workspace so the NOT EXISTS probe needs no extra bind parameter.
-	rows, err := tx.QueryContext(ctx, `SELECT findings.severity, COUNT(*) FROM findings JOIN scans ON scans.id=findings.scan_id WHERE findings.scan_id=? AND NOT EXISTS (SELECT 1 FROM suppressed_findings suppressed WHERE suppressed.workspace_id=scans.workspace_id AND suppressed.fingerprint=findings.fingerprint) GROUP BY severity`, scanID)
+	rows, err := tx.QueryContext(ctx, `SELECT findings.severity, COUNT(*) FROM findings JOIN scans ON scans.id=findings.scan_id WHERE findings.scan_id=? AND NOT EXISTS (SELECT 1 FROM suppressed_findings suppressed WHERE suppressed.workspace_id=scans.workspace_id AND ((scans.kind='full' AND suppressed.fingerprint=findings.fingerprint) OR (scans.kind IN ('diff','diff_base') AND findings.diff_class='existing' AND suppressed.fingerprint=findings.matched_base_fingerprint))) GROUP BY severity`, scanID)
 	if err == nil {
 		for rows.Next() {
 			var severity string
@@ -889,7 +896,7 @@ func (d *DB) RecountWorkspaceScans(ctx context.Context, workspaceID string) erro
 	}
 	defer func() { _ = tx.Rollback() }()
 	count := func(severity string) string {
-		return `(SELECT COUNT(*) FROM findings f WHERE f.scan_id=scans.id AND f.severity='` + severity + `' AND NOT EXISTS (SELECT 1 FROM suppressed_findings s WHERE s.workspace_id=scans.workspace_id AND s.fingerprint=f.fingerprint))`
+		return `(SELECT COUNT(*) FROM findings f WHERE f.scan_id=scans.id AND f.severity='` + severity + `' AND NOT EXISTS (SELECT 1 FROM suppressed_findings s WHERE s.workspace_id=scans.workspace_id AND ((scans.kind='full' AND s.fingerprint=f.fingerprint) OR (scans.kind IN ('diff','diff_base') AND COALESCE(f.diff_class,'')='existing' AND s.fingerprint=f.matched_base_fingerprint))))`
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE scans SET critical_count=`+count("critical")+`,high_count=`+count("high")+`,medium_count=`+count("medium")+`,low_count=`+count("low")+`,info_count=`+count("info")+` WHERE workspace_id=? AND kind IN ('full','diff','diff_base') AND finished_at IS NOT NULL`, workspaceID)
 	if err == nil {
@@ -901,8 +908,29 @@ func (d *DB) RecountWorkspaceScans(ctx context.Context, workspaceID string) erro
 	return tx.Commit()
 }
 
+// FindingsForReport returns every row a scan report/export describes. Diff
+// scans store Fixed and NotEvaluated rows on their paired base scan; those
+// rows are read through the public head scan ID. Matched base-side Existing
+// rows are bookkeeping duplicates and stay out.
+func (d *DB) FindingsForReport(ctx context.Context, scan core.Scan) ([]analyzers.Finding, error) {
+	findings, err := d.Findings(ctx, scan.ID)
+	if err != nil || scan.Kind != core.ScanKindDiff || scan.BaseScanID == "" {
+		return findings, err
+	}
+	base, err := d.Findings(ctx, scan.BaseScanID)
+	if err != nil {
+		return nil, err
+	}
+	for _, finding := range base {
+		if finding.DiffClass == "fixed" || finding.DiffClass == "not_evaluated" {
+			findings = append(findings, finding)
+		}
+	}
+	return findings, nil
+}
+
 func (d *DB) Findings(ctx context.Context, scanID string) ([]analyzers.Finding, error) {
-	rows, err := d.SQL.QueryContext(ctx, `SELECT id,analyzer_id,COALESCE(rule_id,''),fingerprint,severity,category,COALESCE(title,''),message,COALESCE(relative_path,''),COALESCE(start_line,0),COALESCE(start_column,0),COALESCE(end_line,0),COALESCE(end_column,0),COALESCE(remediation,''),COALESCE(documentation_url,''),COALESCE(raw_severity,''),metadata_json FROM findings WHERE scan_id=? ORDER BY relative_path,start_line`, scanID)
+	rows, err := d.SQL.QueryContext(ctx, `SELECT id,analyzer_id,COALESCE(rule_id,''),fingerprint,severity,category,COALESCE(title,''),message,COALESCE(relative_path,''),COALESCE(start_line,0),COALESCE(start_column,0),COALESCE(end_line,0),COALESCE(end_column,0),COALESCE(remediation,''),COALESCE(documentation_url,''),COALESCE(raw_severity,''),metadata_json,COALESCE(diff_class,''),COALESCE(matched_base_fingerprint,'') FROM findings WHERE scan_id=? ORDER BY relative_path,start_line`, scanID)
 	if err != nil {
 		return nil, err
 	}
@@ -911,7 +939,7 @@ func (d *DB) Findings(ctx context.Context, scanID string) ([]analyzers.Finding, 
 	for rows.Next() {
 		var f analyzers.Finding
 		var severity, category, metadata string
-		if err := rows.Scan(&f.ID, &f.AnalyzerID, &f.RuleID, &f.Fingerprint, &severity, &category, &f.Title, &f.Message, &f.RelativePath, &f.StartLine, &f.StartColumn, &f.EndLine, &f.EndColumn, &f.Remediation, &f.DocumentationURL, &f.RawSeverity, &metadata); err != nil {
+		if err := rows.Scan(&f.ID, &f.AnalyzerID, &f.RuleID, &f.Fingerprint, &severity, &category, &f.Title, &f.Message, &f.RelativePath, &f.StartLine, &f.StartColumn, &f.EndLine, &f.EndColumn, &f.Remediation, &f.DocumentationURL, &f.RawSeverity, &metadata, &f.DiffClass, &f.MatchedBaseFingerprint); err != nil {
 			return nil, err
 		}
 		f.Severity = analyzers.Severity(severity)

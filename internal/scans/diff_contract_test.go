@@ -88,6 +88,46 @@ func TestDiffScanMergeBasePinsHEADAndKeepsWorktreeBytes(t *testing.T) {
 	}
 }
 
+func TestDiffScanMergeBaseWorktreePreviewKeepsWorktreeSource(t *testing.T) {
+	repo, baseSHA, headSHA := newDiffRepo(t, "print('base')\n", "print('head')\n", false)
+	if err := os.WriteFile(filepath.Join(repo, "main.py"), []byte("print('head')\n# BC_MEDIUM\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newScanFixtureWithRoot(t, repo, &diffContentAnalyzer{})
+	scan, err := fixture.service.StartDiff(context.Background(), fixture.work, DiffRequest{Repo: repo, Base: baseSHA, Head: gitx.SourceWorktree, UseMergeBase: true, DiffKey: "worktree-preview-provenance", Untrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := fixture.waitForTerminal(t, scan.ID)
+	if final.State != "completed" {
+		t.Fatalf("worktree provenance diff state=%q error=%q", final.State, final.ErrorSummary)
+	}
+	stored, err := fixture.db.Scan(context.Background(), scan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.HeadSHA != headSHA || stored.HeadSource != gitx.SourceWorktree {
+		t.Fatalf("worktree provenance head_sha=%q head_source=%q, want pinned HEAD %q with source worktree", stored.HeadSHA, stored.HeadSource, headSHA)
+	}
+	findings, err := fixture.db.Findings(context.Background(), scan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 1 {
+		t.Fatalf("worktree provenance findings=%d, want the dirty worktree finding", len(findings))
+	}
+	if err := os.WriteFile(filepath.Join(repo, "main.py"), []byte("live preview mutation\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, _, err := LoadDiffPreviewSource(context.Background(), stored, findings[0], false, repo, 1<<20, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "live preview mutation") || strings.Contains(string(data), "BC_MEDIUM") {
+		t.Fatalf("worktree preview used pinned HEAD instead of the worktree source: %q", data)
+	}
+}
+
 func TestDiffScanMergeBaseNoCommonAncestorFails(t *testing.T) {
 	repo, baseSHA, _ := newDiffRepo(t, "print('base')\n", "print('head')\n", false)
 	runDiffGit(t, repo, "checkout", "--orphan", "unrelated")
