@@ -159,8 +159,13 @@ func runPRList(args []string, stdout, stderr io.Writer) int {
 // writePRTable renders forge-supplied text through terminalSafe: titles,
 // authors and branch names are untrusted input from the PR host.
 func writePRTable(w io.Writer, list prscan.PRList) {
+	defer writePROmitted(w, list.Omitted)
 	if len(list.Items) == 0 {
-		fmt.Fprintf(w, "No open pull requests in %s.\n", terminalSafe(list.Repository))
+		if list.Omitted > 0 {
+			fmt.Fprintf(w, "No readable open pull requests in %s.\n", terminalSafe(list.Repository))
+		} else {
+			fmt.Fprintf(w, "No open pull requests in %s.\n", terminalSafe(list.Repository))
+		}
 		return
 	}
 	rows := make([][]string, 0, len(list.Items))
@@ -176,6 +181,17 @@ func writePRTable(w io.Writer, list prscan.PRList) {
 		rows = append(rows, []string{"#" + strconv.Itoa(pr.Number), title, terminalSafe(pr.Author), formatTime(pr.UpdatedAt), branches})
 	}
 	writeTable(w, []string{"PR", "TITLE", "AUTHOR", "UPDATED", "BRANCHES"}, rows)
+}
+
+// writePROmitted reports open PRs the forge returned but that could not be
+// read (for example from a deleted fork); they are not filtered or listed.
+func writePROmitted(w io.Writer, omitted int) {
+	switch {
+	case omitted == 1:
+		fmt.Fprintln(w, "1 pull request omitted (unavailable: deleted fork or unreadable metadata).")
+	case omitted > 1:
+		fmt.Fprintf(w, "%d pull requests omitted (unavailable: deleted fork or unreadable metadata).\n", omitted)
+	}
 }
 
 func parsePRScanFlags(args []string, errOut io.Writer) (scanConfig, error) {

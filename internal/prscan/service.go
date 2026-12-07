@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -153,12 +154,18 @@ type ListedPR struct {
 type PRList struct {
 	Repository string     `json:"repository"`
 	Items      []ListedPR `json:"items"`
+	// Omitted counts open PRs the forge returned but that could not be read
+	// (for example a deleted-fork source). They are left out of Items and,
+	// since their metadata is unusable, are not matched against filters.
+	Omitted int `json:"omitted"`
 }
 
 // ListOpen lists the open pull requests of the workspace's origin repository.
 // "mine" keeps PRs the credential's user authored; "review" keeps PRs that
 // request the user's review. Both fail with forge.ErrNoIdentity when the
-// credential exposes no user (anonymous access, Bitbucket access tokens).
+// credential exposes no user (anonymous access, Bitbucket access tokens) or
+// no immutable account ID: matching on user-settable names would let anyone
+// make their PR appear under another user's filter.
 func (s *Service) ListOpen(ctx context.Context, work core.Workspace, filter string) (PRList, error) {
 	if filter != "" && filter != FilterMine && filter != FilterReview {
 		return PRList{}, fmt.Errorf("%w: filter must be mine or review", ErrInvalidInput)
@@ -182,24 +189,27 @@ func (s *Service) ListOpen(ctx context.Context, work core.Workspace, filter stri
 	if err != nil {
 		return PRList{}, forgeError(err, credential)
 	}
-	prs, err := client.ListOpenPRs(ctx, repo)
+	prs, omitted, err := client.ListOpenPRs(ctx, repo)
 	if err != nil {
 		return PRList{}, forgeError(err, credential)
 	}
-	user := ""
+	userID := ""
 	if filter != "" {
 		identity, err := client.Identity(ctx)
 		if err != nil {
 			return PRList{}, forgeError(err, credential)
 		}
-		user = identity.Username
+		if identity.ID == "" {
+			return PRList{}, &sentinelError{message: "the credential's identity has no account ID to match pull requests against", sentinel: forge.ErrNoIdentity}
+		}
+		userID = identity.ID
 	}
-	list := PRList{Repository: string(repo.Host) + "/" + repo.Owner + "/" + repo.Repo, Items: []ListedPR{}}
+	list := PRList{Repository: string(repo.Host) + "/" + repo.Owner + "/" + repo.Repo, Items: []ListedPR{}, Omitted: omitted}
 	for _, pr := range prs {
-		if filter == FilterMine && !strings.EqualFold(pr.Author, user) {
+		if filter == FilterMine && pr.AuthorID != userID {
 			continue
 		}
-		if filter == FilterReview && !containsFold(pr.RequestedReviewers, user) {
+		if filter == FilterReview && !slices.Contains(pr.RequestedReviewerIDs, userID) {
 			continue
 		}
 		reviewers := pr.RequestedReviewers
@@ -213,15 +223,6 @@ func (s *Service) ListOpen(ctx context.Context, work core.Workspace, filter stri
 		})
 	}
 	return list, nil
-}
-
-func containsFold(values []string, want string) bool {
-	for _, value := range values {
-		if strings.EqualFold(value, want) {
-			return true
-		}
-	}
-	return false
 }
 
 // forgeError scrubs credential material while keeping the forge sentinel

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -145,6 +146,30 @@ func TestPRListViaApp(t *testing.T) {
 			t.Fatalf("unfiltered list sent query %q", fake.listQuery)
 		}
 	})
+	t.Run("omitted count", func(t *testing.T) {
+		withOmitted := strings.Replace(reply, `"items":[`, `"omitted":2,"items":[`, 1)
+		pointProxyAt(t, newProxyFakeServer(t, &proxyFake{listReply: withOmitted}))
+		var stdout, stderr bytes.Buffer
+		if code := runPR([]string{"list", t.TempDir()}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+		}
+		if out := stdout.String(); !strings.Contains(out, "#7") || !strings.Contains(out, "2 pull requests omitted (unavailable") {
+			t.Fatalf("table = %q, want #7 and the omitted count", out)
+		}
+		pointProxyAt(t, newProxyFakeServer(t, &proxyFake{listReply: `{"repository":"github.com/acme/app","items":[],"omitted":1}`}))
+		stdout.Reset()
+		if code := runPR([]string{"list", t.TempDir()}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+		}
+		if out := stdout.String(); !strings.Contains(out, "No readable open pull requests") || !strings.Contains(out, "1 pull request omitted (unavailable") {
+			t.Fatalf("empty table = %q, want readable-empty line and omitted count", out)
+		}
+		pointProxyAt(t, newProxyFakeServer(t, &proxyFake{listReply: withOmitted}))
+		stdout.Reset()
+		if code := runPR([]string{"list", "--json", t.TempDir()}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), `"omitted": 2`) && !strings.Contains(stdout.String(), `"omitted":2`) {
+			t.Fatalf("exit=%d json = %s, want omitted 2", code, stdout.String())
+		}
+	})
 	t.Run("empty", func(t *testing.T) {
 		pointProxyAt(t, newProxyFakeServer(t, &proxyFake{listReply: `{"repository":"github.com/acme/app","items":[]}`}))
 		var stdout, stderr bytes.Buffer
@@ -169,6 +194,39 @@ func TestPRListViaApp(t *testing.T) {
 		if !strings.Contains(stderr.String(), tc.want) || stdout.Len() != 0 {
 			t.Fatalf("status %d: stderr=%q stdout=%q", tc.status, stderr.String(), stdout.String())
 		}
+	}
+}
+
+// TestTerminalSafeStripsInvisibleFormatting pins the spoofing defence: bidi
+// overrides/isolates, directional marks, zero-width characters and line
+// separators from forge or analyzer text never reach the terminal, while
+// visible non-ASCII text survives.
+func TestTerminalSafeStripsInvisibleFormatting(t *testing.T) {
+	invisible := []rune{0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069, 0x200E, 0x200F, 0x061C, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x2028, 0x2029, 0xE0041}
+	probe := "Fix \u202Eeman\u202C bob\u2066x\u2069\u200B\u2028\uFEFF"
+	reply := `{"repository":"github.com/acme/app","items":[{"number":7,"title":` + strconv.Quote(probe) + `,"author":"ali\u202ece","url":"https://github.com/acme/app/pull/7","updated_at":"2026-12-05T10:00:00Z","base_branch":"main","head_branch":"fix\u2067","head_sha":"` + strings.Repeat("a", 40) + `","from_fork":false,"requested_reviewers":[]}]}`
+	pointProxyAt(t, newProxyFakeServer(t, &proxyFake{listReply: reply}))
+	var stdout, stderr bytes.Buffer
+	if code := runPR([]string{"list", t.TempDir()}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+	}
+	var top bytes.Buffer
+	writeTopFindings(&top, []analyzers.Finding{{RuleID: "r\u202E1", Severity: analyzers.SeverityHigh, RelativePath: "src/\u202Egnp.exe\u200B\u0085/日本語 ☕.py", StartLine: 3}}, 1)
+	for name, out := range map[string]string{"pr list": stdout.String(), "top findings": top.String()} {
+		for _, r := range invisible {
+			if strings.ContainsRune(out, r) {
+				t.Fatalf("%s output contains U+%04X: %q", name, r, out)
+			}
+		}
+		if strings.ContainsRune(out, 0x85) {
+			t.Fatalf("%s output contains C1 NEL: %q", name, out)
+		}
+	}
+	if !strings.Contains(stdout.String(), "Fix eman bob") || !strings.Contains(stdout.String(), "alice") {
+		t.Fatalf("pr list lost visible text: %q", stdout.String())
+	}
+	if !strings.Contains(top.String(), "src/gnp.exe /日本語 ☕.py:3") {
+		t.Fatalf("top findings lost visible non-ASCII text: %q", top.String())
 	}
 }
 

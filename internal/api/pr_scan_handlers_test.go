@@ -64,7 +64,8 @@ func TestListPullRequestsMapsOutcomes(t *testing.T) {
 		want  int
 		code  string
 	}{
-		{"ok", "?filter=review", nil, 200, `"repository":"github.com/acme/app"`},
+		{"ok", "?filter=review", nil, 200, `"repository":"github.com/acme/app","items":[{"number":7`},
+		{"omitted count", "", nil, 200, `"omitted":1}`},
 		{"bad filter", "?filter=all", nil, 400, "INVALID_FILTER"},
 		{"offline", "", prscan.ErrOffline, 409, `"OFFLINE"`},
 		{"no identity", "?filter=mine", &forge.Error{Err: forge.ErrNoIdentity}, 422, "IDENTITY_UNAVAILABLE"},
@@ -73,7 +74,7 @@ func TestListPullRequestsMapsOutcomes(t *testing.T) {
 		{"forge down", "", errors.New("boom"), 502, "FORGE_REQUEST_FAILED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakePRLister{list: prscan.PRList{Repository: "github.com/acme/app", Items: []prscan.ListedPR{{Number: 7}}}, err: tc.err}
+			fake := &fakePRLister{list: prscan.PRList{Repository: "github.com/acme/app", Items: []prscan.ListedPR{{Number: 7}}, Omitted: 1}, err: tc.err}
 			s.prScans = fake
 			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/workspaces/"+work.ID+"/pull-requests"+tc.query, nil)
 			res := httptest.NewRecorder()

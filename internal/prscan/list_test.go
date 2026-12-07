@@ -15,15 +15,16 @@ import (
 type listForge struct {
 	forge.Forge
 	prs         []forge.PR
+	omitted     int
 	listErr     error
 	identity    forge.Identity
 	identityErr error
 	listCalls   int
 }
 
-func (f *listForge) ListOpenPRs(context.Context, forge.RepoRef) ([]forge.PR, error) {
+func (f *listForge) ListOpenPRs(context.Context, forge.RepoRef) ([]forge.PR, int, error) {
 	f.listCalls++
-	return f.prs, f.listErr
+	return f.prs, f.omitted, f.listErr
 }
 func (f *listForge) Identity(context.Context) (forge.Identity, error) {
 	return f.identity, f.identityErr
@@ -45,15 +46,19 @@ func listService(resolver CredentialResolver, ff *listForge) *Service {
 func TestListOpenFiltersByIdentity(t *testing.T) {
 	ff := &listForge{
 		prs: []forge.PR{
-			{Number: 1, Author: "Alice", RequestedReviewers: []string{"bob"}},
-			{Number: 2, Author: "bob", RequestedReviewers: []string{"ALICE"}},
-			{Number: 3, Author: "carol"},
+			{Number: 1, Author: "Alice", AuthorID: "acct-alice", RequestedReviewers: []string{"bob"}, RequestedReviewerIDs: []string{"acct-bob"}},
+			{Number: 2, Author: "bob", AuthorID: "acct-bob", RequestedReviewers: []string{"ALICE"}, RequestedReviewerIDs: []string{"acct-alice"}},
+			{Number: 3, Author: "carol", AuthorID: "acct-carol"},
+			// Spoofs: names copy alice's, IDs do not. Neither may match.
+			{Number: 4, Author: "alice", AuthorID: "acct-mallory"},
+			{Number: 5, Author: "mallory", AuthorID: "acct-mallory", RequestedReviewers: []string{"alice"}, RequestedReviewerIDs: []string{"acct-mallory"}},
 		},
-		identity: forge.Identity{Username: "alice"},
+		omitted:  2,
+		identity: forge.Identity{Username: "alice", ID: "acct-alice"},
 	}
 	svc := listService(fakeResolver{host: forge.HostGitHub}, ff)
 	work := core.Workspace{RootPath: t.TempDir()}
-	for filter, want := range map[string][]int{"": {1, 2, 3}, FilterMine: {1}, FilterReview: {2}} {
+	for filter, want := range map[string][]int{"": {1, 2, 3, 4, 5}, FilterMine: {1}, FilterReview: {2}} {
 		list, err := svc.ListOpen(context.Background(), work, filter)
 		if err != nil {
 			t.Fatalf("filter %q: %v", filter, err)
@@ -65,8 +70,32 @@ func TestListOpenFiltersByIdentity(t *testing.T) {
 		if fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Fatalf("filter %q = %v, want %v", filter, got, want)
 		}
-		if list.Repository != "github.com/acme/app" {
-			t.Fatalf("repository = %q", list.Repository)
+		if list.Repository != "github.com/acme/app" || list.Omitted != 2 {
+			t.Fatalf("repository = %q omitted = %d", list.Repository, list.Omitted)
+		}
+	}
+}
+
+// TestListOpenIdentityMatchIgnoresNames: a PR whose author is the user but
+// whose display name differs still matches, and an identity with no account
+// ID refuses the filter rather than falling back to spoofable names.
+func TestListOpenIdentityMatchIgnoresNames(t *testing.T) {
+	work := core.Workspace{RootPath: t.TempDir()}
+	ff := &listForge{
+		prs:      []forge.PR{{Number: 9, Author: "Renamed Alice", AuthorID: "{alice-uuid}", RequestedReviewerIDs: []string{"{alice-uuid}"}}},
+		identity: forge.Identity{Username: "alice", ID: "{alice-uuid}"},
+	}
+	svc := listService(fakeResolver{host: forge.HostGitHub}, ff)
+	for _, filter := range []string{FilterMine, FilterReview} {
+		list, err := svc.ListOpen(context.Background(), work, filter)
+		if err != nil || len(list.Items) != 1 || list.Items[0].Number != 9 {
+			t.Fatalf("filter %q = %+v (%v), want #9 matched by account ID", filter, list.Items, err)
+		}
+	}
+	ff.identity = forge.Identity{Username: "alice"}
+	for _, filter := range []string{FilterMine, FilterReview} {
+		if _, err := svc.ListOpen(context.Background(), work, filter); !errors.Is(err, forge.ErrNoIdentity) {
+			t.Fatalf("filter %q without account ID: err = %v, want ErrNoIdentity", filter, err)
 		}
 	}
 }

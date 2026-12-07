@@ -87,7 +87,7 @@ bluntcode llm | llms                                      # cat this file to std
 - Repository access validation is separate from optional user identity; access tokens can be valid without identity.
 
 ### Pull requests (`bluntcode pr`)
-- `bluntcode pr list [path]` lists open PRs of the workspace's `origin` (github.com or bitbucket.org). `--mine`/`--review` need a credential with a user identity; otherwise exit 3.
+- `bluntcode pr list [path]` lists open PRs of the workspace's `origin` (github.com or bitbucket.org). `--mine`/`--review` match by account ID and need a credential with a user identity; otherwise exit 3. Open PRs that cannot be read (for example from a deleted fork) are left out and counted as "N pull requests omitted" (`omitted` in `--json`).
 - `bluntcode pr scan <number|url> [path]` fetches the PR into Blunt Code's own git store (the user's repo gains no refs), scans the changes untrusted against the merge-base, and exits like `scan`: 0 pass, 1 Introduced findings tripped the gate (verdict `block`), 2 usage, 3 failure/incomplete/offline, 4 cancelled.
 - The gate comes from `--fail-on`, else the PR base commit's `.bluntcode.yml`, else high+. `pentest` is refused. Offline mode refuses both commands. Both go through the app's API when it is open.
 
