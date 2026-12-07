@@ -258,28 +258,33 @@ describe('FilesPage save', () => {
     fetchMock.mockClear();
     const { host, seen } = await renderWithNotify();
     expect(saveButton(host).disabled).toBe(true); // nothing changed yet — Save stays disabled
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Add path pattern'))!.click(); await flush(); }); // a draft marks the selection dirty
-    expect(saveButton(host).disabled).toBe(false);
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Add path pattern'))!.click(); await flush(); });
+    expect(saveButton(host).disabled).toBe(true); // an empty draft is explained, not silently dropped
+    expect(host.textContent).toContain('Enter a path pattern or remove this row');
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Remove path pattern"]')!.click(); await flush(); });
+    expect(saveButton(host).disabled).toBe(false); // the edit cycle still marks the working copy dirty
     await act(async () => { saveButton(host).click(); await flush(); await flush(); });
     const puts = putBodies();
     expect(puts).toHaveLength(2);
     expect(puts[0]!.url).toContain('/rules');
-    expect(puts[0]!.body).toEqual({ rules: [] }); // bare arrays used to earn a 400 INVALID_JSON here; the empty draft never leaves the client
+    expect(puts[0]!.body).toEqual({ rules: [] }); // bare arrays used to earn a 400 INVALID_JSON here
     expect(puts[1]!.url).toContain('/path-overrides');
     expect(puts[1]!.body).toEqual({ overrides: [] });
     expect(seen.at(-1)).toMatchObject({ kind: 'info' });
     expect(saveButton(host).disabled).toBe(true); // success clears the dirty flag
   });
 
-  it('saves checkbox overrides and drops unfinished empty-pattern rule drafts', async () => {
+  it('saves checkbox overrides once an unfinished empty-pattern row is removed', async () => {
     fetchMock.mockClear();
     const { host } = await renderWithNotify();
     await act(async () => { toggle(host, 'Expand src')!.click(); await flush(); });
     await act(async () => { host.querySelector<HTMLInputElement>('[aria-label="Include src"]')!.click(); await flush(); });
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Add path pattern'))!.click(); await flush(); });
+    expect(saveButton(host).disabled).toBe(true);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Remove path pattern"]')!.click(); await flush(); });
     await act(async () => { saveButton(host).click(); await flush(); await flush(); });
     const puts = putBodies();
-    expect(puts[0]!.body).toEqual({ rules: [] }); // the untouched draft never leaves the client
+    expect(puts[0]!.body).toEqual({ rules: [] });
     expect(puts[1]!.body).toEqual({ overrides: [{ relative_path: 'src', mode: 'exclude' }] });
   });
 });
@@ -372,15 +377,13 @@ describe('FilesPage language filter', () => {
     expect(visiblePaths(host)).toEqual(['Include src', 'Include src/app.tsx']);
   });
 
-  it('caps the row stagger so wide folders do not trail in late', async () => {
+  it('mounts wide folders without per-row enter animations', async () => {
     enqueueChild('src', { items: Array.from({ length: 30 }, (_, i) => ({ path: `src/f${i}.py`, name: `f${i}.py`, type: 'file', included: true })) });
     const host = await render();
     await act(async () => { toggle(host, 'Expand src')!.click(); await flush(); });
-    // The last DOM row is the top-level docs sibling, so assert on the ceiling:
-    // 30 children must cap at 10 × 20ms, not trail to 29 × 20ms.
-    const delays = [...host.querySelectorAll<HTMLElement>('li.tree-item')].map((li) => Number.parseInt(li.style.animationDelay, 10));
-    expect(delays).toHaveLength(32);
-    expect(Math.max(...delays)).toBe(200);
+    const rows = [...host.querySelectorAll<HTMLElement>('li.tree-item')];
+    expect(rows).toHaveLength(32);
+    expect(rows.every((row) => row.style.animationDelay === '')).toBe(true);
   });
 
   it('labels the summary count as saved path choices, distinct from the bulk bar’s shown-included count', async () => {
@@ -390,6 +393,74 @@ describe('FilesPage language filter', () => {
     await act(async () => { toggle(host, 'Include docs')!.click(); await flush(); }); // exclude docs
     await act(async () => { toggle(host, 'Include docs')!.click(); await flush(); }); // back to include — one include override
     expect(host.querySelector('.tree-summary-bar')!.textContent).toContain('1 saved path choice');
+  });
+});
+
+
+describe('FilesPage treeview accessibility', () => {
+  function item(host: HTMLElement, name: string) {
+    return [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((row) => row.getAttribute('aria-label') === name)!;
+  }
+
+  it('uses tree roles, roving tabindex, and arrow-key expansion/movement', async () => {
+    enqueueChild('src', { items: [{ path: 'src/main.py', name: 'main.py', type: 'file', included: true }] });
+    const host = await render();
+    expect(host.querySelector('ul[role="tree"]')).not.toBeNull();
+    const src = item(host, 'src');
+    expect(src.getAttribute('aria-level')).toBe('1');
+    expect(src.getAttribute('aria-expanded')).toBe('false');
+    expect(src.getAttribute('aria-checked')).toBe('true');
+    expect(src.tabIndex).toBe(0);
+    expect(item(host, 'docs').tabIndex).toBe(-1);
+    await act(async () => { src.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })); await flush(); });
+    expect(item(host, 'src').getAttribute('aria-expanded')).toBe('true');
+    await act(async () => { item(host, 'src').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(item(host, 'main.py'));
+    expect(item(host, 'src').tabIndex).toBe(-1);
+    expect(item(host, 'main.py').tabIndex).toBe(0);
+    await act(async () => { item(host, 'main.py').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(item(host, 'src'));
+    await act(async () => { item(host, 'src').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })); });
+    expect(item(host, 'src').getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelectorAll('[role="group"]')).toHaveLength(0);
+  });
+
+  it('activates inclusion from the focused treeitem without tabbing through every checkbox', async () => {
+    const host = await render();
+    expect(host.querySelectorAll('[role="treeitem"][tabindex="0"]')).toHaveLength(1);
+    expect(host.querySelectorAll('.tree-row input[type="checkbox"][tabindex="-1"]')).toHaveLength(2);
+    const src = item(host, 'src');
+    await act(async () => { src.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); await flush(); });
+    expect(item(host, 'src').getAttribute('aria-checked')).toBe('false');
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Include src"]')!.checked).toBe(false);
+  });
+});
+
+describe('FilesPage rule validation', () => {
+  it('explains malformed glob syntax and keeps it from being saved', async () => {
+    fetchMock.mockClear();
+    const host = await render();
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Add path pattern'))!.click(); await flush(); });
+    const pattern = host.querySelector<HTMLInputElement>('input[aria-label="Path pattern"]')!;
+    await type(pattern, 'src/[broken');
+    expect(host.textContent).toContain('Close the character class with ]');
+    expect(pattern.getAttribute('aria-invalid')).toBe('true');
+    const save = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Save selection'))!;
+    expect(save.disabled).toBe(true);
+    expect(host.textContent).toContain('1 invalid pattern');
+  });
+
+  it('flags duplicate patterns instead of sending the same decision twice', async () => {
+    const host = await render();
+    const add = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Add path pattern'))!;
+    await act(async () => { add().click(); await flush(); });
+    await act(async () => { add().click(); await flush(); });
+    const inputs = [...host.querySelectorAll<HTMLInputElement>('input[aria-label="Path pattern"]')];
+    await type(inputs[0]!, '**/generated/**');
+    await type(inputs[1]!, '**/generated/**');
+    expect(host.textContent).toContain('This pattern is already listed');
+    expect(inputs[1]!.getAttribute('aria-invalid')).toBe('true');
+    expect(host.textContent).toContain('2 invalid patterns');
   });
 });
 

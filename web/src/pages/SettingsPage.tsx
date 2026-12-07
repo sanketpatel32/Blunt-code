@@ -23,6 +23,22 @@ const DATA_FOLDERS = [
 
 type DataFolder = (typeof DATA_FOLDERS)[number];
 
+/** Local remediation must stay on this machine. The backend enforces the same
+ *  boundary; validating here keeps a typo from looking like a saved setting. */
+function localEndpointError(value: string, required: boolean): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return required ? 'Enter the loopback endpoint before enabling local AI.' : undefined;
+  let url: URL;
+  try { url = new URL(trimmed); } catch { return 'Enter a full URL, for example http://127.0.0.1:11434/v1/chat/completions.'; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'Use an http:// or https:// URL.';
+  const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const loopbackIp = host === '::1' || /^127(?:\.\d{1,3}){3}$/.test(host);
+  const loopbackName = host === 'localhost' || host.endsWith('.localhost');
+  if (!loopbackIp && !loopbackName) return 'Local AI only accepts loopback hosts: 127.x.x.x, ::1, or localhost.';
+  return undefined;
+}
+
+
 export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
   const { t, locale, setLocale } = useT();
   const meta = useLoad(api.meta, []);
@@ -42,6 +58,7 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
   const [cloudAIModel, setCloudAIModel] = useState('');
   const [cloudAIKey, setCloudAIKey] = useState('');
   const [cloudKeyBusy, setCloudKeyBusy] = useState(false);
+  const localEndpointProblem = localEndpointError(localAIEndpoint, localAIEnabled);
 
   useEffect(() => {
     if (!settings.data) return;
@@ -146,14 +163,15 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
   return (
     <div className="page">
       <PageHeader
-        title="Settings"
+        title={t('settings.title')}
       />
       {/* A failed GET must not pass hardcoded defaults off as the stored config. */}
       {settings.error && <ErrorPanel error={settings.error} retry={settings.reload} />}
       {meta.error && <ErrorPanel error={meta.error} retry={meta.reload} />}
       <div className="settings-list">
         <section>
-          <h2><SlidersHorizontal className="settings-h2-icon" aria-hidden="true" />General</h2>
+          <h2><SlidersHorizontal className="settings-h2-icon" aria-hidden="true" />{t('settings.general')}</h2>
+          {saving && <p className="settings-saving" role="status"><span className="spinner" aria-hidden="true" />{t('settings.saving')}</p>}
           <div className="setting">
             <div>
               <h3>Open browser automatically</h3>
@@ -207,23 +225,26 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
               <h3>{t('common.language')}</h3>
               <p>Interface language. Analyzer output stays in the language the tool reports.</p>
             </div>
-            <fieldset className="setting-control segmented" aria-label={t('common.language')}>
-              {LOCALES.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={locale === option.value}
-                  onClick={() => setLocale(option.value as never)}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </fieldset>
+            <div className="setting-control">
+              <fieldset className="segmented" aria-label={t('common.language')}>
+                {LOCALES.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={locale === option.value}
+                    onClick={() => setLocale(option.value as never)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </fieldset>
+              <p className="muted translation-note">{t('settings.translationScope')}</p>
+            </div>
           </div>
         </section>
 
         <section>
-          <h2><ScanSearch className="settings-h2-icon" aria-hidden="true" />Analysis</h2>
+          <h2><ScanSearch className="settings-h2-icon" aria-hidden="true" />{t('settings.analysis')}</h2>
           <Setting
             label="Default scan profile"
             description="Workspace scans use the saved profile unless you choose another profile."
@@ -239,18 +260,21 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
         <IntegrationSettings notify={notify} />
 
         <section>
-          <h2><ShieldCheck className="settings-h2-icon" aria-hidden="true" />Privacy</h2>
+          <h2><ShieldCheck className="settings-h2-icon" aria-hidden="true" />{t('settings.privacy')}</h2>
           <div className="setting local-ai-setting">
             <div>
               <h3>Local AI remediation</h3>
               <p>Off by default. When enabled and explicitly requested on one finding, Blunt Code sends only the rule, title, and a redacted excerpt of up to 20 lines before and after the finding to this loopback OpenAI-compatible endpoint. Secret findings are never sent; responses are read-only.</p>
             </div>
             {settings.data ? (
-              <form className="local-ai-form" onSubmit={(event) => { event.preventDefault(); void save({ local_ai_enabled: localAIEnabled, local_ai_endpoint: localAIEndpoint.trim(), local_ai_model: localAIModel.trim() }); }}>
+              <form className="local-ai-form" aria-busy={saving || undefined} onSubmit={(event) => { event.preventDefault(); if (!localEndpointProblem) void save({ local_ai_enabled: localAIEnabled, local_ai_endpoint: localAIEndpoint.trim(), local_ai_model: localAIModel.trim() }); }}>
                 <label>
                   <span>Loopback endpoint</span>
-                  <input type="url" value={localAIEndpoint} onChange={(event) => setLocalAIEndpoint(event.target.value)} placeholder="http://127.0.0.1:11434/v1/chat/completions" disabled={saving} />
+                  <input type="url" value={localAIEndpoint} onChange={(event) => setLocalAIEndpoint(event.target.value)} placeholder="http://127.0.0.1:11434/v1/chat/completions" disabled={saving} aria-invalid={Boolean(localEndpointProblem)} aria-describedby="local-ai-endpoint-help" />
                 </label>
+                <p id="local-ai-endpoint-help" className={localEndpointProblem ? 'field-error' : 'muted'} role={localEndpointProblem ? 'alert' : undefined}>
+                  {localEndpointProblem ?? 'Loopback only: 127.x.x.x, ::1, or localhost. Example: http://127.0.0.1:11434/v1/chat/completions'}
+                </p>
                 <label>
                   <span>Model</span>
                   <input type="text" value={localAIModel} onChange={(event) => setLocalAIModel(event.target.value)} placeholder="local-model" disabled={saving} />
@@ -259,7 +283,7 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
                   <input type="checkbox" checked={localAIEnabled} onChange={(event) => setLocalAIEnabled(event.target.checked)} disabled={saving} />
                   <span>Enable local AI requests</span>
                 </label>
-                <Button type="submit" variant="outline" size="sm" disabled={saving}>{saving ? 'Saving...' : 'Save local AI settings'}</Button>
+                <Button type="submit" variant="outline" size="sm" disabled={saving || Boolean(localEndpointProblem)}>{saving ? 'Saving…' : 'Save local AI settings'}</Button>
               </form>
             ) : (
               <span className="muted" role="status">{settings.loading ? 'Loading…' : 'Unavailable'}</span>
@@ -271,7 +295,7 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
               <p>Off by default. Before anything is sent, Blunt Code shows the exact redacted provider payload and its SHA256 values. You must explicitly confirm that preview for each finding; secret findings are never sent, offline mode refuses all cloud requests, and the response is read-only. The key is stored only in the encrypted Windows vault and never in settings.</p>
             </div>
             {settings.data ? (
-              <form className="local-ai-form" onSubmit={(event) => { event.preventDefault(); void saveCloudAI(); }}>
+              <form className="local-ai-form" aria-busy={saving || cloudKeyBusy || undefined} onSubmit={(event) => { event.preventDefault(); void saveCloudAI(); }}>
                 <label htmlFor="cloud-ai-provider"><span>Provider</span></label>
                 <select id="cloud-ai-provider" value={cloudAIProvider} onChange={(event) => setCloudAIProvider(event.target.value)} disabled={saving || cloudKeyBusy}>
                   <option value="openai-compatible">OpenAI-compatible</option>
@@ -289,7 +313,7 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
                   <label htmlFor="cloud-ai-enable"><span>Enable cloud AI after payload confirmation</span></label>
                 </div>
                 <div className="cloud-ai-actions">
-                  <Button type="submit" variant="outline" size="sm" disabled={saving || cloudKeyBusy}>{saving ? 'Saving...' : 'Save cloud AI settings'}</Button>
+                  <Button type="submit" variant="outline" size="sm" disabled={saving || cloudKeyBusy}>{saving ? 'Saving…' : 'Save cloud AI settings'}</Button>
                   {settings.data.cloud_ai_key_configured && <Button type="button" variant="ghost" size="sm" disabled={saving || cloudKeyBusy} onClick={() => void removeCloudAIKey()}>{cloudKeyBusy ? 'Removing key…' : 'Remove key'}</Button>}
                 </div>
               </form>
@@ -312,7 +336,7 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
             name it — a settings row that only reports a value is not worth its
             own heading. */}
         <section>
-          <h2><FolderOpen className="settings-h2-icon" aria-hidden="true" />Data folders</h2>
+          <h2><FolderOpen className="settings-h2-icon" aria-hidden="true" />{t('settings.dataFolders')}</h2>
           <div className="data-folders">
             <div>
               <h3>Open local folders</h3>
@@ -337,7 +361,7 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
         </section>
 
         <section>
-          <h2><HardDrive className="settings-h2-icon" aria-hidden="true" />Storage & Cleanup</h2>
+          <h2><HardDrive className="settings-h2-icon" aria-hidden="true" />{t('settings.storageCleanup')}</h2>
           <div className="setting">
             <div>
               <h3>Clean caches and compact database</h3>
@@ -350,7 +374,7 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
         </section>
 
         <section>
-          <h2><Power className="settings-h2-icon" aria-hidden="true" />Server</h2>
+          <h2><Power className="settings-h2-icon" aria-hidden="true" />{t('settings.server')}</h2>
           <div className="setting danger-setting">
             <div>
               <h3>Stop local server</h3>

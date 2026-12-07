@@ -118,7 +118,7 @@ describe('SearchPage', () => {
     // Three identical rows collapse into one group header…
     const group = host.querySelector('.search-group-row');
     expect(group).toBeInstanceOf(HTMLElement);
-    expect(group!.getAttribute('aria-label')).toContain('3 occurrences');
+    expect(group!.querySelector('.search-quicklook')!.getAttribute('aria-label')).toContain('3 occurrences');
     // …whose title comes from the message clause, not the echoed rule id — the
     // id renders once (neutral rule tag), never the "aws-access-token:
     // aws-access-token: …" double.
@@ -371,7 +371,7 @@ describe('SearchPage', () => {
     expect(legacy.querySelector('.severity-pill')?.textContent).toBe('critical'); // no wrong page-local counts
   });
 
-  it('opens the quick-look drawer from a result row with the keyboard', async () => {
+  it('opens the quick-look drawer from an explicit titled button, not a disguised table row', async () => {
     const host = await renderPage(searchMock([
       ['/api/v1/findings/search', {
         items: [hit('f1', 'scan-9', 'critical', 'py-eval')],
@@ -379,11 +379,72 @@ describe('SearchPage', () => {
       }],
     ]));
     const row = host.querySelector('tbody tr') as HTMLTableRowElement;
-    expect(row.tabIndex).toBe(0);
-    expect(row.getAttribute('aria-label')).toContain('app/run.py');
-    await act(async () => {
-      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
+    expect(row.tabIndex).toBe(-1);
+    expect(row.getAttribute('aria-label')).toBeNull();
+    const quickLook = row.querySelector<HTMLButtonElement>('.search-quicklook')!;
+    expect(quickLook.textContent).toContain('issue in app/run.py');
+    expect(quickLook.getAttribute('aria-label')).toContain('app/run.py');
+    await act(async () => { quickLook.click(); });
     expect(document.body.textContent).toContain('Diagnostic message'); // drawer is portaled to the body
   });
+
+  it('keeps the completed result page visible and labels it while a refinement is pending', async () => {
+    vi.useFakeTimers();
+    let resolveRefinement!: (response: Response) => void;
+    const fetchMock = vi.fn((input: string) => {
+      const url = new URL(String(input), 'http://x');
+      if (url.pathname === '/api/v1/findings/search' && url.searchParams.get('q') === 'critical') {
+        return new Promise<Response>((resolve) => { resolveRefinement = resolve; });
+      }
+      if (url.pathname === '/api/v1/findings/search') {
+        return Promise.resolve(json({ items: [hit('old', 'scan-9', 'high', 'py-eval')], total: 1, page: 1, page_size: 25, has_next: false }));
+      }
+      return Promise.resolve(json({ items: [], total: 0, page: 1, page_size: 25, has_next: false }));
+    });
+    const host = await renderPage(fetchMock);
+    expect(host.textContent).toContain('py-eval issue in app/run.py');
+    const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      nativeSetter.call(input, 'critical');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { vi.advanceTimersByTime(250); await Promise.resolve(); });
+    expect(host.textContent).toContain('py-eval issue in app/run.py');
+    expect(host.textContent).toContain('Refreshing results…');
+    expect(host.querySelector('.search-main')!.getAttribute('aria-busy')).toBe('true');
+    await act(async () => {
+      resolveRefinement(json({ items: [{ ...hit('new', 'scan-8', 'critical', 'critical-rule'), message: 'critical-rule verified in app/run.py' }], total: 1, page: 1, page_size: 25, has_next: false }));
+      await Promise.resolve(); await Promise.resolve();
+    });
+    expect(host.textContent).toContain('critical-rule verified in app/run.py');
+    expect(host.textContent).not.toContain('py-eval issue in app/run.py');
+    expect(host.textContent).not.toContain('Refreshing results…');
+  });
+
+  it('opens mobile filters as a focus-owned modal dialog and closes with Escape', async () => {
+    const host = await renderPage(searchMock([]));
+    const trigger = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Filters'))!;
+    trigger.focus();
+    await act(async () => { trigger.click(); await Promise.resolve(); });
+    const dialog = host.querySelector<HTMLDialogElement>('dialog.filter-drawer')!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.getAttribute('aria-labelledby')).toBe('search-filter-drawer-title');
+    expect(document.activeElement?.textContent).toBe('Close');
+    await act(async () => { dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await Promise.resolve(); });
+    expect(host.querySelector('dialog.filter-drawer')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('keeps the final visible results column pinned', async () => {
+    const host = await renderPage(searchMock([]));
+    const toggles = [...host.querySelectorAll<HTMLInputElement>('.search-column-toggle input[type="checkbox"]')];
+    expect(toggles).toHaveLength(4);
+    for (const input of toggles.slice(0, 3)) await act(async () => { input.click(); });
+    const checked = toggles.filter((input) => input.checked);
+    expect(checked).toHaveLength(1);
+    expect(checked[0]!.disabled).toBe(true);
+    expect(host.textContent).toContain('At least one column stays visible.');
+  });
+
 });

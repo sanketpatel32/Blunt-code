@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { FileCode, FileJson, FileText, FileBraces, Braces, Palette, Database, Container, Settings2, ScrollText, Code2, FileSpreadsheet, Search, Plus, X, RotateCcw, Save, FolderCog } from 'lucide-react';
 import { api } from '../api';
 import type { PathOverride, TreeNode } from '../types';
@@ -206,6 +206,7 @@ export function FilesPage({ id, go, notify }: { id: string; go?: (r: Route) => v
   const langDistinct = langEntries.length;
   /** Save/Reset need a workspace and a tree behind them; a failed load leaves nothing to save. */
   const selectionReady = !workspace.loading && !workspace.error && !loadingTree && !treeError;
+  const invalidRuleCount = rules.rules.filter((rule) => ruleDraftError(rules.rules, rule)).length;
 
   return (
     <div className="page workspace-page">
@@ -217,11 +218,11 @@ export function FilesPage({ id, go, notify }: { id: string; go?: (r: Route) => v
           meta={workspace.data?.root_path ? <span className="workspace-root"><PathCopy path={workspace.data.root_path} /></span> : undefined}
           actions={
             <div className="files-toolbar flex items-center gap-2">
-              {dirty && <span role="status" className="text-xs text-[var(--color-ink-faint)]">Unsaved changes</span>}
+              {dirty && <span role="status" className="text-xs text-[var(--color-ink-faint)]">{invalidRuleCount ? `${invalidRuleCount} invalid ${invalidRuleCount === 1 ? "pattern" : "patterns"}` : "Unsaved changes"}</span>}
               <Button variant="ghost" size="sm" disabled={!selectionReady} onClick={() => { void loadSavedSelection().then(() => notify({ kind: 'info', text: 'Restored the saved selection.' })).catch((e) => notify({ kind: 'error', text: message(e) })); }} className="gap-1.5 text-xs">
                 <RotateCcw size={14} aria-hidden />Reset
               </Button>
-              <Button variant="default" size="sm" disabled={!selectionReady || !dirty} onClick={save} className="gap-1.5 text-xs">
+              <Button variant="default" size="sm" disabled={!selectionReady || !dirty || invalidRuleCount > 0} onClick={save} className="gap-1.5 text-xs">
                 <Save size={14} aria-hidden />Save selection
               </Button>
             </div>
@@ -254,6 +255,41 @@ interface TreeState {
   ancestors: Set<string>;
   toggle: (node: TreeNode) => void;
   retry: (node: TreeNode) => void;
+  activePath: string;
+  activate: (path: string) => void;
+  keyDown: (event: ReactKeyboardEvent, node: TreeNode, parentPath?: string) => void;
+}
+
+type TreeVisibility = Pick<TreeState, 'children' | 'expanded' | 'needle' | 'langFilter' | 'matches' | 'ancestors'>;
+
+function isTreeNodeOpen(node: TreeNode, state: TreeVisibility): boolean {
+  return node.type === 'directory' && (state.expanded.has(node.path) || (state.needle !== '' && state.ancestors.has(node.path)));
+}
+
+function visibleLevelNodes(nodes: TreeNode[], state: TreeVisibility): TreeNode[] {
+  let out = nodes;
+  if (state.needle) out = out.filter((node) => state.matches.has(node.path) || state.ancestors.has(node.path));
+  if (state.langFilter) out = out.filter((node) => languageVisible(node, state.langFilter, state.children));
+  return out;
+}
+
+interface VisibleTreeNode { node: TreeNode; parentPath?: string; depth: number }
+
+/** Depth-first order exactly as rendered; arrow keys move through this list. */
+function flattenVisibleTree(nodes: TreeNode[], state: TreeVisibility): VisibleTreeNode[] {
+  const out: VisibleTreeNode[] = [];
+  const walk = (level: TreeNode[], parentPath: string | undefined, depth: number) => {
+    for (const node of visibleLevelNodes(level, state)) {
+      out.push({ node, parentPath, depth });
+      if (isTreeNodeOpen(node, state)) walk(state.children[node.path] ?? [], node.path, depth + 1);
+    }
+  };
+  walk(nodes, undefined, 1);
+  return out;
+}
+
+function treeItemId(path: string) {
+  return `tree-item-${encodeURIComponent(path)}`;
 }
 
 function FileTree({ nodes, query, lang, workspaceId, overrides, onOverrides, collapseSignal = 0, onLoadedMeta, hasScans = false }: { nodes: TreeNode[]; query: string; lang?: string; workspaceId: string; overrides: PathOverride[]; onOverrides: (items: PathOverride[]) => void; collapseSignal?: number; onLoadedMeta?: (meta: { paths: number; langs: Record<string, number> }) => void; hasScans?: boolean }) {
@@ -261,6 +297,7 @@ function FileTree({ nodes, query, lang, workspaceId, overrides, onOverrides, col
   const [children, setChildren] = useState<Record<string, TreeNode[]>>({});
   const [loading, setLoading] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState<Set<string>>(new Set());
+  const [focusedPath, setFocusedPath] = useState('');
   const needle = query.trim().toLowerCase();
   const langFilter = (lang ?? '').trim().toLowerCase();
   // Collapse all folds every open folder on demand without unmounting (so
@@ -305,7 +342,70 @@ function FileTree({ nodes, query, lang, workspaceId, overrides, onOverrides, col
     if (langFilter) return nodes.some((node) => languageVisible(node, langFilter, children));
     return nodes.length > 0;
   }, [needle, nodes, matches, ancestors, langFilter, children]);
-  const state: TreeState = { overrides, onOverrides, children, expanded, loading, failed, needle, langFilter, matches, ancestors, toggle, retry };
+  const visibility: TreeVisibility = { children, expanded, needle, langFilter, matches, ancestors };
+  const visibleRows = useMemo(() => flattenVisibleTree(nodes, visibility), [nodes, children, expanded, needle, langFilter, matches, ancestors]);
+  // Roving tabindex: exactly one rendered treeitem is a Tab stop. If the active
+  // row disappears behind a filter/collapse, the first visible row takes over.
+  const activePath = visibleRows.some((row) => row.node.path === focusedPath) ? focusedPath : (visibleRows[0]?.node.path ?? '');
+  const activate = useCallback((path: string) => {
+    setFocusedPath(path);
+    document.getElementById(treeItemId(path))?.focus();
+  }, []);
+  const keyDown = (event: ReactKeyboardEvent, node: TreeNode, parentPath?: string) => {
+    const keys = ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End', 'Enter', ' '];
+    if (!keys.includes(event.key)) return;
+    // Nested treeitems bubble through their ancestors; only the innermost row interprets the key.
+    event.stopPropagation();
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const index = visibleRows.findIndex((row) => row.node.path === node.path);
+    const open = isTreeNodeOpen(node, visibility);
+    const moveTo = (path: string) => {
+      event.preventDefault();
+      activate(path);
+    };
+    switch (event.key) {
+      case 'ArrowDown':
+        if (index >= 0 && index < visibleRows.length - 1) moveTo(visibleRows[index + 1]!.node.path);
+        return;
+      case 'ArrowUp':
+        if (index > 0) moveTo(visibleRows[index - 1]!.node.path);
+        return;
+      case 'Home':
+        if (visibleRows[0]) moveTo(visibleRows[0].node.path);
+        return;
+      case 'End':
+        if (visibleRows.length) moveTo(visibleRows[visibleRows.length - 1]!.node.path);
+        return;
+      case 'ArrowRight':
+        if (node.type !== 'directory') return; // leave native scrolling alone at the boundary
+        event.preventDefault();
+        if (!open) toggle(node);
+        else {
+          const firstChild = visibleRows.find((row) => row.parentPath === node.path);
+          if (firstChild) activate(firstChild.node.path);
+        }
+        return;
+      case 'ArrowLeft':
+        if (node.type === 'directory' && open) {
+          event.preventDefault();
+          toggle(node);
+        } else if (parentPath) {
+          event.preventDefault();
+          activate(parentPath);
+        }
+        return;
+      case 'Enter':
+      case ' ':
+        // Native child controls (the expander and checkbox) keep their own
+        // activation. The row-level keys are for the roving treeitem itself.
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        if (event.key === 'Enter' && node.type === 'directory') toggle(node);
+        else toggleNode(node, overrides, onOverrides);
+        return;
+    }
+  };
+  const state: TreeState = { overrides, onOverrides, children, expanded, loading, failed, needle, langFilter, matches, ancestors, activePath, toggle, retry, activate, keyDown };
   /** Loaded rows across every fetched folder; the honest size of what search covers. Also feeds the language rail. */
   const loaded = useMemo(() => {
     const langs: Record<string, number> = {};
@@ -358,18 +458,26 @@ function FileTree({ nodes, query, lang, workspaceId, overrides, onOverrides, col
   </>;
 }
 
-function TreeLevel({ nodes, state, root = false }: { nodes: TreeNode[]; state: TreeState; root?: boolean }) {
-  const visible = useMemo(() => {
-    let out = nodes;
-    if (state.needle) out = out.filter((node) => state.matches.has(node.path) || state.ancestors.has(node.path));
-    if (state.langFilter) out = out.filter((node) => languageVisible(node, state.langFilter, state.children));
-    return out;
-  }, [nodes, state]);
-  return <ul className="file-tree" aria-label={root ? 'Workspace file tree' : undefined}>{visible.map((node, index) => {
-    const open = state.expanded.has(node.path) || (state.needle !== '' && state.ancestors.has(node.path));
+function TreeLevel({ nodes, state, root = false, parentPath, depth = 1 }: { nodes: TreeNode[]; state: TreeState; root?: boolean; parentPath?: string; depth?: number }) {
+  const visible = visibleLevelNodes(nodes, state);
+  return <ul className={root ? 'file-tree' : 'file-tree tree-children'} role={root ? 'tree' : 'group'} aria-label={root ? 'Workspace file tree' : undefined}>{visible.map((node) => {
+    const open = isTreeNodeOpen(node, state);
     const nodeLang = node.type === 'file' ? resolveLanguage(node) : '';
-    // Stagger is capped so a 30-child folder doesn't hold its tail invisible for ~0.6s on every expand.
-    return <li key={node.path} className="tree-item" style={{ animationDelay: `${Math.min(index, 10) * 20}ms` }}><div className="tree-row"><button type="button" className="tree-toggle" aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`} disabled={node.type !== 'directory'} onClick={() => state.toggle(node)}>{state.loading.has(node.path) ? <span className="spinner" aria-hidden="true" /> : node.type === 'directory' ? (open ? '−' : '+') : '·'}</button><input type="checkbox" checked={nodeIncluded(node, state.overrides)} ref={(input) => { if (input) input.indeterminate = isPartial(node, state); }} onChange={() => toggleNode(node, state.overrides, state.onOverrides)} aria-label={`Include ${node.path}`} /><span className="flex items-center gap-1.5 min-w-0"><span aria-hidden="true">{nodeLang ? languageIcon(nodeLang) : null}</span><span className="tree-name"><HighlightedName name={node.name} needle={state.needle} />{nodeLang && <small className="tree-lang-badge">{LANG_LABELS[nodeLang] ?? nodeLang}</small>}</span>{state.needle && !node.name.toLowerCase().includes(state.needle) && <PathMatchHint path={node.path} needle={state.needle} />}</span>{node.excluded_reason && <small className="tree-excluded">Excluded: {excludedLabel(node.excluded_reason)}</small>}{state.failed.has(node.path) && <span className="tree-load-error">Could not load<button type="button" className="text-button" onClick={() => state.retry(node)}>Retry</button></span>}</div>{open && <div className="tree-children"><TreeLevel nodes={state.children[node.path] ?? []} state={state} /></div>}</li>;
+    const included = nodeIncluded(node, state.overrides);
+    const partial = isPartial(node, state);
+    return <li
+      key={node.path}
+      id={treeItemId(node.path)}
+      className="tree-item"
+      role="treeitem"
+      aria-label={node.name}
+      aria-checked={partial ? 'mixed' : included}
+      aria-expanded={node.type === 'directory' ? open : undefined}
+      aria-level={depth}
+      tabIndex={state.activePath === node.path ? 0 : -1}
+      onClick={(event) => { event.stopPropagation(); state.activate(node.path); }}
+      onKeyDown={(event) => state.keyDown(event, node, parentPath)}
+    ><div className="tree-row"><button type="button" tabIndex={-1} className="tree-toggle" aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`} aria-expanded={node.type === 'directory' ? open : undefined} disabled={node.type !== 'directory'} onClick={() => state.toggle(node)}>{state.loading.has(node.path) ? <span className="spinner" aria-hidden="true" /> : node.type === 'directory' ? (open ? '−' : '+') : '·'}</button><input type="checkbox" tabIndex={-1} checked={included} ref={(input) => { if (input) input.indeterminate = partial; }} onChange={() => toggleNode(node, state.overrides, state.onOverrides)} aria-label={`Include ${node.path}`} /><span className="flex items-center gap-1.5 min-w-0"><span aria-hidden="true">{nodeLang ? languageIcon(nodeLang) : null}</span><span className="tree-name"><HighlightedName name={node.name} needle={state.needle} />{nodeLang && <small className="tree-lang-badge">{LANG_LABELS[nodeLang] ?? nodeLang}</small>}</span>{state.needle && !node.name.toLowerCase().includes(state.needle) && <PathMatchHint path={node.path} needle={state.needle} />}</span>{node.excluded_reason && <small className="tree-excluded">Excluded: {excludedLabel(node.excluded_reason)}</small>}{state.failed.has(node.path) && <span className="tree-load-error">Could not load<button type="button" tabIndex={-1} className="text-button" onClick={() => state.retry(node)}>Retry</button></span>}</div>{open && <TreeLevel nodes={state.children[node.path] ?? []} state={state} parentPath={node.path} depth={depth + 1} />}</li>;
   })}</ul>;
 }
 
@@ -460,9 +568,45 @@ function BulkBar({ targets, selected, overrides, onOverrides, filtered }: { targ
   </div>;
 }
 
+/** Client-side validation for the subset the backend either rejects or treats
+ *  as a silent non-match. The important silent case is an unterminated glob
+ *  character class: filepath.Match returns an error, discovery ignores that
+ *  error, and the rule simply never matches. */
+function rulePatternError(pattern: string): string | undefined {
+  const value = pattern.trim();
+  if (!value) return 'Enter a path pattern or remove this row.';
+  if (value.length > 512) return 'Patterns are limited to 512 characters.';
+  if (/^[a-zA-Z]:/.test(value)) return 'Use a workspace-relative pattern, not a drive path.';
+  if (value.split(/[\/]+/).some((part) => part === '..')) return 'Patterns cannot contain directory traversal (..).';
+  for (let i = 0; i < value.length; i += 1) {
+    if (value[i].charCodeAt(0) === 92) { i += 1; continue; }
+    if (value[i] !== '[') continue;
+    let end = i + 1;
+    if (value[end] === '^' || value[end] === '!') end += 1;
+    if (value[end] === ']') end += 1;
+    while (end < value.length && value[end] !== ']') {
+      if (value[end].charCodeAt(0) === 92) end += 1;
+      end += 1;
+    }
+    if (end >= value.length) return 'Close the character class with ] — otherwise this pattern never matches.';
+    i = end;
+  }
+  return undefined;
+}
+
+function duplicateRuleError(rules: RuleDraft[], rule: RuleDraft): string | undefined {
+  const pattern = rule.pattern.trim();
+  if (!pattern) return undefined;
+  return rules.some((other) => other.uid !== rule.uid && other.pattern.trim() === pattern) ? 'This pattern is already listed. Keep one include/exclude decision for it.' : undefined;
+}
+
+function ruleDraftError(rules: RuleDraft[], rule: RuleDraft): string | undefined {
+  return rulePatternError(rule.pattern) ?? duplicateRuleError(rules, rule);
+}
+
 function RuleEditor({ rules, setRules }: { rules: RuleDraft[]; setRules: (next: RuleDraft[]) => void }) {
   function edit(uid: number, patch: Partial<RuleDraft>) { setRules(rules.map((rule) => rule.uid === uid ? { ...rule, ...patch } : rule)); }
-  return <aside className="rule-editor"><header className="rule-editor-head"><div><h2>Include / exclude paths</h2></div></header><p className="muted rule-editor-desc">Path patterns apply to new files too. Include or exclude paths beyond the defaults.</p>{rules.length === 0 ? <div className="rule-empty-illustration"><FolderCog size={40} className="rule-empty-icon" aria-hidden /><p className="muted">No path patterns yet. Add one to include or exclude paths beyond the defaults.</p></div> : <div className="rule-list">{rules.map((rule) => <div className="rule" key={rule.uid}><div className="segmented" role="group" aria-label="Include or exclude"><button type="button" className={`segmented-btn${rule.rule_type === 'include' ? ' active' : ''}`} aria-pressed={rule.rule_type === 'include'} onClick={() => edit(rule.uid, { rule_type: 'include' })}>Include</button><button type="button" className={`segmented-btn${rule.rule_type === 'exclude' ? ' active' : ''}`} aria-pressed={rule.rule_type === 'exclude'} onClick={() => edit(rule.uid, { rule_type: 'exclude' })}>Exclude</button></div><input className="rule-pattern" value={rule.pattern} onChange={(event) => edit(rule.uid, { pattern: event.target.value })} placeholder="**/generated/**" aria-label="Path pattern" /><button type="button" className="icon-button rule-remove" onClick={() => setRules(rules.filter((item) => item.uid !== rule.uid))} aria-label="Remove path pattern"><X size={14} /></button></div>)}</div>}<button type="button" className="rule-add" onClick={() => setRules([...rules, { uid: nextRuleUid(), rule_type: 'exclude', pattern: '' }])}><Plus size={14} aria-hidden /> Add path pattern</button><p className="rule-help">Use glob patterns like <code>**/generated/**</code> or <code>src/legacy/**</code>. Include wins over exclude for the matched path.</p></aside>;
+  return <aside className="rule-editor"><header className="rule-editor-head"><div><h2>Include / exclude paths</h2></div></header><p className="muted rule-editor-desc">Path patterns apply to new files too. Include or exclude paths beyond the defaults.</p>{rules.length === 0 ? <div className="rule-empty-illustration"><FolderCog size={40} className="rule-empty-icon" aria-hidden /><p className="muted">No path patterns yet. Add one to include or exclude paths beyond the defaults.</p></div> : <div className="rule-list">{rules.map((rule) => <div className="rule" key={rule.uid}><div className="segmented" role="group" aria-label="Include or exclude"><button type="button" className={`segmented-btn${rule.rule_type === 'include' ? ' active' : ''}`} aria-pressed={rule.rule_type === 'include'} onClick={() => edit(rule.uid, { rule_type: 'include' })}>Include</button><button type="button" className={`segmented-btn${rule.rule_type === 'exclude' ? ' active' : ''}`} aria-pressed={rule.rule_type === 'exclude'} onClick={() => edit(rule.uid, { rule_type: 'exclude' })}>Exclude</button></div><input className="rule-pattern" value={rule.pattern} onChange={(event) => edit(rule.uid, { pattern: event.target.value })} placeholder="**/generated/**" aria-label="Path pattern" aria-invalid={Boolean(ruleDraftError(rules, rule))} aria-describedby={ruleDraftError(rules, rule) ? `rule-error-${rule.uid}` : undefined} />{ruleDraftError(rules, rule) && <p id={`rule-error-${rule.uid}`} className="rule-error" role="alert">{ruleDraftError(rules, rule)}</p>}<button type="button" className="icon-button rule-remove" onClick={() => setRules(rules.filter((item) => item.uid !== rule.uid))} aria-label="Remove path pattern"><X size={14} /></button></div>)}</div>}<button type="button" className="rule-add" onClick={() => setRules([...rules, { uid: nextRuleUid(), rule_type: 'exclude', pattern: '' }])}><Plus size={14} aria-hidden /> Add path pattern</button><p className="rule-help">Use glob patterns like <code>**/generated/**</code> or <code>src/legacy/**</code>. A pattern without a slash matches a file or folder name at any depth; a leading <code>/</code> anchors it at the workspace root. Include wins over exclude for the matched path.</p></aside>;
 }
 
 /** One stacked bar of the loaded files by language: the tree's composition at a

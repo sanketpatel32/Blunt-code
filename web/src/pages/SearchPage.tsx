@@ -1,11 +1,12 @@
-import { Fragment, useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { api } from '../api';
-import type { SearchedFinding, Severity, Workspace } from '../types';
+import type { SearchedFinding, SearchFindingsPage, Severity, Workspace } from '../types';
 import { SEVERITY_COLOR } from '../lib/chartData';
 import type { Route } from '../lib/router';
 import { analyzerName, findingLocation, friendlyFindingTitle } from '../lib/format';
 import { useLoad } from '../hooks/useLoad';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useDialogA11y } from '../hooks/useDialogA11y';
 import { Empty, ErrorPanel } from '../components/ui';
 import { MagnifierIcon } from '../components/icons';
 import { SkeletonTable } from '../components/skeletons';
@@ -179,6 +180,25 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return a.size === b.size && [...a].every((value) => b.has(value));
 }
 
+/** Mobile facets use the native modal dialog top layer: focus starts inside,
+ *  Escape/backdrop close through the shared dialog behavior, and no fixed
+ *  topbar can intercept the Close control. */
+function MobileFilterDrawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const { dialogRef } = useDialogA11y({ onClose, autoFocusRef: closeRef });
+  return (
+    <dialog ref={dialogRef} className="filter-drawer md:hidden" aria-labelledby="search-filter-drawer-title">
+      <div className="filter-drawer-head">
+        <h2 id="search-filter-drawer-title">Filter Results</h2>
+        <Button ref={closeRef} variant="ghost" size="sm" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+      <div className="filter-drawer-body">{children}</div>
+    </dialog>
+  );
+}
+
 export function SearchPage({ go }: { go: (route: Route) => void }) {
   const [query, setQuery] = useState(() => new URLSearchParams(window.location.search).get('q') ?? '');
   const [severities, setSeverities] = useState<ReadonlySet<string>>(() => parseSeverities(new URLSearchParams(window.location.search).get('severity')));
@@ -305,9 +325,18 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
   }, []);
 
   const state = useLoad((signal) => api.searchFindings(params, { signal }), [params.q, params.severity, params.analyzer, params.page, params.page_size, params.workspace_id, params.scope]);
-  const items = state.data?.items ?? [];
-  const total = state.data?.total ?? 0;
-  const actualPageSize = state.data?.page_size ?? pageSize;
+  // Keep the last completed page visible while a slow follow-up query is in
+  // flight. useLoad deliberately clears data when the key changes (so stale
+  // rows can never pass as the new result); this page labels the old rows as
+  // refreshing instead of replacing them with a blank skeleton for seconds.
+  const [lastResults, setLastResults] = useState<SearchFindingsPage>();
+  if (state.data && state.data !== lastResults) setLastResults(state.data);
+  const results = state.data ?? (state.loading ? lastResults : undefined);
+  const initialLoading = state.loading && !results;
+  const refreshing = state.loading && Boolean(results);
+  const items = results?.items ?? [];
+  const total = results?.total ?? 0;
+  const actualPageSize = results?.page_size ?? pageSize;
   const first = (page - 1) * actualPageSize;
 
   // Snap out-of-range pages (deep links like ?page=999999, or a result set that
@@ -596,10 +625,18 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
       </code>
     ) : null;
 
-  const visibleColCount = Math.max(1, Object.values(visibleCols).filter(Boolean).length);
+  const visibleColCount = Object.values(visibleCols).filter(Boolean).length;
+  const toggleColumn = (key: keyof typeof visibleCols) => {
+    setVisibleCols((current) => {
+      // A results table with zero columns still reports thousands of matches;
+      // keep the final visible column pinned instead of rendering blank rows.
+      if (current[key] && Object.values(current).filter(Boolean).length === 1) return current;
+      return { ...current, [key]: !current[key] };
+    });
+  };
 
   /** One visible action per row: "Open" jumps to the finding's scan report.
-   *  Everything else (quick look) stays on the row click / keyboard. */
+   *  Quick look is the explicit titled button inside the Finding cell. */
   const openLink = (finding: SearchedFinding) => (
     <a href={`/scans/${finding.scan_id}`} className="search-row-open" onClick={(event) => openReport(event, finding)}>
       Open
@@ -708,34 +745,16 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
         </aside>
 
         {/* Mobile Filter Drawer */}
-        {facetsOpen && (
-          <div
-            className="filter-drawer-backdrop fixed inset-0 z-50 md:hidden"
-            role="presentation"
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) setFacetsOpen(false);
-            }}
-          >
-            <aside role="dialog" aria-modal="true" aria-label="Filters" className="filter-drawer absolute right-0 top-0 bottom-0 w-full max-w-xs bg-[var(--color-surface)] p-5 overflow-y-auto shadow-xl space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-[var(--color-rule-faint)]">
-                <span className="font-semibold text-sm text-[var(--color-ink)]">Filter Results</span>
-                <Button variant="ghost" size="sm" onClick={() => setFacetsOpen(false)}>
-                  Close
-                </Button>
-              </div>
-              {facets}
-            </aside>
-          </div>
-        )}
+        {facetsOpen && <MobileFilterDrawer onClose={() => setFacetsOpen(false)}>{facets}</MobileFilterDrawer>}
 
         {/* Results Area */}
-        <div className="search-main space-y-4 min-w-0">
+        <div className="search-main space-y-4 min-w-0" aria-busy={refreshing || undefined}>
           {/* Result toolbar: filters left, the single grounded count right. The
               matched total renders exactly once on this screen — here. */}
           <FilterBar
             className="search-results-toolbar"
             liveRange
-            meta={state.loading ? 'Searching…' : total > 0 ? `Showing ${first + 1}–${Math.min(first + items.length, total)} of ${total.toLocaleString()}` : 'No matches'}
+            meta={state.loading ? (refreshing ? 'Refreshing results…' : 'Searching…') : total > 0 ? `Showing ${first + 1}–${Math.min(first + items.length, total)} of ${total.toLocaleString()}` : 'No matches'}
             filters={(
               <>
                 <button
@@ -794,17 +813,14 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
                           <input
                             type="checkbox"
                             checked={visibleCols[key as keyof typeof visibleCols]}
-                            onChange={() =>
-                              setVisibleCols((v) => ({
-                                ...v,
-                                [key]: !v[key as keyof typeof visibleCols],
-                              }))
-                            }
+                            disabled={visibleCols[key as keyof typeof visibleCols] && visibleColCount === 1}
+                            onChange={() => toggleColumn(key as keyof typeof visibleCols)}
                             className="h-5 w-5 rounded border-[var(--color-rule-strong)] text-[var(--color-accent)]"
                           />
                           <span>{label}</span>
                         </label>
                       ))}
+                      <p className="search-columns-note">At least one column stays visible.</p>
                     </div>
                   </details>
                 )}
@@ -813,7 +829,7 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
           />
 
           {/* Results List / Table */}
-          {state.loading ? (
+          {initialLoading ? (
             <SkeletonTable rows={8} cols={4} />
           ) : state.error ? (
             <ErrorPanel error={state.error} retry={state.reload} />
@@ -923,16 +939,19 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
                         <tr
                           key={`${finding.scan_id}:${finding.id}`}
                           className="search-row"
-                          tabIndex={0}
-                          aria-label={findingActionLabel(finding)}
                           title={stripMessagePrefix(finding)}
-                          onClick={() => setSelectedFinding(finding)}
-                          onKeyDown={(event) => openFromKeyboard(event, finding)}
                         >
                           {visibleCols.finding && (
                             <td className="search-cell-finding">
                               <span className="search-finding-line">
-                                <span className="search-finding-title">{title}</span>
+                                <button
+                                  type="button"
+                                  className="search-finding-title search-quicklook"
+                                  aria-label={findingActionLabel(finding)}
+                                  onClick={() => setSelectedFinding(finding)}
+                                >
+                                  {title}
+                                </button>
                                 {ruleTagFor(finding, title)}
                               </span>
                             </td>
@@ -968,10 +987,6 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
                       <Fragment key={`group:${row.key}:${head.scan_id}:${head.id}`}>
                         <tr
                           className="search-group-row"
-                          tabIndex={0}
-                          aria-label={`${title} — ${row.occurrences.length} occurrences in ${head.relative_path ?? 'project'} — open quick look`}
-                          onClick={() => setSelectedFinding(head)}
-                          onKeyDown={(event) => openFromKeyboard(event, head)}
                         >
                           {/* One real cell per column: the old colspan row floated
                               "N occurrences" + the Open link under the Severity
@@ -983,7 +998,14 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
                             <td className="search-cell-finding">
                               <span className="search-group-line">
                                 <span className={`search-group-dot sev-${head.severity}`} aria-hidden="true" />
-                                <span className="search-group-title">{title}</span>
+                                <button
+                                  type="button"
+                                  className="search-group-title search-quicklook"
+                                  aria-label={`${title} — ${row.occurrences.length} occurrences in ${head.relative_path ?? 'project'} — open quick look`}
+                                  onClick={() => setSelectedFinding(head)}
+                                >
+                                  {title}
+                                </button>
                                 {ruleTagFor(head, title)}
                                 <span className="search-group-count">
                                   {row.occurrences.length} occurrence{row.occurrences.length === 1 ? '' : 's'}
