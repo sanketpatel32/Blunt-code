@@ -1,4 +1,5 @@
-// Package forge provides read-only clients for supported pull request hosts.
+// Package forge provides clients for supported pull request hosts. They are
+// read-only except for CommentWriter, which creates and edits one PR comment.
 package forge
 
 import (

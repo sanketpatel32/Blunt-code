@@ -91,6 +91,7 @@ type prScanRequestBuilder interface {
 	BuildRequest(ctx context.Context, work core.Workspace, prInput, profile string) (scans.DiffRequest, error)
 	ListOpen(ctx context.Context, work core.Workspace, filter string) (prscan.PRList, error)
 	Repository(ctx context.Context, work core.Workspace) (string, error)
+	Comment(ctx context.Context, scanID string, req prscan.CommentRequest) (prscan.CommentResult, error)
 }
 
 type prScanRefCleaner interface {
@@ -146,6 +147,7 @@ func New(db *database.DB, bus *events.Bus, scanService *scans.Service, toolServi
 		return err == nil && settings.Offline
 	})
 	prService.SetScanLookup(db.LatestDiffScansByKey)
+	prService.SetCommentDB(db)
 	s.prScans = prService
 	s.prScanRefs = prStore
 	s.diffPRRepo = prStore.PreviewRepo
@@ -250,6 +252,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/events", s.scanEvents)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/findings", s.findings)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/diff-summary", s.diffSummary)
+	s.mux.HandleFunc("POST /api/v1/scans/{id}/pr-comment", s.prComment)
 	// Export routes get a per-handler write deadline: a stalled reader holds
 	// the handler goroutine — and, with MaxOpenConns(1), its DB slot — forever
 	// otherwise. SSE and the JSON API stay deadline-free by design.

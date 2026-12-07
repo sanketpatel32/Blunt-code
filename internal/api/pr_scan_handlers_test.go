@@ -120,6 +120,70 @@ func TestWorkspaceReportsPRRepositoryOnlyForForgeRemotes(t *testing.T) {
 	}
 }
 
+type fakePRCommenter struct {
+	prScanRequestBuilder
+	err   error
+	got   prscan.CommentRequest
+	calls int
+}
+
+func (f *fakePRCommenter) Comment(_ context.Context, _ string, req prscan.CommentRequest) (prscan.CommentResult, error) {
+	f.calls++
+	f.got = req
+	return prscan.CommentResult{Body: "b", BodySHA256: "h", Posted: !req.DryRun}, f.err
+}
+
+func TestPRCommentMapsOutcomes(t *testing.T) {
+	s := testServer(t)
+	scanPath := "http://127.0.0.1/api/v1/scans/00000000-0000-4000-8000-000000000001/pr-comment"
+	for _, tc := range []struct {
+		name string
+		body string
+		err  error
+		want int
+		code string
+	}{
+		{"preview", `{"dry_run":true}`, nil, 200, `"body_sha256":"h"`},
+		{"post", `{"body_sha256":"h","confirm_new":true}`, nil, 200, `"posted":true`},
+		{"body text is not accepted", `{"body":"evil"}`, nil, 400, "INVALID_JSON"},
+		{"target is not accepted", `{"dry_run":true,"pr_number":9}`, nil, 400, "INVALID_JSON"},
+		{"hash required", `{}`, prscan.ErrCommentHashRequired, 400, "BODY_SHA256_REQUIRED"},
+		{"body changed", `{"body_sha256":"x"}`, prscan.ErrCommentBodyChanged, 409, "COMMENT_BODY_CHANGED"},
+		{"stale", `{"body_sha256":"h"}`, prscan.ErrScanStale, 409, "PR_SCAN_STALE"},
+		{"confirm", `{"body_sha256":"h"}`, prscan.ErrCommentConfirmationRequired, 409, "COMMENT_CONFIRMATION_REQUIRED"},
+		{"not pr scan", `{"dry_run":true}`, prscan.ErrNotPRScan, 422, "NOT_A_PR_SCAN"},
+		{"anonymous", `{"body_sha256":"h"}`, prscan.ErrCredentialRequired, 422, "INTEGRATION_CREDENTIAL_REQUIRED"},
+		{"forbidden", `{"body_sha256":"h"}`, prscan.ErrCommentForbidden, 422, "COMMENT_PERMISSION_DENIED"},
+		{"unknown outcome", `{"body_sha256":"h"}`, prscan.ErrCommentOutcomeUnknown, 502, "COMMENT_OUTCOME_UNKNOWN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakePRCommenter{err: tc.err}
+			s.prScans = fake
+			res := httptest.NewRecorder()
+			testHandler(s).ServeHTTP(res, httptest.NewRequest(http.MethodPost, scanPath, strings.NewReader(tc.body)))
+			if res.Code != tc.want || !strings.Contains(res.Body.String(), tc.code) {
+				t.Fatalf("status=%d body=%s, want %d/%s", res.Code, res.Body.String(), tc.want, tc.code)
+			}
+			if tc.name == "post" && (fake.got.BodySHA256 != "h" || !fake.got.ConfirmNew || fake.got.DryRun) {
+				t.Fatalf("request = %#v", fake.got)
+			}
+		})
+	}
+
+	settings, _ := s.db.AppSettings(context.Background())
+	settings.Offline = true
+	if err := s.db.SaveAppSettings(context.Background(), settings); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakePRCommenter{}
+	s.prScans = fake
+	res := httptest.NewRecorder()
+	testHandler(s).ServeHTTP(res, httptest.NewRequest(http.MethodPost, scanPath, strings.NewReader(`{"body_sha256":"h"}`)))
+	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), `"OFFLINE"`) || fake.calls != 0 {
+		t.Fatalf("offline post status=%d body=%s calls=%d", res.Code, res.Body.String(), fake.calls)
+	}
+}
+
 func TestPRScanRejectsInvalidFailOn(t *testing.T) {
 	s := testServer(t)
 	work, err := s.db.CreateWorkspace(context.Background(), core.Workspace{Name: "repo", RootPath: t.TempDir(), GitRepository: true})

@@ -8,11 +8,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/auth"
 	"bluntcode/internal/core"
+	"bluntcode/internal/database"
 	"bluntcode/internal/forge"
 	"bluntcode/internal/gitx"
 	"bluntcode/internal/process"
@@ -42,6 +44,10 @@ type Service struct {
 	checkRef   func(context.Context, string) error
 	offline    func(context.Context) bool
 	latestScan ScanLookup
+	// db and commentLocks back summary comments (P7); commentLocks
+	// serializes posts per pull request.
+	db           *database.DB
+	commentLocks sync.Map
 }
 
 // ScanLookup returns the newest PR scan per diff key (see ScanKey) in one
