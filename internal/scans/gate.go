@@ -190,3 +190,16 @@ func (r GateResult) FailureMessage() string {
 	}
 	return "fail: " + strings.Join(clauses, "; ") + " (gate: " + strings.Join(gates, ", ") + ")"
 }
+
+// FilterDiffIntroduced returns the Introduced tier in input order. This is
+// the only population the diff-scan gate may count; Introduced rows are never
+// suppressible, while Related/Existing/Fixed rows are context or evidence.
+func FilterDiffIntroduced(findings []analyzers.Finding) []analyzers.Finding {
+	out := make([]analyzers.Finding, 0)
+	for _, finding := range findings {
+		if finding.DiffClass == "introduced" {
+			out = append(out, finding)
+		}
+	}
+	return out
+}

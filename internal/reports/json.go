@@ -56,13 +56,27 @@ type jsonScan struct {
 	PlatformArch           string `json:"platform_arch,omitempty"`
 	DriftDetected          bool   `json:"drift_detected,omitempty"`
 	// Incremental reuse manifest (additive); absent on full scans.
-	IncrementalReusedFrom       string   `json:"incremental_reused_from_scan_id,omitempty"`
-	IncrementalReusedFileCount  int      `json:"incremental_reused_files,omitempty"`
-	IncrementalChangedFileCount int      `json:"incremental_changed_files,omitempty"`
-	IncrementalReusedAnalyzers  []string `json:"incremental_reused_analyzers,omitempty"`
-	IncrementalRanAnalyzers     []string `json:"incremental_ran_analyzers,omitempty"`
-	IncrementalReuseFailed      []string `json:"incremental_reuse_failed_analyzers,omitempty"`
+	IncrementalReusedFrom       string    `json:"incremental_reused_from_scan_id,omitempty"`
+	IncrementalReusedFileCount  int       `json:"incremental_reused_files,omitempty"`
+	IncrementalChangedFileCount int       `json:"incremental_changed_files,omitempty"`
+	IncrementalReusedAnalyzers  []string  `json:"incremental_reused_analyzers,omitempty"`
+	IncrementalRanAnalyzers     []string  `json:"incremental_ran_analyzers,omitempty"`
+	IncrementalReuseFailed      []string  `json:"incremental_reuse_failed_analyzers,omitempty"`
+	Diff                        *jsonDiff `json:"diff,omitempty"`
 }
+type jsonDiff struct {
+	Verdict      string `json:"verdict"`
+	HeadSHA      string `json:"head_sha,omitempty"`
+	BaseSHA      string `json:"base_sha,omitempty"`
+	Source       string `json:"source,omitempty"`
+	Introduced   int    `json:"introduced"`
+	Related      int    `json:"related"`
+	Existing     int    `json:"existing"`
+	Fixed        int    `json:"fixed"`
+	NotEvaluated int    `json:"not_evaluated"`
+	Incomplete   bool   `json:"incomplete"`
+}
+
 type jsonFiles struct {
 	Candidate int `json:"candidate"`
 	Selected  int `json:"selected"`
@@ -102,6 +116,7 @@ type jsonFinding struct {
 	Remediation      string `json:"remediation,omitempty"`
 	DocumentationURL string `json:"documentation_url,omitempty"`
 	Fingerprint      string `json:"fingerprint,omitempty"`
+	DiffClass        string `json:"diff_class,omitempty"`
 }
 type jsonMetric struct {
 	AnalyzerID string  `json:"analyzer_id"`
@@ -165,6 +180,9 @@ func jsonScanFromModel(m Model) jsonScan {
 			}
 		}
 	}
+	if d := m.Diff; d != nil {
+		scan.Diff = &jsonDiff{Verdict: scrubControls(d.Verdict), HeadSHA: scrubControls(d.HeadSHA), BaseSHA: scrubControls(d.BaseSHA), Source: scrubControls(d.Source), Introduced: d.Introduced, Related: d.Related, Existing: d.Existing, Fixed: d.Fixed, NotEvaluated: d.NotEvaluated, Incomplete: d.Incomplete}
+	}
 	return scan
 }
 
@@ -197,7 +215,7 @@ func JSON(m Model) []byte {
 			StartLine: f.StartLine, StartColumn: f.StartColumn, EndLine: f.EndLine, EndColumn: f.EndColumn,
 			Status: derivedStatus(f, persistent, appeared), RawSeverity: scrubControls(f.RawSeverity),
 			Remediation: scrubControls(strings.TrimSpace(f.Remediation)), DocumentationURL: scrubControls(strings.TrimSpace(f.DocumentationURL)),
-			Fingerprint: scrubControls(strings.TrimSpace(f.Fingerprint)),
+			Fingerprint: scrubControls(strings.TrimSpace(f.Fingerprint)), DiffClass: scrubControls(f.DiffClass),
 		})
 	}
 	for _, metric := range sortedMetrics(m.Metrics) {

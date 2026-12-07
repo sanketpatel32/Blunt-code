@@ -126,3 +126,29 @@ func flagValue(args []string, flag string) string {
 	}
 	return ""
 }
+
+func TestPlanUntrustedIgnoresInlineAllowOnlyInUntrustedMode(t *testing.T) {
+	root := t.TempDir()
+	adapter := New("gitleaks", "8.30.1")
+	untrusted, err := adapter.Plan(context.Background(), analyzers.ScanRequest{WorkspaceRoot: root, Files: []string{filepath.Join(root, "a.go")}, Languages: []analyzers.Language{analyzers.LanguageGo}, Untrusted: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(untrusted.Metadata[planKeyWorkDir].(string))
+	found := false
+	for _, arg := range untrusted.Commands[0].Args {
+		found = found || arg == "--ignore-gitleaks-allow"
+	}
+	if !found {
+		t.Fatalf("untrusted args missing --ignore-gitleaks-allow: %#v", untrusted.Commands[0].Args)
+	}
+	normal, err := adapter.Plan(context.Background(), analyzers.ScanRequest{WorkspaceRoot: root, Files: []string{filepath.Join(root, "a.go")}, Languages: []analyzers.Language{analyzers.LanguageGo}, TrustRepoConfig: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range normal.Commands[0].Args {
+		if arg == "--ignore-gitleaks-allow" {
+			t.Fatalf("trusted normal scan unexpectedly disabled inline allows: %#v", normal.Commands[0].Args)
+		}
+	}
+}

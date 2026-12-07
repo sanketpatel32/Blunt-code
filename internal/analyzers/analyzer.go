@@ -115,6 +115,10 @@ type Finding struct {
 	// previous completed scan. It is not analyzer output and is not persisted.
 	Status   string         `json:"status,omitempty"`
 	Metadata map[string]any `json:"metadata,omitempty"`
+	// DiffClass and MatchedBaseFingerprint are persisted diff-scan
+	// classification fields. They stay empty on full scans.
+	DiffClass              string `json:"diff_class,omitempty"`
+	MatchedBaseFingerprint string `json:"matched_base_fingerprint,omitempty"`
 }
 
 // FingerprintVersion versions the finding-identity schema. V1: sha256 over
@@ -259,6 +263,18 @@ const (
 	ProfilePentest  = "pentest"
 )
 
+// ParseProfile validates one explicitly supplied scan tier. Empty is not an
+// explicit profile: orchestration layers apply their own default first, while
+// ProfileAllows keeps its historical empty-means-standard rule.
+func ParseProfile(profile string) (string, error) {
+	switch profile {
+	case ProfileQuick, ProfileStandard, ProfileDeep, ProfilePentest:
+		return profile, nil
+	default:
+		return "", fmt.Errorf("profile must be quick, standard, deep, or pentest")
+	}
+}
+
 type ScanRequest struct {
 	WorkspaceRoot string
 	Files         []string // absolute selected paths; adapter must never shell-concatenate them
@@ -326,6 +342,11 @@ type AnalyzerResult struct {
 	// or an unparseable output batch). Paths are absolute when the adapter
 	// knows them; orchestration uses them only for coverage accounting.
 	UnevaluatedPaths []string
+	// IgnoredPaths lists input paths deliberately excluded by user-controlled
+	// analyzer ignore rules. They are outside the evaluated input set but are
+	// not parse or coverage loss. Paths are absolute when the adapter knows
+	// them; orchestration uses them only for coverage accounting.
+	IgnoredPaths []string
 }
 
 // MaxCommandArgumentCharacters stays well below the Windows 32,767-character

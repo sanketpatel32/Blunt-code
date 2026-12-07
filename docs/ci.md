@@ -71,6 +71,62 @@ The gate counts only unresolved findings: resolved (fixed) findings and
 fingerprint-suppressed findings are excluded, and with `--baseline` only
 findings whose fingerprints are new since the baseline count.
 
+## Gate only what changed: `--diff BASE`
+
+`--diff BASE` scans the merge-base diff between `BASE` and the checkout being
+tested instead of the whole repository. By default the head is the current
+worktree, so local and pre-push CI can include uncommitted edits:
+
+```powershell
+.\bluntcode.exe scan . --diff origin/main --fail-on high+
+```
+
+Pass `--head REF` to scan a committed head instead. `--head worktree` selects
+the worktree explicitly; `--head index` is rejected because the ephemeral
+index has no durable source preview. Diff scans use merge-base resolution by
+default, materialize both sides outside the live tree, and leave normal
+full-scan history untouched.
+
+Diff results are tiered rather than mixed into one undifferentiated count:
+
+- **Introduced** findings first appear on changed head lines.
+- **Related** findings already existed nearby but are adjacent to the change.
+- **Existing** findings are outside the change.
+- **Fixed** findings existed at the base and are gone at the head.
+- **Not evaluated** base findings cannot be decided because coverage was
+  incomplete or the file changed outside the compared lines.
+
+Only unresolved Introduced findings participate in `--fail-on` and
+`--max-findings`. Related findings can produce the diff verdict `warn`, but
+they do not trip the blocking gate. Suppressing a fingerprint affects only
+Existing rows in diff scans: suppressed Introduced rows still count because
+they are new risk introduced by the change. The usual exit contract is
+preserved: `0` pass/warn, `1` blocking Introduced findings, `2` invalid
+usage, and `3` incomplete coverage or an operational failure. An incomplete
+diff verdict therefore never reports success merely because no blocking
+finding was found.
+
+When the desktop app already holds the single-instance data lock, the same
+command is proxied through its loopback API with the same exit-code mapping.
+The API equivalent is:
+
+```http
+POST /api/v1/workspaces/{workspace}/diff-scans
+{"base":"origin/main","merge_base":true,"profile":"standard","fail_on":"high+"}
+```
+
+Diff scan detail exposes `diff_verdict`, `diff_summary`, `base_scan_id`,
+`head_sha`, and `base_sha`. `GET /api/v1/scans/{head-scan}/diff-summary`
+returns the compact decision/counts/coverage object, while
+`GET /api/v1/scans/{head-scan}/findings?diff_class=fixed` reaches Fixed and
+NotEvaluated rows stored on the paired base scan through the public head scan
+ID. JSON, JSONL, CSV, SARIF, and Markdown exports include the diff class; the
+diff Markdown report is generated on demand and groups Introduced, Related,
+Fixed, Existing, and NotEvaluated findings separately. Source preview reads
+the pinned base/head commit for committed scans, uses the fixed base row as a
+fallback, and reports index or unavailable PR content as unavailable instead
+of reading arbitrary paths.
+
 ## Baselines: adopt the gate without drowning in old debt
 
 `--baseline` takes either the ID of a previous scan of the same workspace or

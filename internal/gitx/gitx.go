@@ -2,6 +2,7 @@
 package gitx
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -47,6 +48,41 @@ func redactDiagnostic(err error) error {
 		return err
 	}
 	return &diagnosticError{message: redact.Credentials(err.Error()), cause: err}
+}
+
+// ErrBlobTooLarge marks a cat-file payload above the caller's preview cap.
+var ErrBlobTooLarge = errors.New("git blob exceeds size limit")
+
+// CatFileBlob reads one repository-relative blob at a pinned full commit id.
+// The path is never resolved against the filesystem and never accepts a
+// revision expression, so callers cannot turn it into an arbitrary file read.
+func CatFileBlob(ctx context.Context, repo, commit, relPath string, limit int64) ([]byte, error) {
+	if !fullObjectID(commit) {
+		return nil, fmt.Errorf("commit must be a full object ID")
+	}
+	if relPath == "" || strings.HasPrefix(relPath, "/") || strings.Contains(relPath, "\\") || strings.Contains(relPath, "\x00") {
+		return nil, fmt.Errorf("blob path is invalid")
+	}
+	parts := strings.Split(relPath, "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.Contains(part, ":") {
+			return nil, fmt.Errorf("blob path is invalid")
+		}
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	result, err := runGit(ctx, repo, int(limit)+1, "cat-file", "blob", commit+":"+relPath)
+	if err != nil {
+		return nil, err
+	}
+	if result.ExitCode != 0 {
+		return nil, gitExitError([]string{"cat-file"}, result)
+	}
+	if result.Truncated || int64(len(result.Stdout)) > limit {
+		return nil, ErrBlobTooLarge
+	}
+	return bytes.Clone(result.Stdout), nil
 }
 
 func gitArgs(repo string, args ...string) []string {
@@ -196,6 +232,26 @@ func revParse(ctx context.Context, repo, rev string) (string, error) {
 		return EmptyTree, nil
 	}
 	return "", err
+}
+
+// WorktreeRoot returns the top-level directory of the working tree containing
+// repo. Git accepts any subdirectory as -C, so callers that need a root
+// boundary must compare this answer rather than the input path.
+func WorktreeRoot(ctx context.Context, repo string) (string, error) {
+	root, err := worktreeRoot(ctx, repo)
+	return root, redactDiagnostic(err)
+}
+
+func worktreeRoot(ctx context.Context, repo string) (string, error) {
+	out, err := runGitChecked(ctx, repo, 1<<20, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	root := strings.TrimSpace(string(out))
+	if root == "" {
+		return "", fmt.Errorf("git rev-parse --show-toplevel: empty result")
+	}
+	return root, nil
 }
 
 func unbornHEAD(ctx context.Context, repo string) bool {

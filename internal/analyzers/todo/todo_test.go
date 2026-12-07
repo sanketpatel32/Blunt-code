@@ -414,3 +414,29 @@ func hasNote(notes []string, fragment string) bool {
 	}
 	return false
 }
+
+func TestUntrustedIgnoresBluntcodeInlineDirective(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "todo.py", "# TODO: replace fixture shim # bluntcode:ignore\n")
+	run := func(untrusted bool) int {
+		plan, err := New().Plan(context.Background(), analyzers.ScanRequest{WorkspaceRoot: dir, Files: []string{path}, Untrusted: untrusted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := New().Run(context.Background(), plan, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		findings, _, err := New().Normalize(context.Background(), result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(findings)
+	}
+	if got := run(false); got != 0 {
+		t.Fatalf("normal scan findings = %d, want inline ignore retained", got)
+	}
+	if got := run(true); got != 1 {
+		t.Fatalf("untrusted scan findings = %d, want seeded finding", got)
+	}
+}

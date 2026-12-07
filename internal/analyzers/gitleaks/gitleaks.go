@@ -92,7 +92,10 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 		"--redact=0", // full values reach Normalize for preview/length only; they never reach findings
 		"--no-banner",
 	}
-	metadata := map[string]any{planKeyReportPath: reportPath, planKeySource: req.WorkspaceRoot, planKeyTrustRepo: req.TrustRepoConfig}
+	if req.Untrusted {
+		args = append(args, "--ignore-gitleaks-allow")
+	}
+	metadata := map[string]any{planKeyReportPath: reportPath, planKeySource: req.WorkspaceRoot, planKeyTrustRepo: req.TrustRepoConfig, "untrusted": req.Untrusted}
 	dir := req.WorkspaceRoot
 	if !req.TrustRepoConfig {
 		// gitleaks loads <source>/.gitleaks.toml unless --config is given and

@@ -65,8 +65,9 @@ func (a *Adapter) EnsureInstalled(context.Context, analyzers.ToolEnvironment) er
 // plan metadata keys. The plan carries no ProcessSpec commands because
 // nothing is executed; the file selection travels through Metadata instead.
 const (
-	planKeyFiles = "files"
-	planKeyRoot  = "workspace_root"
+	planKeyFiles     = "files"
+	planKeyRoot      = "workspace_root"
+	planKeyUntrusted = "untrusted"
 )
 
 func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.AnalyzerPlan, error) {
@@ -80,7 +81,7 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 	return analyzers.AnalyzerPlan{
 		AnalyzerID: ID,
 		Version:    version,
-		Metadata:   map[string]any{planKeyFiles: files, planKeyRoot: req.WorkspaceRoot},
+		Metadata:   map[string]any{planKeyFiles: files, planKeyRoot: req.WorkspaceRoot, planKeyUntrusted: req.Untrusted},
 	}, nil
 }
 
@@ -179,13 +180,14 @@ func (a *Adapter) Normalize(_ context.Context, result analyzers.AnalyzerResult) 
 	if err := json.Unmarshal(result.Stdout, &env); err != nil {
 		return nil, nil, fmt.Errorf("parse secrets JSON: %w", err)
 	}
+	untrusted, _ := result.Plan.Metadata[planKeyUntrusted].(bool)
 	findings := make([]analyzers.Finding, 0, len(env.Diagnostics))
 	for _, d := range env.Diagnostics {
 		// Inline bluntcode:ignore directives (same line or the contiguous
 		// line above) are honored per finding, before it is built or
 		// fingerprinted: suppressed diagnostics never become findings, and
 		// surviving fingerprints are unaffected by ignored neighbors.
-		if analyzers.IgnoreSuppressedDirectives(d.IgnoreSameLine, d.IgnorePrevLine, d.Rule) {
+		if !untrusted && analyzers.IgnoreSuppressedDirectives(d.IgnoreSameLine, d.IgnorePrevLine, d.Rule) {
 			continue
 		}
 		f := analyzers.Finding{
