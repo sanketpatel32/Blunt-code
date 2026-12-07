@@ -81,6 +81,7 @@ const NAV_HINTS: Record<Route['page'], string> = {
   workspace: 'Workspace overview',
   files: 'Workspace files and rules',
   history: 'Scan history',
+  pulls: 'Pull requests',
   scan: 'One scan in detail',
   pentest: 'Dynamic web probes',
   'not-found': 'Page not found',
@@ -107,9 +108,9 @@ export function AppShell({ workspace, route, onNavigate, onClose, theme, onToggl
 
   // Workspace-scoped pages appear in the rail only while inside a workspace,
   // under its name. `route.id` is the workspace id on exactly these routes.
-  const inWorkspace = ['workspace', 'files', 'history', 'pentest'].includes(route.page) && 'id' in route;
+  const inWorkspace = ['workspace', 'files', 'history', 'pulls', 'pentest'].includes(route.page) && 'id' in route;
   const workspaceId = workspace?.id ?? (inWorkspace ? route.id : undefined);
-  const workspaceNav = workspaceId ? workspaceSections(workspaceId) : [];
+  const workspaceNav = workspaceId ? workspaceSections(workspaceId, { pullRequests: Boolean(workspace?.pr_repository) }) : [];
 
   const link = ({ route: next, label, icon: Icon, hint }: NavItem) => {
     const active = route.page === next.page;
@@ -323,7 +324,7 @@ function MoreDots() {
 }
 
 function isSameSection(a: Route, b: Route): boolean {
-  return a.page === b.page && a.id === b.id && ['workspace', 'files', 'history', 'pentest'].includes(a.page);
+  return a.page === b.page && a.id === b.id && ['workspace', 'files', 'history', 'pulls', 'pentest'].includes(a.page);
 }
 
 

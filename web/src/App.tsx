@@ -21,6 +21,7 @@ import { WorkspacesPage } from './pages/WorkspacesPage';
 import { WorkspacePage } from './pages/WorkspaceDetailPage';
 import { FilesPage } from './pages/FilesPage';
 import { HistoryPage } from './pages/HistoryPage';
+import { PullRequestsPage } from './pages/PullRequestsPage';
 import { ScanPage } from './pages/ScanPage';
 import { SearchPage } from './pages/SearchPage';
 import { ToolsPage } from './pages/ToolsPage';
@@ -54,6 +55,7 @@ const PAGE_TITLES: Record<Route['page'], string> = {
   workspace: 'Workspace',
   files: 'Files',
   history: 'Scan history',
+  pulls: 'Pull requests',
   scan: 'Scan',
   search: 'Search',
   tools: 'Tools',
@@ -265,6 +267,7 @@ function Page({ route, go, notify, onAdd, onUpdateHandoff }: { route: Route; go:
     case 'workspace': return id ? <WorkspacePage key={id} id={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
     case 'files': return id ? <FilesPage id={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
     case 'history': return id ? <HistoryPage workspaceId={id} go={go} /> : <NotFoundPage go={go} />;
+    case 'pulls': return id ? <PullRequestsPage key={id} workspaceId={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
     case 'scan': return id ? <ScanPage key={id} id={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
     case 'search': return <SearchPage go={go} />;
     case 'tools': return <ToolsPage notify={notify} go={go} />;

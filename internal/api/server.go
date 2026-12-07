@@ -90,6 +90,7 @@ type cachedTree struct {
 type prScanRequestBuilder interface {
 	BuildRequest(ctx context.Context, work core.Workspace, prInput, profile string) (scans.DiffRequest, error)
 	ListOpen(ctx context.Context, work core.Workspace, filter string) (prscan.PRList, error)
+	Repository(ctx context.Context, work core.Workspace) (string, error)
 }
 
 type prScanRefCleaner interface {
@@ -127,6 +128,10 @@ type workspaceView struct {
 	// "not_directory", "unreadable"). Probed on every list/GET response.
 	RootMissing bool   `json:"root_missing"`
 	RootProblem string `json:"root_problem,omitempty"`
+	// PRRepository is "<host>/<owner>/<repo>" when the origin remote parses
+	// as GitHub or Bitbucket (single-workspace GET only); the UI shows the
+	// pull request inbox only then.
+	PRRepository string `json:"pr_repository,omitempty"`
 }
 
 func New(db *database.DB, bus *events.Bus, scanService *scans.Service, toolService *tools.Service, paths config.Paths, version string, logger *slog.Logger) *Server {
@@ -140,6 +145,7 @@ func New(db *database.DB, bus *events.Bus, scanService *scans.Service, toolServi
 		settings, err := db.AppSettings(ctx)
 		return err == nil && settings.Offline
 	})
+	prService.SetScanLookup(db.LatestDiffScansByKey)
 	s.prScans = prService
 	s.prScanRefs = prStore
 	s.diffPRRepo = prStore.PreviewRepo

@@ -4,7 +4,7 @@ import * as React from 'react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { api } from '../../api';
 import { openSigned } from '../../session';
-import type { AnalyzerRun, Finding, FindingPage, Report, Scan, Severity } from '../../types';
+import type { AnalyzerRun, DiffClass, Finding, FindingPage, Report, Scan, Severity } from '../../types';
 import type { Route } from '../../lib/router';
 import type { Notice } from '../../lib/notice';
 import { message } from '../../lib/notice';
@@ -179,7 +179,7 @@ function rowTitleFor(finding: Finding): string {
   return title;
 }
 
-export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged }: { scanId: string; notify?: (n: Notice) => void; runs?: AnalyzerRun[]; /** Navigation callback from the hosting page; present, the suppress toast gains a "View suppressions" jump to the workspace. */ go?: (r: Route) => void; /** Called after a suppress/restore changed the scan's persisted counts, so the host can refresh its header and grade. */ onCountsChanged?: () => void }) {
+export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged, diffClass }: { scanId: string; notify?: (n: Notice) => void; runs?: AnalyzerRun[]; /** Navigation callback from the hosting page; present, the suppress toast gains a "View suppressions" jump to the workspace. */ go?: (r: Route) => void; /** Called after a suppress/restore changed the scan's persisted counts, so the host can refresh its header and grade. */ onCountsChanged?: () => void; /** Diff scans: show one tier only. The scan-wide severity, status, tool and type counts do not describe a tier, so chips count from the tier's own facets (severity chips go uncounted) and the status rail is hidden. */ diffClass?: DiffClass }) {
   const report = useLoad((signal) => api.report(scanId, { signal }), [scanId]);
   // Read the shareable URL state exactly once per mount so all three slices
   // stay mutually consistent even if the address changes mid-render.
@@ -240,7 +240,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
-  const params = useMemo(() => ({ ...filters, q: debouncedQ, page: String(pages), page_size: String(pageSize), sort: sort.key, order: sort.dir }), [filters, debouncedQ, pages, pageSize, sort]);
+  const params = useMemo(() => ({ ...filters, q: debouncedQ, page: String(pages), page_size: String(pageSize), sort: sort.key, order: sort.dir, ...(diffClass ? { diff_class: diffClass } : {}) }), [filters, debouncedQ, pages, pageSize, sort, diffClass]);
   /** CSV export query: the on-screen filters + sort minus paging, built exactly like the findings request so the file mirrors the list. */
   const csvParams = useMemo(() => Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'page' && key !== 'page_size')), [params]);
   const findings = useLoad((signal) => api.findings(scanId, params, { signal }), [scanId, ...Object.values(params)]);
@@ -254,11 +254,14 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
    *  counting it would always show Suppressed 0. Older servers omit the field
    *  and the chips fall back to the report payload. */
   const [statusCounts, setStatusCounts] = useState<FindingPage['status_counts']>();
+  /** Per-tool and per-type totals for the whole filtered set (first page only), kept across "Show more". */
+  const [facets, setFacets] = useState<FindingPage['facets']>();
   useEffect(() => {
     const data = findings.data;
     if (!data) return;
     setEnvelope(data);
     if (data.status_counts) setStatusCounts(data.status_counts);
+    if (data.facets) setFacets(data.facets);
     setItems((prev) => {
       if (pages === 1) return data.items ?? [];
       const merged = new Map(prev.map((finding, index) => [findingKey(finding, index), finding]));
@@ -398,7 +401,11 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   const runById = new Map<string, AnalyzerRun | undefined>(runs.map((run) => [run.analyzer_id, run] as const));
   const countByAnalyzer = new Map<string, number>();
   const countByStatus = new Map<string, number>();
-  for (const finding of data.findings ?? []) {
+  if (diffClass) {
+    // A tier's chips come from its own facets; a tool with no row in this tier gets no chip.
+    runById.clear();
+    for (const [analyzer, n] of Object.entries(facets?.analyzer ?? {})) { countByAnalyzer.set(analyzer, n); runById.set(analyzer, runs.find((run) => run.analyzer_id === analyzer)); }
+  } else for (const finding of data.findings ?? []) {
     countByAnalyzer.set(finding.analyzer_id, (countByAnalyzer.get(finding.analyzer_id) ?? 0) + 1);
     if (finding.status) countByStatus.set(finding.status, (countByStatus.get(finding.status) ?? 0) + 1);
     if (!runById.has(finding.analyzer_id)) runById.set(finding.analyzer_id, undefined);
@@ -409,7 +416,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   /** The foot prints the same "X of Y analyzers ran" as the scan header, from the run rows. */
   const footCoverage = coverageFromRuns(runs);
   /** Type rail: the categories actually present in this scan, most findings first. */
-  const categories = [...(data.findings ?? []).reduce((map, finding) => { if (finding.category) map.set(finding.category, (map.get(finding.category) ?? 0) + 1); return map; }, new Map<string, number>())].sort((a, b) => b[1] - a[1]);
+  const categories = (diffClass ? Object.entries(facets?.category ?? {}) : [...(data.findings ?? []).reduce((map, finding) => { if (finding.category) map.set(finding.category, (map.get(finding.category) ?? 0) + 1); return map; }, new Map<string, number>())]).sort((a, b) => b[1] - a[1]);
   /* The tool rail collapses past its leaders.
    *
    * THE FILTER WALL. This toolbar rendered 22 chips in 3 rows above the table —
@@ -440,7 +447,8 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   const noFindingsTitle = filters.analyzer ? `${analyzerName(filters.analyzer)} reported no findings` : 'No findings match these filters';
   const noFindingsCopy = filters.analyzer ? 'This analyzer completed without reportable issues for the selected files.' : 'Try clearing one or more filters.';
   /** A completed scan with zero findings and no active filters earns the celebratory panel; anything else keeps the filter-empty messaging. */
-  const allClear = !activeFilterCount && dataScan.state === 'completed' && (dataScan.total_findings ?? 0) === 0;
+  const allClear = !diffClass && !activeFilterCount && dataScan.state === 'completed' && (dataScan.total_findings ?? 0) === 0;
+  const tierEmpty = Boolean(diffClass) && !activeFilterCount;
   const total = envelope?.total ?? items.length;
   const hasNext = envelope?.has_next ?? envelope?.has_more ?? false;
   /** An empty window above page one means the link landed past the end of the
@@ -464,12 +472,12 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
       <div className="toolbar-groups">
         <div className="filter-group">
           <span className="filter-group-label" aria-hidden="true">Severity</span>
-          <fieldset className="chip-group" aria-label="Severity">{SEVERITY_ORDER.map((severity) => { const count = counts[severity]; const active = selectedSeverities.includes(severity); return <button type="button" key={severity} className={`chip sev-chip ${severity}${active ? ' pressed' : ''}`} aria-pressed={active} disabled={count === 0 && !active} onClick={() => toggleSeverity(severity)}><i className={`sev-dot sev-${severity}`} aria-hidden="true" />{SEVERITY_LABELS[severity]}<span className="chip-count">{count}</span></button>; })}</fieldset>
+          <fieldset className="chip-group" aria-label="Severity">{SEVERITY_ORDER.map((severity) => { const count = counts[severity]; const active = selectedSeverities.includes(severity); return <button type="button" key={severity} className={`chip sev-chip ${severity}${active ? ' pressed' : ''}`} aria-pressed={active} disabled={!diffClass && count === 0 && !active} onClick={() => toggleSeverity(severity)}><i className={`sev-dot sev-${severity}`} aria-hidden="true" />{SEVERITY_LABELS[severity]}{!diffClass && <span className="chip-count">{count}</span>}</button>; })}</fieldset>
         </div>
-        <div className="filter-group">
+        {!diffClass && <div className="filter-group">
           <span className="filter-group-label" aria-hidden="true">Status</span>
           <fieldset className="chip-group" aria-label="Status">{STATUS_OPTIONS.map((status) => <button type="button" key={status} className={`chip${filters.status === status ? ' pressed' : ''}`} aria-pressed={filters.status === status} onClick={() => toggleStatus(status)}>{STATUS_LABELS[status]}<span className="chip-count">{statusCounts?.[status] ?? countByStatus.get(status) ?? 0}</span></button>)}</fieldset>
-        </div>
+        </div>}
         {/* Sorting for the collapsed rails happens on the whole set, so the
             order a reader sees in "+N" matches the order they saw in the rail.
             Counting `runById` here (not just findings) keeps a tool that ran
@@ -496,7 +504,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
       <div className="findings-col" data-scoped={selected ? 'true' : undefined}>
         {suppressQueue.length > 1 && <p role="status" aria-live="polite">{suppressStatus || `Bulk suppression: the reason you enter applies to all ${suppressQueue.length} selected findings.`}</p>}
         <div className={`finding-list analysis-list${dense ? ' finding-dense' : ''}`}>
-          {findings.loading && !items.length ? <SkeletonTable rows={5} cols={5} className="findings-table" /> : findings.error && !items.length ? <ErrorPanel error={findings.error} retry={findings.reload} /> : items.length ? <FindingsTable findings={items} sort={sort} onSort={changeSort} activeKey={selectedKey} onSelect={(finding, index) => setSelectedKey(findingKey(finding, index))} canSuppress={canManageSuppressions} onSuppress={setSuppressing} onBulkSuppress={queueBulkSuppress} selectionReset={selectionEpoch} onRestore={restoreFinding} suppressionReasons={suppressionReasons} notify={notify ?? noopNotify} /> : overRange ? <Empty title="This page is past the end of the list" icon={<MagnifierIcon />} action={<button type="button" className="button secondary" onClick={() => setPages(1)}>Back to first page</button>}>Nothing lives on this page; the report has {total} findings in total. Head back to the first page to read the list from the top.</Empty> : allClear ? <Empty title="All clear — no findings" tone="positive" icon={<CheckShieldIcon />}>Every analyzer finished and found nothing to flag. Nice work.</Empty> : <Empty title={noFindingsTitle} icon={<MagnifierIcon />}>{noFindingsCopy}</Empty>}
+          {findings.loading && !items.length ? <SkeletonTable rows={5} cols={5} className="findings-table" /> : findings.error && !items.length ? <ErrorPanel error={findings.error} retry={findings.reload} /> : items.length ? <FindingsTable findings={items} sort={sort} onSort={changeSort} activeKey={selectedKey} onSelect={(finding, index) => setSelectedKey(findingKey(finding, index))} canSuppress={canManageSuppressions} onSuppress={setSuppressing} onBulkSuppress={queueBulkSuppress} selectionReset={selectionEpoch} onRestore={restoreFinding} suppressionReasons={suppressionReasons} notify={notify ?? noopNotify} /> : overRange ? <Empty title="This page is past the end of the list" icon={<MagnifierIcon />} action={<button type="button" className="button secondary" onClick={() => setPages(1)}>Back to first page</button>}>Nothing lives on this page; the report has {total} findings in total. Head back to the first page to read the list from the top.</Empty> : allClear ? <Empty title="All clear — no findings" tone="positive" icon={<CheckShieldIcon />}>Every analyzer finished and found nothing to flag. Nice work.</Empty> : tierEmpty ? <Empty title={`No ${diffClass === 'not_evaluated' ? 'unevaluated' : diffClass} findings`} icon={<CheckShieldIcon />}>{DIFF_TIER_EMPTY[diffClass!]}</Empty> : <Empty title={noFindingsTitle} icon={<MagnifierIcon />}>{noFindingsCopy}</Empty>}
         </div>
         {(items.length > 0 || loadingMore) && <div className="load-more">
           <span className="load-more-status">Showing {items.length} of {total}</span>
@@ -504,7 +512,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
           {loadingMore ? <span className="loading-more" role="status"><i className="spinner" aria-hidden="true" />Loading more…</span> : hasNext ? <button type="button" className="button secondary" onClick={() => setPages((current) => current + 1)}>Show more</button> : <span className="load-more-status">End of list</span>}
         </div>}
       </div>
-      {selected && <SourcePane scanId={scanId} scanKind={dataScan.kind} finding={selected} workspaceId={workspaceId} onClose={() => setSelectedKey(undefined)} onPrev={() => { if (selectedIndex > 0) setSelectedKey(findingKey(items[selectedIndex - 1]!, selectedIndex - 1)); }} onNext={() => { if (selectedIndex >= 0 && selectedIndex < items.length - 1) setSelectedKey(findingKey(items[selectedIndex + 1]!, selectedIndex + 1)); }} hasPrev={selectedIndex > 0} hasNext={selectedIndex >= 0 && selectedIndex < items.length - 1} onSuppress={setSuppressing} onRestore={restoreFinding} workspaceRoot={data.workspace?.root_path} />}
+      {selected && <SourcePane scanId={scanId} scanKind={dataScan.kind} finding={selected} workspaceId={workspaceId} onClose={() => setSelectedKey(undefined)} onPrev={() => { if (selectedIndex > 0) setSelectedKey(findingKey(items[selectedIndex - 1]!, selectedIndex - 1)); }} onNext={() => { if (selectedIndex >= 0 && selectedIndex < items.length - 1) setSelectedKey(findingKey(items[selectedIndex + 1]!, selectedIndex + 1)); }} hasPrev={selectedIndex > 0} hasNext={selectedIndex >= 0 && selectedIndex < items.length - 1} onSuppress={setSuppressing} onRestore={restoreFinding} workspaceRoot={dataScan.diff_source === 'pr' ? undefined : data.workspace?.root_path} />}
     </div>
     <footer className="report-foot">
       <span className="report-foot-count">{total} {total === 1 ? 'finding' : 'findings'}{footCoverage ? ` · ${coverageText(footCoverage)}` : ''}</span>
@@ -513,6 +521,15 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     {suppressing && <SuppressFindingDialog workspaceId={workspaceId} finding={suppressing} onClose={() => { setSuppressing(undefined); setSuppressQueue([]); }} onSuppressed={(reason) => { void suppressQueued(reason); }} notify={notify ?? noopNotify} />}
   </section>;
 }
+
+/** Empty-tier copy for diff reports; the verdict and coverage above say whether "none" can be trusted. */
+const DIFF_TIER_EMPTY: Record<DiffClass, string> = {
+  introduced: 'This pull request adds no findings on the lines it changed.',
+  related: 'No findings in changed files outside the touched lines.',
+  existing: 'No findings were carried over from the base.',
+  fixed: 'This pull request removes no base findings.',
+  not_evaluated: 'Every base finding was re-checked on the head side.',
+};
 
 /** Flat export row — plain `<a download>` GET links for the Markdown/HTML/SARIF/JSON attachments, an inline "open in a new tab" view of the HTML report, plus a CSV of the currently filtered findings and a client-side Jira CSV. */
 function ExportMenu({ scanId, csvParams, findings }: { scanId: string; csvParams: Record<string, string>; findings?: Finding[] }) {

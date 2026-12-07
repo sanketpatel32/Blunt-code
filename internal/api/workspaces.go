@@ -235,6 +235,9 @@ func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Could not load workspace analysis.")
 		return
 	}
+	if s.prScans != nil && workspace.GitRepository && !view.RootMissing {
+		view.PRRepository, _ = s.prScans.Repository(r.Context(), workspace)
+	}
 	writeJSON(w, 200, view)
 }
 

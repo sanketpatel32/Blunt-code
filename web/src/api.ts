@@ -1,5 +1,5 @@
 import { authHeaders } from './session';
-import type { AnalyzerStatus, ScanPlan, CompareResult, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
+import type { AnalyzerStatus, ScanPlan, CompareResult, DiffSummary, PRList, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
 
 const PREFIX = '/api/v1';
 
@@ -112,6 +112,10 @@ export const api = {
     return request<WorkspaceListPage>(`/workspaces?${q}`, opts);
   },
   workspace: (id: string, opts?: ReadOptions) => request<Workspace>(`/workspaces/${encodeURIComponent(id)}`, opts),
+  /** Open PRs of the workspace's origin, each with its newest scan and stale flag. `mine`/`review` need a credential identity. */
+  pullRequests: (id: string, filter?: 'mine' | 'review', opts?: ReadOptions) => request<PRList>(`/workspaces/${encodeURIComponent(id)}/pull-requests${filter ? `?filter=${filter}` : ''}`, opts),
+  /** Queue a PR scan from a number or canonical PR URL; an omitted profile lets the base commit's config decide. */
+  startPRScan: (id: string, pr: string, profile?: string) => request<Scan>(`/workspaces/${encodeURIComponent(id)}/pr-scans`, { method: 'POST', body: JSON.stringify({ pr, ...(profile ? { profile } : {}) }) }),
   selectFolder: () => request<{ cancelled: boolean; path?: string }>('/system/select-folder', { method: 'POST' }),
   createWorkspace: async (input: { root_path: string; name?: string }): Promise<CreatedWorkspace> => {
     const { data, status } = await requestWithStatus<Workspace>('/workspaces', { method: 'POST', body: JSON.stringify(input) });
@@ -190,6 +194,7 @@ export const api = {
   cloudAIPreview: (scanId: string, findingId: string) => request<CloudAIPreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/preview`, { method: 'POST' }),
   cloudAISend: (scanId: string, findingId: string, payloadSHA256: string, confirmationSHA256: string) => request<CloudAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/send`, { method: 'POST', body: JSON.stringify({ payload_sha256: payloadSHA256, confirmation_sha256: confirmationSHA256 }) }),
   report: (id: string, opts?: ReadOptions) => request<Report>(`/scans/${encodeURIComponent(id)}/report`, opts),
+  diffSummary: (id: string, opts?: ReadOptions) => request<DiffSummary>(`/scans/${encodeURIComponent(id)}/diff-summary`, opts),
   fixedFindings: (scanId: string, opts?: ReadOptions) => request<FixedFindingsResponse>(`/scans/${encodeURIComponent(scanId)}/fixed`, opts),
   /** Diff one scan against another; pass (newer, older) so "new"/"fixed" read correctly. `available:false` means no diff could be computed. */
   compareScans: (id: string, withId: string) => request<CompareResult>(`/scans/${encodeURIComponent(id)}/compare?with=${encodeURIComponent(withId)}`),
