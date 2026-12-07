@@ -1259,7 +1259,11 @@ func TestLargeVolumeDashboardQueries(t *testing.T) {
 	if summary.ActiveScans == 0 {
 		t.Fatalf("expected active scans among 2000, got %#v", summary)
 	}
-	perfguard.Assert(t, "Dashboard/RecentScans+ScanSummary (10x200)", sample, 8, 2*time.Second)
+	// Limit 3.5: observed ratio 1.9-2.6 with the scan-kind indexes in place
+	// (idle and loaded); before the indexes the ratio was 3.95-4.74, so this
+	// limit sits between the two bands and re-catches a regression of
+	// exactly that magnitude.
+	perfguard.Assert(t, "Dashboard/RecentScans+ScanSummary (10x200)", sample, 3.5, 2*time.Second)
 }
 
 // TestLargeVolumeWorkspaceListView measures the exact repository call pattern
