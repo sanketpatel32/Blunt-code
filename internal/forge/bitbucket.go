@@ -102,6 +102,52 @@ func (c *bitbucketClient) BranchTip(ctx context.Context, repo RepoRef, branch st
 	return raw.Target.Hash, nil
 }
 
+// ValidateRepository performs the repository access check required before a
+// credential is trusted for PR work. It does not call /2.0/user: identity is
+// optional and is unavailable for access tokens by design.
+func (c *bitbucketClient) ValidateRepository(ctx context.Context, repo RepoRef) error {
+	path, err := c.repoPath(repo)
+	if err != nil {
+		return err
+	}
+	var raw struct {
+		FullName string `json:"full_name"`
+	}
+	_, err = c.api.getJSON(ctx, "validate repository", c.api.apiURL(path), &raw)
+	if err != nil {
+		return err
+	}
+	owner, name, err := splitFullRepoName(raw.FullName)
+	if err != nil || !strings.EqualFold(owner, repo.Owner) || !strings.EqualFold(name, repo.Repo) {
+		return c.api.protocolError("validate repository", "response repository does not match the requested repository")
+	}
+	return nil
+}
+
+// ValidatePullRequestRead proves pull-request read scope with one bounded
+// open-PR page. It deliberately does not call /2.0/user: identity is optional
+// and unrelated to repository or pull-request access.
+func (c *bitbucketClient) ValidatePullRequestRead(ctx context.Context, repo RepoRef) error {
+	path, err := c.repoPath(repo)
+	if err != nil {
+		return err
+	}
+	query := url.Values{}
+	query.Set("state", "OPEN")
+	query.Set("pagelen", "1")
+	var page struct {
+		Values []any `json:"values"`
+	}
+	_, err = c.api.getJSON(ctx, "validate pull request read", c.api.apiURL(path+"/pullrequests")+"?"+query.Encode(), &page)
+	if err != nil {
+		return err
+	}
+	if page.Values == nil {
+		return c.api.protocolError("validate pull request read", "response did not include a values page")
+	}
+	return nil
+}
+
 func (c *bitbucketClient) Identity(ctx context.Context) (Identity, error) {
 	if c.api.credential.Kind != CredentialBasic {
 		return Identity{}, &Error{Host: HostBitbucket, Op: "identity", Err: ErrNoIdentity, Message: "access tokens and anonymous access do not expose a user identity"}

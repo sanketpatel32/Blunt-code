@@ -38,3 +38,13 @@ func (s Store) Save(value []byte) error {
 	}
 	return os.Rename(tmp, s.Path)
 }
+
+func (s Store) Delete() error {
+	if s.Path == "" {
+		return fmt.Errorf("credential storage path is required")
+	}
+	if err := os.Remove(s.Path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}

@@ -104,6 +104,9 @@ func main() {
 		case "clean":
 			os.Exit(runClean(os.Args[2:], os.Stdout, os.Stderr))
 			return
+		case "auth":
+			os.Exit(runAuth(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+			return
 		case "version", "--version", "-v":
 			fmt.Println(version)
 			return
@@ -580,6 +583,7 @@ func printHelp(w io.Writer) {
 	fmt.Fprintln(w, "  bluntcode stats [path] | bluntcode trends <path> | bluntcode risk <path>")
 	fmt.Fprintln(w, "  bluntcode update check [--json]")
 	fmt.Fprintln(w, "  bluntcode clean [--logs] [--cache] [--vacuum] [--all] [--json]")
+	fmt.Fprintln(w, "  bluntcode auth <login|status|logout> [arguments]")
 	fmt.Fprintln(w, "  bluntcode cli [command]   built-in reference manual and guides")
 	fmt.Fprintln(w, "  "+agentUsage+"   agent helper (docs + scan with --json --quiet)")
 	fmt.Fprintln(w, "  "+llmUsage)
