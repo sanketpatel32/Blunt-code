@@ -77,11 +77,15 @@ func (s *Service) Repository(ctx context.Context, work core.Workspace) (string, 
 }
 
 func NewService(store *Store, resolver CredentialResolver) *Service {
+	// One in-memory ETag cache per service: GitHub list pages are keyed by
+	// credential and URL inside it, so repeated inbox loads and auto-poll
+	// ticks revalidate instead of spending rate limit on unchanged lists.
+	etags := forge.NewETagCache()
 	return &Service{
 		store:    store,
 		resolver: resolver,
 		newForge: func(credential auth.Credential) (forge.Forge, error) {
-			return auth.NewForgeClient(credential, nil)
+			return auth.NewCachedForgeClient(credential, nil, etags)
 		},
 		readOrigin: readOriginURL,
 		checkRef:   checkBranchName,
