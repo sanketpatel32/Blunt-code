@@ -100,6 +100,108 @@ func TestListOpenIdentityMatchIgnoresNames(t *testing.T) {
 	}
 }
 
+type tipForge struct {
+	listForge
+	tips     map[string]string
+	tipCalls map[string]int
+}
+
+func (f *tipForge) BranchTip(_ context.Context, _ forge.RepoRef, branch string) (string, error) {
+	f.tipCalls[branch]++
+	if sha, ok := f.tips[branch]; ok {
+		return sha, nil
+	}
+	return "", errors.New("branch unreadable")
+}
+
+// TestListOpenAttachesVerdictAndStaleness pins the P6 stale rule: a verdict
+// is stale when !SHAMatches(scan head, PR head) or BranchTip(base) differs
+// from the scan's base tip, and BranchTip runs once per distinct base.
+func TestListOpenAttachesVerdictAndStaleness(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	baseTip := strings.Repeat("b", 40)
+	movedTip := strings.Repeat("c", 40)
+	ff := &tipForge{
+		listForge: listForge{
+			identity: forge.Identity{ID: "acct-alice"},
+			prs: []forge.PR{
+				{Number: 1, BaseBranch: "main", HeadSHA: head},                    // fresh
+				{Number: 2, BaseBranch: "main", HeadSHA: head[:12]},               // fresh, Bitbucket-length head
+				{Number: 3, BaseBranch: "main", HeadSHA: strings.Repeat("d", 40)}, // head moved
+				{Number: 4, BaseBranch: "release", HeadSHA: head},                 // base moved
+				{Number: 5, BaseBranch: "gone", HeadSHA: head},                    // base unreadable
+				{Number: 6, BaseBranch: "main", HeadSHA: head},                    // still running
+				{Number: 7, BaseBranch: "main", HeadSHA: head},                    // never scanned
+			},
+		},
+		tips:     map[string]string{"main": baseTip, "release": movedTip},
+		tipCalls: map[string]int{},
+	}
+	svc := listService(fakeResolver{host: forge.HostGitHub}, &ff.listForge)
+	svc.newForge = func(auth.Credential) (forge.Forge, error) { return ff, nil }
+	meta := &core.PRScanMeta{HeadSHA: head, BaseTipSHA: baseTip}
+	done := func(id string) core.Scan {
+		return core.Scan{ID: id, State: "completed", DiffVerdict: "warn", PRMeta: meta}
+	}
+	var gotWorkspace string
+	svc.SetScanLookup(func(_ context.Context, workspaceID string, keys []string) (map[string]core.Scan, error) {
+		gotWorkspace = workspaceID
+		if len(keys) != 7 || keys[0] != "github.com/acme/app#1" {
+			t.Fatalf("keys = %v", keys)
+		}
+		return map[string]core.Scan{
+			keys[0]: done("s1"), keys[1]: done("s2"), keys[2]: done("s3"), keys[3]: done("s4"), keys[4]: done("s5"),
+			keys[5]: {ID: "s6", State: "running"},
+		}, nil
+	})
+	list, err := svc.ListOpen(context.Background(), core.Workspace{ID: "w1", RootPath: t.TempDir()}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotWorkspace != "w1" || !list.IdentityAvailable {
+		t.Fatalf("workspace=%q identity_available=%v", gotWorkspace, list.IdentityAvailable)
+	}
+	want := map[int]string{1: "", 2: "", 3: StaleHeadMoved, 4: StaleBaseMoved, 5: StaleUnverified, 6: ""}
+	for _, item := range list.Items {
+		if item.Number == 7 {
+			if item.Scan != nil {
+				t.Fatalf("#7 was never scanned but carries %+v", item.Scan)
+			}
+			continue
+		}
+		if item.Scan == nil || item.Scan.StaleReason != want[item.Number] || item.Scan.Stale != (want[item.Number] != "") {
+			t.Fatalf("#%d scan = %+v, want stale reason %q", item.Number, item.Scan, want[item.Number])
+		}
+	}
+	if running := list.Items[5].Scan; running.Verdict != "" || running.State != "running" {
+		t.Fatalf("running scan must not carry a verdict: %+v", running)
+	}
+	if list.Items[0].Scan.Verdict != "warn" {
+		t.Fatalf("verdict = %q", list.Items[0].Scan.Verdict)
+	}
+	for branch, calls := range ff.tipCalls {
+		if calls != 1 {
+			t.Fatalf("BranchTip(%s) called %d times, want once per base", branch, calls)
+		}
+	}
+	if ff.tipCalls["main"] != 1 || ff.tipCalls["release"] != 1 || ff.tipCalls["gone"] != 1 {
+		t.Fatalf("tip calls = %v", ff.tipCalls)
+	}
+}
+
+func TestListOpenIdentityProbeNeverFailsUnfilteredList(t *testing.T) {
+	work := core.Workspace{RootPath: t.TempDir()}
+	ff := &listForge{prs: []forge.PR{{Number: 1}}, identityErr: &forge.Error{Err: forge.ErrNoIdentity}}
+	list, err := listService(fakeResolver{host: forge.HostGitHub}, ff).ListOpen(context.Background(), work, "")
+	if err != nil || list.IdentityAvailable || len(list.Items) != 1 {
+		t.Fatalf("list = %+v, err = %v; want items with identity_available=false", list, err)
+	}
+	anon, err := listService(anonResolver{}, &listForge{identity: forge.Identity{ID: "x"}}).ListOpen(context.Background(), work, "")
+	if err != nil || anon.IdentityAvailable {
+		t.Fatalf("anonymous list = %+v, err = %v; want no identity", anon, err)
+	}
+}
+
 func TestListOpenFailsHonestly(t *testing.T) {
 	work := core.Workspace{RootPath: t.TempDir()}
 	t.Run("offline makes no forge call", func(t *testing.T) {

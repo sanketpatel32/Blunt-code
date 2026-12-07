@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -65,7 +66,7 @@ func TestListPullRequestsMapsOutcomes(t *testing.T) {
 		code  string
 	}{
 		{"ok", "?filter=review", nil, 200, `"repository":"github.com/acme/app","items":[{"number":7`},
-		{"omitted count", "", nil, 200, `"omitted":1}`},
+		{"omitted count", "", nil, 200, `"omitted":1,`},
 		{"bad filter", "?filter=all", nil, 400, "INVALID_FILTER"},
 		{"offline", "", prscan.ErrOffline, 409, `"OFFLINE"`},
 		{"no identity", "?filter=mine", &forge.Error{Err: forge.ErrNoIdentity}, 422, "IDENTITY_UNAVAILABLE"},
@@ -86,6 +87,36 @@ func TestListPullRequestsMapsOutcomes(t *testing.T) {
 				t.Fatalf("filter = %q, want review", fake.filter)
 			}
 		})
+	}
+}
+
+// TestWorkspaceReportsPRRepositoryOnlyForForgeRemotes: the inbox tab keys
+// off pr_repository, which appears only when origin parses.
+func TestWorkspaceReportsPRRepositoryOnlyForForgeRemotes(t *testing.T) {
+	s := testServer(t)
+	for _, tc := range []struct {
+		origin string
+		want   string
+	}{
+		{"https://github.com/Acme/App.git", `"pr_repository":"github.com/Acme/App"`},
+		{"https://gitlab.com/acme/app.git", ""},
+	} {
+		root := t.TempDir()
+		for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", tc.origin}} {
+			if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v %s", args, err, out)
+			}
+		}
+		work, err := s.db.CreateWorkspace(context.Background(), core.Workspace{Name: "repo", RootPath: root, GitRepository: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := httptest.NewRecorder()
+		testHandler(s).ServeHTTP(res, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/workspaces/"+work.ID, nil))
+		body := res.Body.String()
+		if res.Code != 200 || (tc.want != "" && !strings.Contains(body, tc.want)) || (tc.want == "" && strings.Contains(body, "pr_repository")) {
+			t.Fatalf("origin %s: status=%d body=%s", tc.origin, res.Code, body)
+		}
 	}
 }
 

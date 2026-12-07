@@ -54,6 +54,77 @@ export interface Workspace {
   root_missing?: boolean;
   /** Which root problem the server found: 'missing' | 'not_directory' | 'unreadable'. */
   root_problem?: string;
+  /** "<host>/<owner>/<repo>" when origin parses as GitHub or Bitbucket (single-workspace GET only); gates the PR inbox. */
+  pr_repository?: string;
+}
+
+/** Forge provenance of a PR diff scan. Every string came from GitHub or Bitbucket: render as inert text only. */
+export interface PRScanMeta {
+  pr_host?: string;
+  pr_repo?: string;
+  pr_number?: number;
+  pr_url?: string;
+  head_sha?: string;
+  base_tip_sha?: string;
+}
+
+export type DiffVerdict = 'pass' | 'warn' | 'block' | 'incomplete';
+export type DiffClass = 'introduced' | 'related' | 'existing' | 'fixed' | 'not_evaluated';
+
+/** One analyzer's execution truth on one side of a diff scan. */
+export interface DiffAnalyzerCoverage {
+  analyzer_id: string;
+  applicable: boolean;
+  outcome: string;
+  evaluated_paths?: string[];
+  unevaluated_paths?: string[];
+}
+
+/** GET /scans/{id}/diff-summary: the durable verdict, tier counts, and per-side coverage. */
+export interface DiffSummary {
+  scan_id: string;
+  state: string;
+  verdict: DiffVerdict;
+  counts: Record<DiffClass, number>;
+  /** `uncovered` lists inputs the materializer skipped or rejected; only its length is shown. */
+  coverage?: Partial<Record<'base' | 'head', { analyzers?: DiffAnalyzerCoverage[] | null; uncovered?: unknown[] | null }>>;
+  incomplete: boolean;
+  head_sha?: string;
+  base_sha?: string;
+  diff_source?: string;
+}
+
+/** The inbox view of a PR's newest scan; `verdict` only once it finished. */
+export interface ListedPRScan {
+  id: string;
+  state: string;
+  verdict?: DiffVerdict;
+  profile?: string;
+  finished_at?: string | null;
+  stale: boolean;
+  stale_reason?: 'head_moved' | 'base_moved' | 'unverified';
+}
+
+/** One open pull request. title/author/branches are attacker-controlled. */
+export interface ListedPR {
+  number: number;
+  title: string;
+  author: string;
+  url: string;
+  updated_at: string;
+  base_branch: string;
+  head_branch: string;
+  head_sha: string;
+  from_fork: boolean;
+  requested_reviewers: string[] | null;
+  scan?: ListedPRScan;
+}
+
+export interface PRList {
+  repository: string;
+  items: ListedPR[];
+  omitted: number;
+  identity_available?: boolean;
 }
 
 export interface Scan {
@@ -62,6 +133,9 @@ export interface Scan {
   state: string;
   profile?: string;
   kind?: string;
+  diff_source?: string;
+  diff_verdict?: DiffVerdict;
+  pr_meta?: PRScanMeta;
   started_at?: string | null;
   finished_at?: string | null;
   total_findings?: number;
@@ -264,6 +338,8 @@ export interface Finding {
   metadata?: Record<string, unknown>;
   /** Computed per scan by the backend; `suppressed` marks a fingerprint dismissed for this workspace. */
   status?: 'new' | 'persistent' | 'suppressed';
+  /** Diff scans only: the finding's tier against the base. */
+  diff_class?: DiffClass;
 }
 
 /** One dismissed fingerprint on a workspace; `reason` is the optional human note (≤500 chars). */

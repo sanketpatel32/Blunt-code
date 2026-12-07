@@ -41,6 +41,33 @@ type Service struct {
 	readOrigin func(context.Context, string) (string, error)
 	checkRef   func(context.Context, string) error
 	offline    func(context.Context) bool
+	latestScan ScanLookup
+}
+
+// ScanLookup returns the newest PR scan per diff key (see ScanKey) in one
+// workspace. Keys with no scan are simply absent from the map.
+type ScanLookup func(ctx context.Context, workspaceID string, keys []string) (map[string]core.Scan, error)
+
+// SetScanLookup lets ListOpen attach each PR's latest scan verdict. Without
+// it (the headless CLI) the list carries no scan state.
+func (s *Service) SetScanLookup(fn ScanLookup) { s.latestScan = fn }
+
+// ScanKey is the diff key every scan of one pull request shares.
+func ScanKey(repo forge.RepoRef, number int) string {
+	return strings.ToLower(string(repo.Host)+"/"+repo.Owner+"/"+repo.Repo) + "#" + strconv.Itoa(number)
+}
+
+// Repository returns "<host>/<owner>/<repo>" when the workspace's origin
+// parses as a supported forge remote. It reads local git config only.
+func (s *Service) Repository(ctx context.Context, work core.Workspace) (string, error) {
+	if !work.GitRepository {
+		return "", fmt.Errorf("%w: workspace is not a git repository", ErrInvalidInput)
+	}
+	repo, err := s.workspaceRepo(ctx, work)
+	if err != nil {
+		return "", err
+	}
+	return string(repo.Host) + "/" + repo.Owner + "/" + repo.Repo, nil
 }
 
 func NewService(store *Store, resolver CredentialResolver) *Service {
@@ -103,7 +130,7 @@ func (s *Service) BuildRequest(ctx context.Context, work core.Workspace, prInput
 		}
 		repo = urlRepo
 	}
-	key := strings.ToLower(string(repo.Host)+"/"+repo.Owner+"/"+repo.Repo) + "#" + strconv.Itoa(number)
+	key := ScanKey(repo, number)
 	return scans.DiffRequest{
 		DiffSource:   "pr",
 		DiffKey:      key,
@@ -149,6 +176,29 @@ type ListedPR struct {
 	HeadSHA            string    `json:"head_sha"`
 	FromFork           bool      `json:"from_fork"`
 	RequestedReviewers []string  `json:"requested_reviewers"`
+	// Scan is the PR's newest scan in this workspace, when one exists.
+	Scan *ListedScan `json:"scan,omitempty"`
+}
+
+// Stale reasons. A finished verdict is stale when the PR head moved, the
+// base branch tip moved, or freshness could not be proven (no pinned SHAs,
+// or the base tip could not be read).
+const (
+	StaleHeadMoved  = "head_moved"
+	StaleBaseMoved  = "base_moved"
+	StaleUnverified = "unverified"
+)
+
+// ListedScan is the inbox view of a PR's newest scan. Verdict is set only
+// once the scan finished, and Stale applies only to finished scans.
+type ListedScan struct {
+	ID          string     `json:"id"`
+	State       string     `json:"state"`
+	Verdict     string     `json:"verdict,omitempty"`
+	Profile     string     `json:"profile,omitempty"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	Stale       bool       `json:"stale"`
+	StaleReason string     `json:"stale_reason,omitempty"`
 }
 
 type PRList struct {
@@ -158,6 +208,9 @@ type PRList struct {
 	// (for example a deleted-fork source). They are left out of Items and,
 	// since their metadata is unusable, are not matched against filters.
 	Omitted int `json:"omitted"`
+	// IdentityAvailable says the credential exposes an account ID, so the
+	// mine and review filters can work.
+	IdentityAvailable bool `json:"identity_available"`
 }
 
 // ListOpen lists the open pull requests of the workspace's origin repository.
@@ -203,8 +256,14 @@ func (s *Service) ListOpen(ctx context.Context, work core.Workspace, filter stri
 			return PRList{}, &sentinelError{message: "the credential's identity has no account ID to match pull requests against", sentinel: forge.ErrNoIdentity}
 		}
 		userID = identity.ID
+	} else if credential.Kind != auth.KindAnonymous {
+		// Probe only: an unfiltered list never fails because the
+		// credential has no identity; the filters are just unavailable.
+		if identity, err := client.Identity(ctx); err == nil {
+			userID = identity.ID
+		}
 	}
-	list := PRList{Repository: string(repo.Host) + "/" + repo.Owner + "/" + repo.Repo, Items: []ListedPR{}, Omitted: omitted}
+	list := PRList{Repository: string(repo.Host) + "/" + repo.Owner + "/" + repo.Repo, Items: []ListedPR{}, Omitted: omitted, IdentityAvailable: userID != ""}
 	for _, pr := range prs {
 		if filter == FilterMine && pr.AuthorID != userID {
 			continue
@@ -222,7 +281,65 @@ func (s *Service) ListOpen(ctx context.Context, work core.Workspace, filter stri
 			RequestedReviewers: reviewers,
 		})
 	}
+	if err := s.attachScans(ctx, client, repo, work, list.Items); err != nil {
+		return PRList{}, err
+	}
 	return list, nil
+}
+
+// attachScans adds each PR's newest scan and marks finished verdicts stale
+// when !SHAMatches(scan head, PR head) or the live base tip differs from the
+// scan's base tip. BranchTip runs once per distinct base branch, and only
+// for PRs whose head still matches.
+func (s *Service) attachScans(ctx context.Context, client forge.Forge, repo forge.RepoRef, work core.Workspace, items []ListedPR) error {
+	if s.latestScan == nil || len(items) == 0 {
+		return nil
+	}
+	keys := make([]string, len(items))
+	for i, item := range items {
+		keys[i] = ScanKey(repo, item.Number)
+	}
+	latest, err := s.latestScan(ctx, work.ID, keys)
+	if err != nil {
+		return fmt.Errorf("load pull request scans: %w", err)
+	}
+	// An empty tip records a failed BranchTip, so a failing base branch is
+	// asked once too.
+	tips := map[string]string{}
+	for i := range items {
+		scan, ok := latest[keys[i]]
+		if !ok {
+			continue
+		}
+		view := &ListedScan{ID: scan.ID, State: scan.State, Profile: scan.Profile, FinishedAt: scan.FinishedAt}
+		items[i].Scan = view
+		if scan.State != "completed" && scan.State != "completed_with_warnings" {
+			continue
+		}
+		view.Verdict = scan.DiffVerdict
+		if scan.PRMeta == nil {
+			view.StaleReason = StaleUnverified
+		} else if !forge.SHAMatches(scan.PRMeta.HeadSHA, items[i].HeadSHA) {
+			view.StaleReason = StaleHeadMoved
+		} else {
+			base := items[i].BaseBranch
+			current, seen := tips[base]
+			if !seen {
+				if sha, err := client.BranchTip(ctx, repo, base); err == nil {
+					current = sha
+				}
+				tips[base] = current
+			}
+			switch {
+			case current == "":
+				view.StaleReason = StaleUnverified
+			case !forge.SHAMatches(scan.PRMeta.BaseTipSHA, current):
+				view.StaleReason = StaleBaseMoved
+			}
+		}
+		view.Stale = view.StaleReason != ""
+	}
+	return nil
 }
 
 // forgeError scrubs credential material while keeping the forge sentinel

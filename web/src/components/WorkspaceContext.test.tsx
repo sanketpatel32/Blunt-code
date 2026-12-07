@@ -55,3 +55,12 @@ describe('WorkspaceContextSidebar', () => {
     expect(nav).not.toBeNull();
   });
 });
+
+describe('workspaceSections', () => {
+  it('lists Pull requests only when the workspace remote parses', async () => {
+    render(<span />);
+    const { workspaceSections } = await import('./WorkspaceContext');
+    expect(workspaceSections('ws-1').map((s) => s.key)).not.toContain('pulls');
+    expect(workspaceSections('ws-1', { pullRequests: true }).find((s) => s.key === 'pulls')?.route).toEqual({ page: 'pulls', id: 'ws-1' });
+  });
+});
