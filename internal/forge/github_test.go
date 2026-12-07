@@ -16,7 +16,7 @@ func githubPRFixture(number int, owner, repo string) string {
 	return fmt.Sprintf(`{
 		"number": %d,
 		"title": "Fix parser",
-		"user": {"login": "alice"},
+		"user": {"login": "alice", "id": 101},
 		"html_url": "https://github.com/acme/app/pull/%d",
 		"updated_at": "2026-12-01T10:20:30Z",
 		"base": {"ref": "main"},
@@ -30,7 +30,7 @@ func githubPRFixture(number int, owner, repo string) string {
 				"owner": {"login": %q}
 			}
 		},
-		"requested_reviewers": [{"login": "bob"}, {"login": "carol"}]
+		"requested_reviewers": [{"login": "bob", "id": 202}, {"login": "carol", "id": 303}]
 	}`, number, number, sha, repo, fullName, "https://github.com/"+fullName, owner)
 }
 
@@ -63,6 +63,9 @@ func TestGitHubGetPR(t *testing.T) {
 	if strings.Join(pr.RequestedReviewers, ",") != "bob,carol" {
 		t.Fatalf("reviewers = %v", pr.RequestedReviewers)
 	}
+	if pr.AuthorID != "101" || strings.Join(pr.RequestedReviewerIDs, ",") != "202,303" {
+		t.Fatalf("account IDs = %q %v, want 101 [202 303]", pr.AuthorID, pr.RequestedReviewerIDs)
+	}
 	requests := transport.snapshot()
 	if len(requests) != 1 {
 		t.Fatalf("requests = %d, want 1", len(requests))
@@ -88,7 +91,7 @@ func TestGitHubListOpenPRs(t *testing.T) {
 		writeJSON(w, http.StatusOK, "["+githubPRFixture(8, "acme", "app")+"]")
 	}), Credential{})
 
-	prs, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostGitHub, Owner: "acme", Repo: "app"})
+	prs, _, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostGitHub, Owner: "acme", Repo: "app"})
 	if err != nil {
 		t.Fatalf("ListOpenPRs() error = %v", err)
 	}
@@ -115,7 +118,7 @@ func TestGitHubListOpenPRsPaginatesSameHost(t *testing.T) {
 		}
 	}), Credential{})
 
-	prs, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostGitHub, Owner: "acme", Repo: "app"})
+	prs, _, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostGitHub, Owner: "acme", Repo: "app"})
 	if err != nil {
 		t.Fatalf("ListOpenPRs() error = %v", err)
 	}
@@ -134,13 +137,42 @@ func TestGitHubListOpenPRsPaginatesSameHost(t *testing.T) {
 	}
 }
 
+func githubDeletedForkPRFixture(number int) string {
+	return strings.Replace(githubPRFixture(number, "gone", "app"), `"repo": {`, `"repo": null, "was_repo": {`, 1)
+}
+
+// TestGitHubListOpenPRsSkipsUnreadablePR pins the list contract: one
+// deleted-fork (or otherwise unconvertible) PR in the middle of a page is
+// counted and skipped instead of failing the whole list.
+func TestGitHubListOpenPRsSkipsUnreadablePR(t *testing.T) {
+	client, _ := newTestForge(t, HostGitHub, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/pulls/2") {
+			writeJSON(w, http.StatusOK, githubDeletedForkPRFixture(2))
+			return
+		}
+		writeJSON(w, http.StatusOK, "["+githubPRFixture(1, "acme", "app")+","+githubDeletedForkPRFixture(2)+","+githubPRFixture(3, "forkowner", "app")+"]")
+	}), Credential{})
+	repo := RepoRef{Host: HostGitHub, Owner: "acme", Repo: "app"}
+
+	prs, omitted, err := client.ListOpenPRs(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("ListOpenPRs() error = %v", err)
+	}
+	if len(prs) != 2 || prs[0].Number != 1 || prs[1].Number != 3 || omitted != 1 {
+		t.Fatalf("ListOpenPRs() = %d PRs %#v, omitted %d; want #1 and #3, omitted 1", len(prs), prs, omitted)
+	}
+	if _, err := client.GetPR(context.Background(), repo, 2); !errors.Is(err, ErrDeletedFork) {
+		t.Fatalf("GetPR(deleted fork) error = %v, want ErrDeletedFork", err)
+	}
+}
+
 func TestGitHubListOpenPRsRefusesOffHostPaginationBeforeTransport(t *testing.T) {
 	client, transport := newTestForge(t, HostGitHub, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Link", "<https://evil.example/repos/acme/app/pulls?page=2>; rel=\"next\"")
 		writeJSON(w, http.StatusOK, "["+githubPRFixture(1, "acme", "app")+"]")
 	}), Credential{})
 
-	_, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostGitHub, Owner: "acme", Repo: "app"})
+	_, _, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostGitHub, Owner: "acme", Repo: "app"})
 	if !errors.Is(err, ErrProtocol) {
 		t.Fatalf("ListOpenPRs() error = %v, want ErrProtocol", err)
 	}

@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/core"
@@ -132,6 +133,11 @@ type scanConfig struct {
 	gate        scans.GateConfig
 	failOnSet   bool
 	baselineSet bool
+	// pr is the `bluntcode pr scan` target (number or URL); prRequest is the
+	// prepared local request. PR scans exit on the server-computed verdict,
+	// whose gate comes from --fail-on or the PR's base commit config.
+	pr        string
+	prRequest *scans.DiffRequest
 }
 
 // parseScanFlags parses and validates the scan command line. Parse and
@@ -633,7 +639,9 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 	timedOut := false
 	var scan core.Scan
 	var err error
-	if cfg.diff != "" {
+	if cfg.prRequest != nil {
+		scan, err = app.scans.StartDiff(ctx, work, *cfg.prRequest)
+	} else if cfg.diff != "" {
 		diffSource := "local"
 		if cfg.hookPreCommit {
 			diffSource = "hook"
@@ -650,7 +658,11 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		return scanRunResult{code: 3, timedOut: timedOut}
 	}
 	if !cfg.quiet {
-		fmt.Fprintf(stderr, "scanning %s (profile %s, timeout %s)\n", work.RootPath, cfg.profile, cfg.timeout)
+		profile := cfg.profile
+		if profile == "" {
+			profile = "from base config"
+		}
+		fmt.Fprintf(stderr, "scanning %s (profile %s, timeout %s)\n", work.RootPath, profile, cfg.timeout)
 	}
 	// Subscribe after start: the bus replays its per-scan history, so no
 	// already-emitted event (including an instant terminal one) is lost.
@@ -773,6 +785,9 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 	code := scanExitCode(summary.state, summary.timedOut)
 	if summary.diffScan && summary.diffVerdict == "incomplete" {
 		code = 3
+	}
+	if cfg.pr != "" {
+		return scanRunResult{code: prVerdictExitCode(code, summary.diffVerdict, stderr), timedOut: timedOut}
 	}
 	// Baseline mode always reports how much debt was inherited versus what the
 	// scan added, even without gate flags (which leave the exit code alone).
@@ -1080,14 +1095,22 @@ func scanEventData(event events.Event) map[string]any {
 // the hosting terminal or forge additional log lines. C1 controls
 // (U+0080-U+009F) are stripped too: U+009B is the single-byte CSI introducer
 // some UTF-8 terminals honor, so control sequences do not need an ESC byte.
+// Invisible format characters (Unicode Cf: bidi embeddings, overrides and
+// isolates, LRM/RLM/ALM, zero-width characters, BOM, tag characters) are
+// dropped, since an RLO can visually reorder a table row and spoof a column;
+// U+2028/U+2029 become spaces like other line breaks. Visible non-ASCII
+// text is kept.
 // The JSON output path is unaffected: encoding/json always escapes control
 // characters itself.
 func terminalSafe(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+		switch {
+		case r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == '\u2028' || r == '\u2029':
 			r = ' '
+		case unicode.Is(unicode.Cf, r):
+			continue
 		}
 		b.WriteRune(r)
 	}
@@ -1200,7 +1223,7 @@ func writeTopFindings(w io.Writer, findings []analyzers.Finding, n int) {
 		if rule == "" {
 			rule = string(f.Category)
 		}
-		fmt.Fprintf(w, "  %s %s - %s:%d\n", strings.ToUpper(string(f.Severity)), rule, f.RelativePath, f.StartLine)
+		fmt.Fprintf(w, "  %s %s - %s:%d\n", terminalSafe(strings.ToUpper(string(f.Severity))), terminalSafe(rule), terminalSafe(f.RelativePath), f.StartLine)
 	}
 }
 

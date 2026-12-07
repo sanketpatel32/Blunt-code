@@ -1,5 +1,5 @@
 import { FEATURES } from './features';
-export type Route = { page: 'home' | 'workspaces' | 'workspace' | 'files' | 'history' | 'scan' | 'search' | 'tools' | 'pentest' | 'rules' | 'settings' | 'about' | 'cli' | 'not-found'; id?: string; q?: string };
+export type Route = { page: 'home' | 'workspaces' | 'workspace' | 'files' | 'history' | 'pulls' | 'scan' | 'search' | 'tools' | 'pentest' | 'rules' | 'settings' | 'about' | 'cli' | 'not-found'; id?: string; q?: string };
 
 /**
  * One path segment, percent-decoded. The browser hands us the still-encoded
@@ -22,6 +22,7 @@ export function parseRoute(pathname = window.location.pathname, search = window.
   if (segments[0] === 'workspaces' && segments[2] === 'pentest') return withQuery({ page: 'pentest', id: segments[1] });
   if (segments[0] === 'workspaces' && segments[2] === 'files') return withQuery({ page: 'files', id: segments[1] });
   if (segments[0] === 'workspaces' && segments[2] === 'scans') return withQuery({ page: 'history', id: segments[1] });
+  if (segments[0] === 'workspaces' && segments[2] === 'pull-requests') return withQuery({ page: 'pulls', id: segments[1] });
   if (segments[0] === 'workspaces' && segments[1]) return withQuery({ page: 'workspace', id: segments[1] });
   if (segments[0] === 'workspaces') return withQuery({ page: 'workspaces' });
   if (segments[0] === 'scans' && segments[1]) return withQuery({ page: 'scan', id: segments[1] });
@@ -40,6 +41,7 @@ export function href(route: Route) {
   else if (route.page === 'workspace') path = `/workspaces/${route.id}`;
   else if (route.page === 'files') path = `/workspaces/${route.id}/files`;
   else if (route.page === 'history') path = `/workspaces/${route.id}/scans`;
+  else if (route.page === 'pulls') path = `/workspaces/${route.id}/pull-requests`;
   else if (route.page === 'pentest' && route.id) path = `/workspaces/${route.id}/pentest`;
   else if (route.page === 'scan') path = `/scans/${route.id}`;
   else if (route.page === 'cli') path = '/cli';

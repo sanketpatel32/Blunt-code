@@ -37,8 +37,8 @@ func bitbucketPRFixtureWithSourceRepository(id int, owner, repo, sourceRepositor
 			"commit": {"hash": %q}
 		},
 		"reviewers": [
-			{"display_name": "Bob B", "nickname": "bob"},
-			{"display_name": "Carol C", "nickname": "carol"}
+			{"display_name": "Bob B", "nickname": "bob", "account_id": "acct-2"},
+			{"display_name": "Carol C", "nickname": "carol", "uuid": "{carol-uuid}"}
 		]
 	}`, id, id, sha40('c'), sourceRepository, hash)
 }
@@ -73,6 +73,9 @@ func TestBitbucketGetPR(t *testing.T) {
 	if strings.Join(pr.RequestedReviewers, ",") != "bob,carol" {
 		t.Fatalf("reviewers = %v", pr.RequestedReviewers)
 	}
+	if pr.AuthorID != "acct-1" || strings.Join(pr.RequestedReviewerIDs, ",") != "acct-2,{carol-uuid}" {
+		t.Fatalf("account IDs = %q %v, want acct-1 [acct-2 {carol-uuid}]", pr.AuthorID, pr.RequestedReviewerIDs)
+	}
 	requests := transport.snapshot()
 	if len(requests) != 1 {
 		t.Fatalf("requests = %d, want 1", len(requests))
@@ -99,7 +102,7 @@ func TestBitbucketListOpenPRs(t *testing.T) {
 		writeJSON(w, http.StatusOK, `{"pagelen":1,"page":1,"values":[`+bitbucketPRFixture(46, "acme", "app")+`]}`)
 	}), Credential{})
 
-	prs, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostBitbucket, Owner: "acme", Repo: "app"})
+	prs, _, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostBitbucket, Owner: "acme", Repo: "app"})
 	if err != nil {
 		t.Fatalf("ListOpenPRs() error = %v", err)
 	}
@@ -126,7 +129,7 @@ func TestBitbucketListOpenPRsPaginatesSameHost(t *testing.T) {
 		}
 	}), Credential{})
 
-	prs, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostBitbucket, Owner: "acme", Repo: "app"})
+	prs, _, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostBitbucket, Owner: "acme", Repo: "app"})
 	if err != nil {
 		t.Fatalf("ListOpenPRs() error = %v", err)
 	}
@@ -145,12 +148,28 @@ func TestBitbucketListOpenPRsPaginatesSameHost(t *testing.T) {
 	}
 }
 
+// TestBitbucketListOpenPRsSkipsUnreadablePR: a deleted-fork PR in the middle
+// of the page is counted and skipped, never fatal to the list.
+func TestBitbucketListOpenPRsSkipsUnreadablePR(t *testing.T) {
+	client, _ := newTestForge(t, HostBitbucket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, `{"values":[`+bitbucketPRFixture(1, "acme", "app")+`,`+bitbucketPRFixtureWithSourceRepository(2, "gone", "app", "null")+`,`+bitbucketPRFixture(3, "forkws", "app")+`]}`)
+	}), Credential{})
+
+	prs, omitted, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostBitbucket, Owner: "acme", Repo: "app"})
+	if err != nil {
+		t.Fatalf("ListOpenPRs() error = %v", err)
+	}
+	if len(prs) != 2 || prs[0].Number != 1 || prs[1].Number != 3 || omitted != 1 {
+		t.Fatalf("ListOpenPRs() = %d PRs %#v, omitted %d; want #1 and #3, omitted 1", len(prs), prs, omitted)
+	}
+}
+
 func TestBitbucketListOpenPRsRefusesOffHostPaginationBeforeTransport(t *testing.T) {
 	client, transport := newTestForge(t, HostBitbucket, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, `{"pagelen":1,"page":1,"next":"https://evil.example/2.0/repositories/acme/app/pullrequests?page=2","values":[`+bitbucketPRFixture(1, "acme", "app")+`]}`)
 	}), Credential{})
 
-	_, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostBitbucket, Owner: "acme", Repo: "app"})
+	_, _, err := client.ListOpenPRs(context.Background(), RepoRef{Host: HostBitbucket, Owner: "acme", Repo: "app"})
 	if !errors.Is(err, ErrProtocol) {
 		t.Fatalf("ListOpenPRs() error = %v, want ErrProtocol", err)
 	}

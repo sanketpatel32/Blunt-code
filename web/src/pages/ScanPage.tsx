@@ -13,6 +13,7 @@ import { useTicker } from '../hooks/useTicker';
 import { ErrorPanel, Loading, SeverityCounts } from '../components/ui';
 import { SkeletonLines } from '../components/skeletons';
 import { ReportView } from './report/ReportView';
+import { PRReport } from './report/PRReport';
 import { pushNotification } from '../lib/notifications';
 import { analyzerMeta, categoryColor, CATEGORY_LABELS, FINDING_CATEGORY_LABELS } from '../lib/analyzerCatalog';
 import { useReducedMotion } from '../hooks/useReducedMotion';
@@ -144,6 +145,10 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
   </>} /></div>;
   if (!current) return <div className="page"><Loading /></div>;
   const live = !terminal;
+  /** Diff scans (PR scans included) are judged by their verdict, not by the
+   *  head side's whole-file severity mix, which counts Existing findings too. */
+  const diffScan = current.kind === 'diff';
+  const diffVerdict = diffScan ? current.diff_verdict : undefined;
   // The badge follows the event log: analyzers running means "Running", not
   // the stale "Preparing" the last persisted state carried.
   const state = scanStateDisplay(live ? effectiveLiveState(events, current.state) : current.state);
@@ -191,28 +196,31 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
     : current.state === 'failed' ? 'Scan failed'
       : current.state === 'cancelled' ? 'Scan cancelled'
         : interrupted ? 'Scan interrupted'
+          : diffScan ? DIFF_HEADLINES[diffVerdict ?? ''] ?? 'Diff scanned'
           : total === 0
             ? incomplete ? 'No findings' : 'All clear'
             : bandFor(riskGrade(score)).label;
   /* Real counts, still exact. `count()` formats 2899 as "2,899" for reading;
      the aria-label keeps the raw digits so assistive tech is not read a
      comma-separated number one character at a time. */
-  const stats: string[] = total === 0 ? [] : [`${count(total)} ${total === 1 ? 'finding' : 'findings'}`];
-  if (critical > 0) stats.push(`${count(critical)} critical`);
+  const stats: string[] = total === 0 || diffScan ? [] : [`${count(total)} ${total === 1 ? 'finding' : 'findings'}`];
+  if (critical > 0 && !diffScan) stats.push(`${count(critical)} critical`);
   const statsLabel = stats.join(', ');
   const caveat = interrupted ? 'partial results below' : incomplete ? 'coverage incomplete' : '';
   const runs = current.analyzer_runs ?? [];
   const coverage = coverageFromRuns(runs);
-  const explanation = graded && grade ? gradeExplanation(counts, coverage) : null;
+  const explanation = graded && grade && !diffScan ? gradeExplanation(counts, coverage) : null;
   /** Card accent follows the worst finding on the page: danger > warning > success > neutral. */
-  const heroTone = live ? 'live' : critical > 0 || (counts.high ?? 0) > 0 ? 'danger' : (counts.medium ?? 0) > 0 || incomplete ? 'warning' : total === 0 ? 'success' : 'neutral';
+  const heroTone = live ? 'live' : diffVerdict ? DIFF_TONES[diffVerdict] : critical > 0 || (counts.high ?? 0) > 0 ? 'danger' : (counts.medium ?? 0) > 0 || incomplete ? 'warning' : total === 0 ? 'success' : 'neutral';
   const startedText = date(current.started_at);
   const durationText = elapsed(current.started_at, current.finished_at);
   return <div className="page scan-page">
     <header className="scan-hero" data-tone={heroTone}>
       <div className="scan-hero-main">
         <div className="scan-hero-title-row" title={explanation ?? undefined}>
-          {graded && grade
+          {diffVerdict && !live
+            ? <GradeTile grade={null} placeholder={diffVerdict === 'pass' ? '✓' : diffVerdict === 'block' ? '✕' : '!'} tone={diffVerdict === 'pass' ? 'clear' : 'warning'} size="lg" className="scan-grade scan-grade-clear" />
+            : graded && grade
             ? <GradeTile grade={grade} size="lg" flip className={`scan-grade${coveragePartial(coverage) ? ' grade-provisional' : ''}`} />
             : current.state === 'failed' || current.state === 'cancelled'
               ? <GradeTile grade={null} placeholder="✕" tone="warning" size="lg" className="scan-grade scan-grade-clear" />
@@ -287,7 +295,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
         {current.error_summary && <div className="inline-warning">{current.error_summary}</div>}
       </aside>
     </section>}
-    {terminal && total > 0 && <section className="analysis-verdict verdict-card" data-tone={heroTone} aria-label="Verdict">
+    {terminal && total > 0 && !diffScan && <section className="analysis-verdict verdict-card" data-tone={heroTone} aria-label="Verdict">
       <div className="verdict-distro">
         <h2 className="sr-only">Findings by severity</h2>
         <div className="verdict-distro-donut"><SeverityDonut counts={counts} size={132} /></div>
@@ -313,7 +321,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
         <div className="verdict-stat"><dt><Cpu className="verdict-stat-icon" aria-hidden="true" />Analyzers ran</dt><dd>{coverage ? `${coverage.succeeded} of ${coverage.total}` : '—'}</dd></div>
       </dl>
     </section>}
-    {terminal && total > 0 && <ScanFacets scanId={id} />}
+    {terminal && total > 0 && !diffScan && <ScanFacets scanId={id} />}
     {current.state === 'failed' && <section className="scan-failed-panel" role="alert">
       <AlertOctagon className="scan-failed-icon" aria-hidden="true" />
       <div className="scan-failed-copy">
@@ -321,14 +329,20 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
       </div>
       {current.workspace_id && <Button size="sm" onClick={() => void rerun()} disabled={rerunning}><RotateCcw className="mr-1.5 h-4 w-4" aria-hidden="true" />{rerunning ? 'Starting…' : 'Re-run'}</Button>}
     </section>}
-    {terminal && (current.fixed_count ?? 0) > 0 && (current.state === 'completed' || current.state === 'completed_with_warnings'
+    {terminal && !diffScan && (current.fixed_count ?? 0) > 0 && (current.state === 'completed' || current.state === 'completed_with_warnings'
       ? <WhatChanged scanId={id} fixedCount={current.fixed_count ?? 0} />
       : current.state === 'cancelled' || current.state === 'interrupted'
         ? <CancelledDiffNote fixedCount={current.fixed_count ?? 0} state={current.state} />
         : null)}
-    {terminal && <ReportView scanId={id} notify={notify} go={go} runs={current.analyzer_runs ?? []} onCountsChanged={() => { void scanReload(); }} />}
+    {terminal && (diffScan
+      ? graded && <PRReport scan={current} notify={notify} go={go} runs={current.analyzer_runs ?? []} onCountsChanged={() => { void scanReload(); }} />
+      : <ReportView scanId={id} notify={notify} go={go} runs={current.analyzer_runs ?? []} onCountsChanged={() => { void scanReload(); }} />)}
   </div>;
 }
+
+/** Hero headline and card tone per diff verdict. */
+const DIFF_HEADLINES: Record<string, string> = { pass: 'Pass', warn: 'Warn', block: 'Block', incomplete: 'Incomplete' };
+const DIFF_TONES: Record<string, string> = { pass: 'success', warn: 'warning', block: 'danger', incomplete: 'warning' };
 
 /** Stripe/Linear bento progress: 4px height card, shimmer indeterminate 1.6s, spring determinate width, success/danger terminal. */
 function ScanProgressBar({ scan, events }: { scan: Scan; events: ScanEvent[] }) {

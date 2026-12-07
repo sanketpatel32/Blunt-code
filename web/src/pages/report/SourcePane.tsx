@@ -18,6 +18,7 @@ function previewErrorText(error: unknown): string {
   if (text.startsWith('SOURCE_PATH_UNAVAILABLE')) return 'No source preview is available for this finding — it was reported at the project level.';
   if (text.startsWith('SOURCE_NOT_A_FILE')) return 'Only source files can be previewed.';
   if (text.startsWith('FINDING_NOT_FOUND')) return 'This finding is no longer in the report, so there is nothing to preview.';
+  if (text.startsWith('SOURCE_UNAVAILABLE')) return 'The pinned source for this scan is no longer available. Pull request content lives in the app-owned store and is removed when old scans are pruned. Rescan to view it.';
   return text;
 }
 
@@ -284,7 +285,7 @@ export function SourcePane({
       </div>
       <div className="source-pane-body">
         {preview.loading ? <SkeletonLines lines={8} /> : preview.error ? <div className="source-pane-error" role="note"><strong>Preview unavailable</strong>{previewErrorText(preview.error)}</div> : data ? <>
-          <p className="source-provenance" role="note">{data.note ?? 'Current source near this finding.'}</p>
+          <p className="source-provenance" role="note">{data.note ?? (pinnedDiffScan ? 'Source pinned to the commit this scan read.' : 'Current source near this finding.')}</p>
           <pre className="code-preview">{data.lines.map((line) => <code key={line.number} className={line.number >= (data.highlight_start_line ?? 0) && line.number <= (data.highlight_end_line ?? 0) ? 'highlight' : ''}><span aria-hidden="true">{line.number}</span>{line.text || ' '}</code>)}</pre>
         </> : null}
       </div>

@@ -49,7 +49,10 @@ type Identity struct {
 // Forge is the read-only pull request API used by PR scans.
 type Forge interface {
 	GetPR(ctx context.Context, repo RepoRef, number int) (PR, error)
-	ListOpenPRs(ctx context.Context, repo RepoRef) ([]PR, error)
+	// ListOpenPRs skips open PRs that cannot be converted (for example a
+	// deleted-fork source) and reports how many it skipped, so one hostile or
+	// broken PR cannot hide the rest of the list.
+	ListOpenPRs(ctx context.Context, repo RepoRef) (prs []PR, omitted int, err error)
 	BranchTip(ctx context.Context, repo RepoRef, branch string) (string, error) // full SHA
 	Identity(ctx context.Context) (Identity, error)                             // may return ErrNoIdentity
 }
@@ -79,6 +82,12 @@ type PR struct {
 	HeadRepo                        RepoRef
 	FromFork                        bool
 	RequestedReviewers              []string
+
+	// AuthorID and RequestedReviewerIDs carry the host's immutable account
+	// IDs (same form as Identity.ID); identity filters compare these, never
+	// display names. Empty when the host omitted the ID.
+	AuthorID             string
+	RequestedReviewerIDs []string
 }
 
 // SHAMatches compares a full 40-character SHA with an API-supplied SHA. Full

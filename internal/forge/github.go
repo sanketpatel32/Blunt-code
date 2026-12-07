@@ -46,35 +46,37 @@ func (c *githubClient) GetPR(ctx context.Context, repo RepoRef, number int) (PR,
 	return pr, nil
 }
 
-func (c *githubClient) ListOpenPRs(ctx context.Context, repo RepoRef) ([]PR, error) {
+func (c *githubClient) ListOpenPRs(ctx context.Context, repo RepoRef) ([]PR, int, error) {
 	path, err := c.repoPath(repo)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	query := url.Values{}
 	query.Set("state", "open")
 	query.Set("per_page", "50")
 	nextURL := c.api.apiURL(path+"/pulls") + "?" + query.Encode()
 	var out []PR
+	omitted := 0
 	for nextURL != "" {
 		var page []githubPR
 		header, err := c.api.getJSON(ctx, "list pull requests", nextURL, &page)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, raw := range page {
 			pr, err := c.convertPR(raw, repo)
 			if err != nil {
-				return nil, err
+				omitted++
+				continue
 			}
 			out = append(out, pr)
 		}
 		nextURL, err = parseGitHubNextLink(header.Get("Link"))
 		if err != nil {
-			return nil, c.api.protocolError("list pull requests", err.Error())
+			return nil, 0, c.api.protocolError("list pull requests", err.Error())
 		}
 	}
-	return out, nil
+	return out, omitted, nil
 }
 
 func (c *githubClient) BranchTip(ctx context.Context, repo RepoRef, branch string) (string, error) {
@@ -138,11 +140,7 @@ func (c *githubClient) Identity(ctx context.Context) (Identity, error) {
 	if raw.Login == "" {
 		return Identity{}, c.api.protocolError("identity", "response did not include a login")
 	}
-	id := ""
-	if raw.ID != 0 {
-		id = strconv.FormatInt(raw.ID, 10)
-	}
-	return Identity{Username: raw.Login, DisplayName: raw.Name, ID: id}, nil
+	return Identity{Username: raw.Login, DisplayName: raw.Name, ID: githubUser{ID: raw.ID}.idString()}, nil
 }
 
 func (c *githubClient) repoPath(repo RepoRef) (string, error) {
@@ -154,6 +152,14 @@ func (c *githubClient) repoPath(repo RepoRef) (string, error) {
 
 type githubUser struct {
 	Login string `json:"login"`
+	ID    int64  `json:"id"`
+}
+
+func (u githubUser) idString() string {
+	if u.ID == 0 {
+		return ""
+	}
+	return strconv.FormatInt(u.ID, 10)
 }
 
 type githubRepo struct {
@@ -200,14 +206,18 @@ func (c *githubClient) convertPR(raw githubPR, baseRepo RepoRef) (PR, error) {
 	if len(raw.Head.SHA) != 40 || !isHex(raw.Head.SHA) {
 		return PR{}, c.api.protocolError("read pull request", "head SHA is not a full hexadecimal SHA")
 	}
-	author := ""
+	author, authorID := "", ""
 	if raw.User != nil {
-		author = raw.User.Login
+		author, authorID = raw.User.Login, raw.User.idString()
 	}
 	reviewers := make([]string, 0, len(raw.RequestedReviewers))
+	reviewerIDs := make([]string, 0, len(raw.RequestedReviewers))
 	for _, reviewer := range raw.RequestedReviewers {
 		if reviewer.Login != "" {
 			reviewers = append(reviewers, reviewer.Login)
+		}
+		if id := reviewer.idString(); id != "" {
+			reviewerIDs = append(reviewerIDs, id)
 		}
 	}
 	return PR{
@@ -222,6 +232,9 @@ func (c *githubClient) convertPR(raw githubPR, baseRepo RepoRef) (PR, error) {
 		HeadRepo:           headRepo,
 		FromFork:           !sameRepo(headRepo, baseRepo),
 		RequestedReviewers: reviewers,
+
+		AuthorID:             authorID,
+		RequestedReviewerIDs: reviewerIDs,
 	}, nil
 }
 

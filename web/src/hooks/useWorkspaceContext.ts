@@ -4,7 +4,7 @@ import { useLoad } from './useLoad';
 
 /** Resolve scan IDs to their workspace before constructing workspace links. */
 export function useWorkspaceContext(route: Route) {
-  const scoped = ['workspace', 'files', 'history', 'pentest', 'scan'].includes(route.page) && !!route.id;
+  const scoped = ['workspace', 'files', 'history', 'pulls', 'pentest', 'scan'].includes(route.page) && !!route.id;
   const key = `${route.page}:${route.id ?? ''}`;
   const state = useLoad(async (signal) => {
     if (!scoped) return { key, workspace: undefined };

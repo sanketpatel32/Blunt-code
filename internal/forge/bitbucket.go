@@ -48,16 +48,17 @@ func (c *bitbucketClient) GetPR(ctx context.Context, repo RepoRef, number int) (
 	return pr, nil
 }
 
-func (c *bitbucketClient) ListOpenPRs(ctx context.Context, repo RepoRef) ([]PR, error) {
+func (c *bitbucketClient) ListOpenPRs(ctx context.Context, repo RepoRef) ([]PR, int, error) {
 	path, err := c.repoPath(repo)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	query := url.Values{}
 	query.Set("state", "OPEN")
 	query.Set("fields", "+values.reviewers")
 	nextURL := c.api.apiURL(path+"/pullrequests") + "?" + query.Encode()
 	var out []PR
+	omitted := 0
 	for nextURL != "" {
 		var page struct {
 			Values []bitbucketPR `json:"values"`
@@ -65,18 +66,19 @@ func (c *bitbucketClient) ListOpenPRs(ctx context.Context, repo RepoRef) ([]PR, 
 		}
 		_, err := c.api.getJSON(ctx, "list pull requests", nextURL, &page)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, raw := range page.Values {
 			pr, err := c.convertPR(raw, repo)
 			if err != nil {
-				return nil, err
+				omitted++
+				continue
 			}
 			out = append(out, pr)
 		}
 		nextURL = page.Next
 	}
-	return out, nil
+	return out, omitted, nil
 }
 
 func (c *bitbucketClient) BranchTip(ctx context.Context, repo RepoRef, branch string) (string, error) {
@@ -171,8 +173,7 @@ func (c *bitbucketClient) Identity(ctx context.Context) (Identity, error) {
 	if username == "" {
 		return Identity{}, c.api.protocolError("identity", "response did not include a usable account name")
 	}
-	id := firstNonEmpty(raw.AccountID, raw.UUID)
-	return Identity{Username: username, DisplayName: raw.DisplayName, ID: id}, nil
+	return Identity{Username: username, DisplayName: raw.DisplayName, ID: bitbucketAccountID(bitbucketAccount{AccountID: raw.AccountID, UUID: raw.UUID})}, nil
 }
 
 func (c *bitbucketClient) repoPath(repo RepoRef) (string, error) {
@@ -246,9 +247,13 @@ func (c *bitbucketClient) convertPR(raw bitbucketPR, baseRepo RepoRef) (PR, erro
 		return PR{}, c.api.protocolError("read pull request", "source commit hash is not a hexadecimal SHA of at least 12 characters")
 	}
 	reviewers := make([]string, 0, len(raw.Reviewers))
+	reviewerIDs := make([]string, 0, len(raw.Reviewers))
 	for _, reviewer := range raw.Reviewers {
 		if name := bitbucketAccountName(reviewer); name != "" {
 			reviewers = append(reviewers, name)
+		}
+		if id := bitbucketAccountID(reviewer); id != "" {
+			reviewerIDs = append(reviewerIDs, id)
 		}
 	}
 	return PR{
@@ -263,6 +268,9 @@ func (c *bitbucketClient) convertPR(raw bitbucketPR, baseRepo RepoRef) (PR, erro
 		HeadRepo:           headRepo,
 		FromFork:           !sameRepo(headRepo, baseRepo),
 		RequestedReviewers: reviewers,
+
+		AuthorID:             bitbucketAccountID(raw.Author),
+		RequestedReviewerIDs: reviewerIDs,
 	}, nil
 }
 
@@ -291,6 +299,12 @@ func bitbucketHeadRepo(raw *bitbucketRepository) (RepoRef, error) {
 
 func bitbucketAccountName(account bitbucketAccount) string {
 	return firstNonEmpty(account.Nickname, account.Username, account.DisplayName, account.UUID, account.AccountID)
+}
+
+// bitbucketAccountID must stay in step with Identity: both prefer the
+// Atlassian account_id and fall back to the account UUID.
+func bitbucketAccountID(account bitbucketAccount) string {
+	return firstNonEmpty(account.AccountID, account.UUID)
 }
 
 func firstNonEmpty(values ...string) string {

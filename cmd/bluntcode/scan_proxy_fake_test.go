@@ -38,6 +38,12 @@ type proxyFake struct {
 	scanPosts         []string
 	scanGets          int
 	cancelCalls       int
+	// PR endpoints: a zero status means the success reply.
+	prScanStatus int
+	prScanReply  string
+	listStatus   int
+	listReply    string
+	listQuery    string
 }
 
 func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +67,28 @@ func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(proxyScanDetail("scan-1", "running", profile, "diff"))
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces/work-1/pr-scans":
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.scanPosts = append(f.scanPosts, string(body))
+		status, reply, profile := f.prScanStatus, f.prScanReply, f.profile
+		f.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+			fmt.Fprint(w, reply)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(proxyScanDetail("scan-1", "running", profile, "diff"))
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/workspaces/work-1/pull-requests":
+		f.mu.Lock()
+		f.listQuery = r.URL.RawQuery
+		status, reply := f.listStatus, f.listReply
+		f.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+		}
+		fmt.Fprint(w, reply)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces/work-1/scans":
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()

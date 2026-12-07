@@ -403,3 +403,15 @@ describe('ScanPage terminal and action states (IMP-14)', () => {
     expect(after?.hasAttribute('disabled')).toBe(false);
   });
 });
+
+describe('ScanPage on a PR diff scan', () => {
+  it('headlines the PR verdict and renders the PR report instead of the whole-scan grade', async () => {
+    const { host } = await renderScanPage(scanFixture({ kind: 'diff', diff_source: 'pr', diff_verdict: 'block', total_findings: 9, critical_count: 4, profile: 'standard', pr_meta: { pr_number: 5, pr_repo: 'acme/app' } }));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(host.querySelector('h1')?.textContent).toBe('Block');
+    expect(host.querySelector('.scan-hero')?.getAttribute('data-tone')).toBe('danger');
+    expect(host.textContent).not.toContain('4 critical');
+    expect(host.querySelector('.verdict-card')).toBeNull();
+    expect(host.querySelector('.pr-report')).toBeTruthy();
+  });
+});
