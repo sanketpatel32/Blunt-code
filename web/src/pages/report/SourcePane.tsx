@@ -85,7 +85,9 @@ export function SourcePane({
   const [cloudCopied, setCloudCopied] = useState(false);
   const aiRequestSeq = useRef(0);
   const [commentsOpen, setCommentsOpen] = useState(false);
-  useEffect(() => { setCommentsOpen(false); }, [finding.id]);
+  const [editorLaunchRequested, setEditorLaunchRequested] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  useEffect(() => { setCommentsOpen(false); setEditorLaunchRequested(false); setCopyFailed(false); }, [finding.id]);
   useEffect(() => {
     aiRequestSeq.current += 1;
     setAIResult(null);
@@ -131,7 +133,12 @@ export function SourcePane({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
   const copyLocation = async () => {
-    if (await copyToClipboard(findingLocation(finding))) setCopied(true);
+    if (await copyToClipboard(findingLocation(finding))) {
+      setCopied(true);
+      setCopyFailed(false);
+    } else {
+      setCopyFailed(true);
+    }
   };
   const pinnedDiffScan = scanKind === 'diff';
   const localAIConfigured = pinnedDiffScan && settings.data?.local_ai_enabled === true && Boolean(settings.data.local_ai_endpoint && settings.data.local_ai_model);
@@ -291,12 +298,14 @@ export function SourcePane({
       </div>
     </div>
     <div className="source-pane-foot">
-      {openUrl && <a className="button secondary open-in-editor" href={openUrl} title="Opens this line in VS Code">Open in editor</a>}
+      {openUrl && <a className="button secondary open-in-editor" href={openUrl} title="Opens this line in VS Code" onClick={() => setEditorLaunchRequested(true)}>Open in editor</a>}
       <button type="button" className={`button secondary copy-location${copied ? ' copied' : ''}`} onClick={() => void copyLocation()}>{copied ? 'Copied' : 'Copy location'}</button>
       {canSuppress && (suppressed
         ? <button type="button" className="text-button restore-finding" onClick={() => onRestore(finding)}>Restore</button>
         : <button type="button" className="text-button suppress-finding" onClick={() => onSuppress(finding)}>Suppress…</button>)}
       <button type="button" className="text-button" aria-expanded={commentsOpen} onClick={() => setCommentsOpen((open) => !open)}>{commentsOpen ? 'Hide notes' : 'Notes'}</button>
+      {editorLaunchRequested && openUrl && <span className="source-action-status" role="status">VS Code launch requested. If nothing opens, use Copy location.</span>}
+      {copyFailed && <span className="source-action-status" role="alert">Copy failed. Select the location text above and copy it manually.</span>}
     </div>
     {commentsOpen && <div className="source-pane-comments"><CommentsPanel key={`${workspaceId}:${finding.fingerprint ?? finding.id}`} workspaceId={workspaceId} fingerprint={finding.fingerprint ?? finding.id ?? 'unknown'} title={findingLocation(finding)} /></div>}
   </aside>

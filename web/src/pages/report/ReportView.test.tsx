@@ -370,6 +370,16 @@ describe('ReportView sorting', () => {
     await click(sortButton(host, 'Severity')); // back from another column: descending default again
     expect(findingUrls().at(-1)).toContain('order=desc');
   });
+
+  it('gives resize separators the widened hit-target class and keeps arrow-key resizing functional', async () => {
+    const host = await render();
+    const handle = host.querySelector<HTMLElement>('[aria-label="Resize severity column"]')!;
+    expect(handle.className).toBe('column-resize-handle');
+
+    await press(handle, 'ArrowRight');
+    expect((headerCell(host, 'Severity') as HTMLElement).style.width).toBe('176px');
+    expect(handle.getAttribute('aria-valuenow')).toBe('176');
+  });
 });
 
 describe('ReportView load-more pagination', () => {
@@ -956,6 +966,21 @@ describe('ReportView finding cells', () => {
       const summary = host.querySelector('.findings-table tbody tr .finding-summary')!;
       expect(summary.querySelector('strong')!.textContent).toBe('Cognitive Complexity of functions should not be too high'); // heading, not the rule id
       expect(summary.querySelector('.finding-message')!.textContent).toBe('Refactor.'); // no clause duplicated under the heading
+    });
+  });
+
+  it('falls back to the message when an analyzer emits an empty title, keeping compact rows and actions named', async () => {
+    await withFinding({ ...finding, title: '', message: 'Undefined name' }, async (host) => {
+      const summary = host.querySelector('.findings-table tbody tr .finding-summary')!;
+      expect(summary.querySelector('strong')!.textContent).toBe('Undefined name');
+      expect(rows(host)[0].getAttribute('aria-label')).toContain('high Undefined name in src/main.py');
+      expect(rows(host)[0].getAttribute('aria-label')).not.toContain('  ');
+      expect(rows(host)[0].querySelector('button[aria-label="Actions for Undefined name"]')).not.toBeNull();
+      expect(summary.querySelector('.finding-message')).toBeNull(); // the fallback is not echoed below itself
+
+      await click([...host.querySelectorAll('button')].find((button) => button.textContent === 'Compact')!);
+      expect(host.querySelector('.finding-list')!.className).toContain('finding-dense');
+      expect(host.querySelector('.findings-table tbody tr .finding-summary strong')!.textContent).toBe('Undefined name');
     });
   });
 

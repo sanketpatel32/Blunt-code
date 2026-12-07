@@ -171,10 +171,13 @@ function rowMessage(finding: Finding): string {
  *  row prints the message ONCE and prints all of it, rather than swapping a
  *  duplicate for a truncation. */
 function rowTitleFor(finding: Finding): string {
-  const title = friendlyFindingTitle(finding);
   const rule = finding.rule_id?.trim();
   const raw = finding.message ?? '';
   const message = rule && raw.startsWith(`${rule}: `) ? raw.slice(rule.length + 2) : raw;
+  // Some analyzers emit title: "" rather than omitting it. friendlyFindingTitle
+  // preserves that empty string, which left compact rows and row action labels
+  // blank; the message/rule is the useful fallback everywhere in this table.
+  const title = friendlyFindingTitle(finding).trim() || message.trim() || rule || 'Finding';
   if (title.endsWith('…') && message.startsWith(title.slice(0, -1).trimEnd())) return message;
   return title;
 }
@@ -462,41 +465,44 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     {/* Loop 145 · the raw engine text is still there, on `title`, for anyone
         debugging it. What is on screen is the part a reader can act on. */}
     {data.warnings?.length ? <ReportWarnings warnings={data.warnings} go={go} /> : null}
-    <div className="analysis-toolbar" role="search">
-      <div className="toolbar-top">
-        <label className="analysis-search"><MagnifierIcon aria-hidden="true" /><span className="sr-only">Search findings</span><input value={filters.q} onChange={(event) => updateFilters({ ...filters, q: event.target.value })} placeholder="Search message, rule, or file" /></label>
-        <span className="toolbar-result-count" aria-live="polite"><strong>{total}</strong> {total === 1 ? 'finding' : 'findings'}</span>
-        <button type="button" className="button secondary density-toggle" aria-pressed={dense} title={dense ? 'Switch to comfortable row spacing' : 'Switch to compact row spacing'} onClick={toggleDensity}>{dense ? 'Comfortable' : 'Compact'}</button>
-        {activeFilterCount ? <button type="button" className="text-button toolbar-clear" onClick={clearFilters}>Clear</button> : null}
-      </div>
-      <div className="toolbar-groups">
-        <div className="filter-group">
-          <span className="filter-group-label" aria-hidden="true">Severity</span>
-          <fieldset className="chip-group" aria-label="Severity">{SEVERITY_ORDER.map((severity) => { const count = counts[severity]; const active = selectedSeverities.includes(severity); return <button type="button" key={severity} className={`chip sev-chip ${severity}${active ? ' pressed' : ''}`} aria-pressed={active} disabled={!diffClass && count === 0 && !active} onClick={() => toggleSeverity(severity)}><i className={`sev-dot sev-${severity}`} aria-hidden="true" />{SEVERITY_LABELS[severity]}{!diffClass && <span className="chip-count">{count}</span>}</button>; })}</fieldset>
+    <div className="analysis-toolbar-spacer" aria-hidden="true" />
+    <div className="analysis-toolbar-shell">
+      <div className="analysis-toolbar" role="search">
+        <div className="toolbar-top">
+          <label className="analysis-search"><MagnifierIcon aria-hidden="true" /><span className="sr-only">Search findings</span><input value={filters.q} onChange={(event) => updateFilters({ ...filters, q: event.target.value })} placeholder="Search message, rule, or file" /></label>
+          <span className="toolbar-result-count" aria-live="polite"><strong>{total}</strong> {total === 1 ? 'finding' : 'findings'}</span>
+          <button type="button" className="button secondary density-toggle" aria-pressed={dense} title={dense ? 'Switch to comfortable row spacing' : 'Switch to compact row spacing'} onClick={toggleDensity}>{dense ? 'Comfortable' : 'Compact'}</button>
+          {activeFilterCount ? <button type="button" className="text-button toolbar-clear" onClick={clearFilters}>Clear</button> : null}
         </div>
-        {!diffClass && <div className="filter-group">
-          <span className="filter-group-label" aria-hidden="true">Status</span>
-          <fieldset className="chip-group" aria-label="Status">{STATUS_OPTIONS.map((status) => <button type="button" key={status} className={`chip${filters.status === status ? ' pressed' : ''}`} aria-pressed={filters.status === status} onClick={() => toggleStatus(status)}>{STATUS_LABELS[status]}<span className="chip-count">{statusCounts?.[status] ?? countByStatus.get(status) ?? 0}</span></button>)}</fieldset>
-        </div>}
-        {/* Sorting for the collapsed rails happens on the whole set, so the
-            order a reader sees in "+N" matches the order they saw in the rail.
-            Counting `runById` here (not just findings) keeps a tool that ran
-            but reported zero findings in the list at all — a "0" chip is how
-            you find the analyzer that came back clean. */}
-        {tools.length > 0 && <div className="filter-group filter-group-grow">
-          <span className="filter-group-label" aria-hidden="true">Tool</span>
-          <fieldset className="chip-group" aria-label="Tool">
-            {visibleTools.map((tool) => { const run = runById.get(tool); const runTitle = run ? `${run.status ?? 'unknown'}${run.duration_ms !== undefined ? ` · ${compactDuration(run.duration_ms)}` : ''}${run.warning_count ? ` · coverage incomplete (${run.warning_count} warning${run.warning_count === 1 ? '' : 's'})` : ''}` : 'Reported findings; no run recorded on this scan'; return <button type="button" key={tool} className={`chip${filters.analyzer === tool ? ' pressed' : ''}`} aria-pressed={filters.analyzer === tool} title={runTitle} onClick={() => toggleAnalyzer(tool)}>{analyzerName(tool)}{run?.warning_count ? <span className="chip-flag" role="img" aria-label="coverage incomplete">!</span> : null}<span className="chip-count">{countByAnalyzer.get(tool) ?? 0}</span></button>; })}
-            {toolsOver && <MoreTools open={toolsOpen} onToggle={() => setToolsOpen((open) => !open)} hidden={tools.filter((tool) => !visibleTools.includes(tool))} selected={filters.analyzer} onPick={toggleAnalyzer} countOf={(tool) => countByAnalyzer.get(tool) ?? 0} warnOf={(tool) => !!runById.get(tool)?.warning_count} />}
-          </fieldset>
-        </div>}
-        {categories.length > 0 && <div className="filter-group filter-group-wide">
-          <span className="filter-group-label" aria-hidden="true">Type</span>
-          <fieldset className="chip-rail chip-group" aria-label="Type">
-            {visibleCategories.map((category) => <button type="button" key={category} className={`chip${filters.category === category ? ' pressed' : ''}`} aria-pressed={filters.category === category} onClick={() => toggleCategory(category)}>{findingCategoryLabel(category)}<span className="chip-count">{categories.find(([key]) => key === category)?.[1] ?? 0}</span></button>)}
-            {categoriesOver && <MoreCategories open={categoriesOpen} onToggle={() => setCategoriesOpen((open) => !open)} hidden={categories.filter(([name]) => !visibleCategories.includes(name))} selected={filters.category} onPick={toggleCategory} />}
-          </fieldset>
-        </div>}
+        <div className="toolbar-groups">
+          <div className="filter-group">
+            <span className="filter-group-label" aria-hidden="true">Severity</span>
+            <fieldset className="chip-group" aria-label="Severity">{SEVERITY_ORDER.map((severity) => { const count = counts[severity]; const active = selectedSeverities.includes(severity); return <button type="button" key={severity} className={`chip sev-chip ${severity}${active ? ' pressed' : ''}`} aria-pressed={active} disabled={!diffClass && count === 0 && !active} onClick={() => toggleSeverity(severity)}><i className={`sev-dot sev-${severity}`} aria-hidden="true" />{SEVERITY_LABELS[severity]}{!diffClass && <span className="chip-count">{count}</span>}</button>; })}</fieldset>
+          </div>
+          {!diffClass && <div className="filter-group">
+            <span className="filter-group-label" aria-hidden="true">Status</span>
+            <fieldset className="chip-group" aria-label="Status">{STATUS_OPTIONS.map((status) => <button type="button" key={status} className={`chip${filters.status === status ? ' pressed' : ''}`} aria-pressed={filters.status === status} onClick={() => toggleStatus(status)}>{STATUS_LABELS[status]}<span className="chip-count">{statusCounts?.[status] ?? countByStatus.get(status) ?? 0}</span></button>)}</fieldset>
+          </div>}
+          {/* Sorting for the collapsed rails happens on the whole set, so the
+              order a reader sees in "+N" matches the order they saw in the rail.
+              Counting `runById` here (not just findings) keeps a tool that ran
+              but reported zero findings in the list at all — a "0" chip is how
+              you find the analyzer that came back clean. */}
+          {tools.length > 0 && <div className="filter-group filter-group-grow">
+            <span className="filter-group-label" aria-hidden="true">Tool</span>
+            <fieldset className="chip-group" aria-label="Tool">
+              {visibleTools.map((tool) => { const run = runById.get(tool); const runTitle = run ? `${run.status ?? 'unknown'}${run.duration_ms !== undefined ? ` · ${compactDuration(run.duration_ms)}` : ''}${run.warning_count ? ` · coverage incomplete (${run.warning_count} warning${run.warning_count === 1 ? '' : 's'})` : ''}` : 'Reported findings; no run recorded on this scan'; return <button type="button" key={tool} className={`chip${filters.analyzer === tool ? ' pressed' : ''}`} aria-pressed={filters.analyzer === tool} title={runTitle} onClick={() => toggleAnalyzer(tool)}>{analyzerName(tool)}{run?.warning_count ? <span className="chip-flag" role="img" aria-label="coverage incomplete">!</span> : null}<span className="chip-count">{countByAnalyzer.get(tool) ?? 0}</span></button>; })}
+              {toolsOver && <MoreTools open={toolsOpen} onToggle={() => setToolsOpen((open) => !open)} hidden={tools.filter((tool) => !visibleTools.includes(tool))} selected={filters.analyzer} onPick={toggleAnalyzer} countOf={(tool) => countByAnalyzer.get(tool) ?? 0} warnOf={(tool) => !!runById.get(tool)?.warning_count} />}
+            </fieldset>
+          </div>}
+          {categories.length > 0 && <div className="filter-group filter-group-wide">
+            <span className="filter-group-label" aria-hidden="true">Type</span>
+            <fieldset className="chip-rail chip-group" aria-label="Type">
+              {visibleCategories.map((category) => <button type="button" key={category} className={`chip${filters.category === category ? ' pressed' : ''}`} aria-pressed={filters.category === category} onClick={() => toggleCategory(category)}>{findingCategoryLabel(category)}<span className="chip-count">{categories.find(([key]) => key === category)?.[1] ?? 0}</span></button>)}
+              {categoriesOver && <MoreCategories open={categoriesOpen} onToggle={() => setCategoriesOpen((open) => !open)} hidden={categories.filter(([name]) => !visibleCategories.includes(name))} selected={filters.category} onPick={toggleCategory} />}
+            </fieldset>
+          </div>}
+        </div>
       </div>
     </div>
     <FilterChips filters={filters} onRemove={removeFilter} />
@@ -748,7 +754,7 @@ function FindingsTable({ findings, sort, onSort, activeKey, onSelect, canSuppres
   };
   const headerStyle = (id: string) => widths[id] ? { width: widths[id], minWidth: widths[id] } : undefined;
   const resizeHandle = (id: string) => (
-    <span role="separator" aria-orientation="vertical" aria-label={'Resize '+id+' column'} aria-valuenow={Math.round(widths[id]??160)} aria-valuemin={0} aria-valuemax={1200} onPointerDown={(e)=>onResizeStart(e,id,widths[id]??160)} className="absolute right-0 top-0 h-full w-2 cursor-col-resize touch-none select-none hover:bg-[var(--color-accent-ghost)]" tabIndex={0} onKeyDown={(e)=>{ if(e.key==='ArrowLeft') setWidth(id,(widths[id]??160)-16); if(e.key==='ArrowRight') setWidth(id,(widths[id]??160)+16); }} />
+    <span role="separator" aria-orientation="vertical" aria-label={'Resize '+id+' column'} aria-valuenow={Math.round(widths[id]??160)} aria-valuemin={90} aria-valuemax={600} onPointerDown={(e)=>onResizeStart(e,id,widths[id]??160)} className="column-resize-handle" tabIndex={0} onKeyDown={(e)=>{ if(e.key==='ArrowLeft') setWidth(id,(widths[id]??160)-16); if(e.key==='ArrowRight') setWidth(id,(widths[id]??160)+16); }} />
   );
   return <div className="space-y-2">
     {selectedCount>0 && <div role="toolbar" aria-label="Bulk actions" className="flex flex-wrap items-center gap-2 rounded-[var(--radius-button)] border border-[var(--color-rule)] bg-[var(--color-surface-muted)] px-3 py-2 shadow-[var(--shadow-card)]"><span className="inline-flex items-center rounded-[var(--radius-button)] bg-[var(--color-accent)] px-2 py-0.5 text-xs font-semibold text-[var(--color-accent-ink)]" aria-live="polite">{selectedCount} selected</span><button type="button" onClick={handleBulkSuppress} className="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-rule)] bg-[var(--color-surface)] px-3 text-xs font-semibold shadow-[var(--shadow-card)]">Suppress selected</button><button type="button" onClick={handleBulkExport} className="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-rule)] bg-[var(--color-surface)] px-3 text-xs font-semibold shadow-[var(--shadow-card)]">Export selected CSV</button><button type="button" onClick={handleBulkCopy} className="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-rule)] bg-[var(--color-surface)] px-3 text-xs font-semibold shadow-[var(--shadow-card)]">Copy</button></div>}
