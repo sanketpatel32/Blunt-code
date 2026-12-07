@@ -94,6 +94,16 @@ export interface DiffSummary {
   diff_source?: string;
 }
 
+/** POST /scans/{id}/pr-comment: the server-rendered summary comment and, after a post, where it went. */
+export interface PRCommentResult {
+  body: string;
+  body_sha256: string;
+  posted: boolean;
+  action?: 'created' | 'updated';
+  comment_id?: string;
+  pr_url?: string;
+}
+
 /** The inbox view of a PR's newest scan; `verdict` only once it finished. */
 export interface ListedPRScan {
   id: string;

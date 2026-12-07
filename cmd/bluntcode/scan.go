@@ -138,6 +138,12 @@ type scanConfig struct {
 	// whose gate comes from --fail-on or the PR's base commit config.
 	pr        string
 	prRequest *scans.DiffRequest
+	// Summary comment (P7): --comment-preview, --post [--preview-sha],
+	// --confirm-new.
+	commentPreview bool
+	post           bool
+	previewSHA     string
+	confirmNew     bool
 }
 
 // parseScanFlags parses and validates the scan command line. Parse and
@@ -626,6 +632,8 @@ type scanRunResult struct {
 	// exitNow means a second Ctrl+C arrived: return 130 immediately, without
 	// printing a summary.
 	exitNow bool
+	// scanID is set for a finished PR scan, so a summary comment can follow.
+	scanID string
 }
 
 // runSingleScan executes one scan end to end — start, terminal-state wait,
@@ -787,7 +795,7 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		code = 3
 	}
 	if cfg.pr != "" {
-		return scanRunResult{code: prVerdictExitCode(code, summary.diffVerdict, stderr), timedOut: timedOut}
+		return scanRunResult{code: prVerdictExitCode(code, summary.diffVerdict, stderr), timedOut: timedOut, scanID: scan.ID}
 	}
 	// Baseline mode always reports how much debt was inherited versus what the
 	// scan added, even without gate flags (which leave the exit code alone).

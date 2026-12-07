@@ -244,3 +244,102 @@ func TestPRCommandsOfflineLocally(t *testing.T) {
 		}
 	}
 }
+
+func useTerminal(t *testing.T, tty bool, input string) {
+	t.Helper()
+	oldTTY, oldInput := stdinIsTerminal, prCommentInput
+	stdinIsTerminal = func() bool { return tty }
+	prCommentInput = strings.NewReader(input)
+	t.Cleanup(func() { stdinIsTerminal, prCommentInput = oldTTY, oldInput })
+}
+
+func TestPRScanCommentPreviewAndPostViaApp(t *testing.T) {
+	sha := strings.Repeat("c", 64)
+	t.Run("preview prints body and hash, never posts", func(t *testing.T) {
+		useTerminal(t, false, "")
+		fake := &proxyFake{kind: "diff", state: "completed", diffVerdict: "pass"}
+		pointProxyAt(t, newProxyFakeServer(t, fake))
+		useAlreadyRunningScanCore(t)
+		var stdout, stderr bytes.Buffer
+		if code := runPR([]string{"scan", "7", "--comment-preview", t.TempDir()}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "### Blunt Code PR scan") || !strings.Contains(stdout.String(), "body_sha256: "+sha) {
+			t.Fatalf("stdout = %s", stdout.String())
+		}
+		if len(fake.commentPosts) != 1 || !strings.Contains(fake.commentPosts[0], `"dry_run":true`) {
+			t.Fatalf("comment requests = %q", fake.commentPosts)
+		}
+	})
+	t.Run("post with preview sha sends only that hash", func(t *testing.T) {
+		useTerminal(t, false, "")
+		fake := &proxyFake{kind: "diff", state: "completed", diffVerdict: "pass"}
+		pointProxyAt(t, newProxyFakeServer(t, fake))
+		useAlreadyRunningScanCore(t)
+		var stdout, stderr bytes.Buffer
+		if code := runPR([]string{"scan", "7", "--post", "--preview-sha", sha, t.TempDir()}, &stdout, &stderr); code != 0 {
+			t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+		}
+		if len(fake.commentPosts) != 1 || !strings.Contains(fake.commentPosts[0], `"body_sha256":"`+sha+`"`) || strings.Contains(fake.commentPosts[0], `"dry_run":true`) {
+			t.Fatalf("comment requests = %q", fake.commentPosts)
+		}
+		if !strings.Contains(stderr.String(), "Summary comment created") {
+			t.Fatalf("stderr = %s", stderr.String())
+		}
+	})
+	t.Run("interactive post asks first", func(t *testing.T) {
+		for _, answer := range []string{"n\n", "y\n"} {
+			useTerminal(t, true, answer)
+			fake := &proxyFake{kind: "diff", state: "completed", diffVerdict: "pass"}
+			pointProxyAt(t, newProxyFakeServer(t, fake))
+			useAlreadyRunningScanCore(t)
+			var stdout, stderr bytes.Buffer
+			if code := runPR([]string{"scan", "7", "--post", t.TempDir()}, &stdout, &stderr); code != 0 {
+				t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+			}
+			want := 1
+			if answer == "y\n" {
+				want = 2
+			}
+			if len(fake.commentPosts) != want {
+				t.Fatalf("answer %q: comment requests = %q", answer, fake.commentPosts)
+			}
+		}
+	})
+	t.Run("refused post exits three with hint", func(t *testing.T) {
+		useTerminal(t, false, "")
+		fake := &proxyFake{kind: "diff", state: "completed", diffVerdict: "pass", commentStatus: 409, commentReply: `{"error":{"code":"COMMENT_CONFIRMATION_REQUIRED","message":"Couldn't confirm the earlier post — check the PR."}}`}
+		pointProxyAt(t, newProxyFakeServer(t, fake))
+		useAlreadyRunningScanCore(t)
+		var stdout, stderr bytes.Buffer
+		if code := runPR([]string{"scan", "7", "--post", "--preview-sha", sha, t.TempDir()}, &stdout, &stderr); code != 3 {
+			t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "--confirm-new") {
+			t.Fatalf("stderr = %s", stderr.String())
+		}
+	})
+}
+
+func TestPRScanPostWithoutTTYOrPreviewExitsTwo(t *testing.T) {
+	useTerminal(t, false, "y\n")
+	fake := &proxyFake{kind: "diff", state: "completed", diffVerdict: "pass"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	useAlreadyRunningScanCore(t)
+	for _, args := range [][]string{
+		{"scan", "7", "--post"},
+		{"scan", "7", "--post", "--preview-sha", "abc"},
+		{"scan", "7", "--preview-sha", strings.Repeat("c", 64)},
+		{"scan", "7", "--comment-preview", "--post"},
+		{"scan", "7", "--comment-preview", "--format", "json"},
+		{"scan", "7", "--confirm-new"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := runPR(append(args, t.TempDir()), &stdout, &stderr); code != 2 {
+			t.Fatalf("runPR(%q) exit=%d, want 2 (stderr=%s)", args, code, stderr.String())
+		}
+	}
+	if fake.scanPostCount() != 0 || len(fake.commentPosts) != 0 {
+		t.Fatalf("refused invocations reached the API: scans=%d comments=%d", fake.scanPostCount(), len(fake.commentPosts))
+	}
+}

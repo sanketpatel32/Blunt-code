@@ -7,6 +7,7 @@ package main
 // loopback API; otherwise they run locally. Exit codes match `bluntcode scan`.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,7 +36,17 @@ import (
 const (
 	prUsage     = "usage: bluntcode pr <list|scan> [arguments]"
 	prListUsage = "usage: bluntcode pr list [path] [--mine|--review] [--json]"
-	prScanUsage = "usage: bluntcode pr scan <number|url> [path] [--profile quick|standard|deep] [--fail-on high+] [--format text|json|github|sarif|csv|jsonl|markdown]"
+	prScanUsage = "usage: bluntcode pr scan <number|url> [path] [--profile quick|standard|deep] [--fail-on high+] [--format text|json|github|sarif|csv|jsonl|markdown] [--comment-preview | --post [--preview-sha <hash>] [--confirm-new]]"
+)
+
+// stdinIsTerminal and prCommentInput are seams for the plain --post
+// confirmation prompt; tests replace them.
+var (
+	stdinIsTerminal = func() bool {
+		info, err := os.Stdin.Stat()
+		return err == nil && info.Mode()&os.ModeCharDevice != 0
+	}
+	prCommentInput io.Reader = os.Stdin
 )
 
 func runPR(args []string, stdout, stderr io.Writer) int {
@@ -200,6 +211,10 @@ func parsePRScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 	profile := flags.String("profile", "", "scan profile: quick, standard, or deep (default: the PR base commit's .bluntcode.yml, then the workspace default); pentest is refused")
 	failOn := flags.String("fail-on", "", "fail (exit 1) when Introduced findings reach these severities, for example high+ (default: the PR base commit's config, else high+)")
 	format := flags.String("format", "", "stdout report format: text (default), json, github, sarif, csv, jsonl, or markdown")
+	commentPreview := flags.Bool("comment-preview", false, "after the scan, print the summary comment and its body_sha256 without posting")
+	post := flags.Bool("post", false, "after the scan, post or update the summary comment on the pull request (asks first unless --preview-sha is given)")
+	previewSHA := flags.String("preview-sha", "", "with --post: post only if the body matches this body_sha256 from --comment-preview")
+	confirmNew := flags.Bool("confirm-new", false, "with --post: create a new comment when an earlier post could not be confirmed")
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, prScanUsage)
 		fmt.Fprintln(errOut)
@@ -255,7 +270,90 @@ func parsePRScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 		}
 		cfg.gate.FailOn, cfg.failOnSet = spec, true
 	}
+	cfg.commentPreview, cfg.post, cfg.previewSHA, cfg.confirmNew = *commentPreview, *post, strings.ToLower(strings.TrimSpace(*previewSHA)), *confirmNew
+	switch {
+	case cfg.commentPreview && cfg.post:
+		return usageError("use --comment-preview or --post, not both")
+	case (cfg.previewSHA != "" || cfg.confirmNew) && !cfg.post:
+		return usageError("--preview-sha and --confirm-new need --post")
+	case cfg.previewSHA != "" && (len(cfg.previewSHA) != 64 || strings.Trim(cfg.previewSHA, "0123456789abcdef") != ""):
+		return usageError("--preview-sha must be the 64-character body_sha256 printed by --comment-preview")
+	case (cfg.commentPreview || cfg.post) && cfg.format != "" && cfg.format != scanFormatText:
+		return usageError("--comment-preview and --post print to stdout; use them with the text format")
+	case cfg.post && cfg.previewSHA == "" && !stdinIsTerminal():
+		// Nothing may post unattended without a reviewed preview hash.
+		return usageError("--post without --preview-sha needs an interactive terminal; run --comment-preview first, then --post --preview-sha <hash>")
+	}
 	return cfg, nil
+}
+
+type prCommenter func(prscan.CommentRequest) (prscan.CommentResult, error)
+
+// runPRComment previews or posts the summary comment of a finished PR scan.
+// A comment failure turns a passing or gated exit into 3; other scan exit
+// codes are kept.
+func runPRComment(cfg scanConfig, comment prCommenter, code int, stdout, stderr io.Writer) int {
+	if !cfg.commentPreview && !cfg.post {
+		return code
+	}
+	failed := func(err error) int {
+		fmt.Fprintf(stderr, "bluntcode pr scan: summary comment: %v\n", err)
+		if errors.Is(err, prscan.ErrCommentConfirmationRequired) {
+			fmt.Fprintln(stderr, "Check the pull request; rerun with --post --confirm-new to create a new comment anyway.")
+		}
+		if code == 0 || code == 1 {
+			return 3
+		}
+		return code
+	}
+	sha := cfg.previewSHA
+	if sha == "" {
+		preview, err := comment(prscan.CommentRequest{DryRun: true})
+		if err != nil {
+			return failed(err)
+		}
+		fmt.Fprint(stdout, preview.Body)
+		fmt.Fprintf(stdout, "body_sha256: %s\n", preview.BodySHA256)
+		if cfg.commentPreview {
+			return code
+		}
+		fmt.Fprintf(stderr, "Post this comment to %s? [y/N] ", preview.PRURL)
+		answer, _ := bufio.NewReader(prCommentInput).ReadString('\n')
+		if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
+			fmt.Fprintln(stderr, "Not posted.")
+			return code
+		}
+		sha = preview.BodySHA256
+	}
+	result, err := comment(prscan.CommentRequest{BodySHA256: sha, ConfirmNew: cfg.confirmNew})
+	if err != nil {
+		return failed(err)
+	}
+	fmt.Fprintf(stderr, "Summary comment %s on %s (comment %s).\n", result.Action, result.PRURL, result.CommentID)
+	return code
+}
+
+// remotePRCommenter posts through the running app's API. A
+// COMMENT_CONFIRMATION_REQUIRED reply keeps its sentinel for the CLI hint.
+func remotePRCommenter(ctx context.Context, client *remoteClient, scanID string) prCommenter {
+	return func(req prscan.CommentRequest) (prscan.CommentResult, error) {
+		payload, _ := json.Marshal(map[string]any{"dry_run": req.DryRun, "body_sha256": req.BodySHA256, "confirm_new": req.ConfirmNew})
+		status, data, err := client.request(ctx, http.MethodPost, "api/v1/scans/"+scanID+"/pr-comment", string(payload))
+		if err != nil {
+			return prscan.CommentResult{}, fmt.Errorf("could not reach the running app: %w", err)
+		}
+		if status != http.StatusOK {
+			if apiErrorCode(data) == "COMMENT_CONFIRMATION_REQUIRED" {
+				return prscan.CommentResult{}, fmt.Errorf("%w (COMMENT_CONFIRMATION_REQUIRED)", prscan.ErrCommentConfirmationRequired)
+			}
+			return prscan.CommentResult{}, errors.New(apiErrorMessage(data, status))
+		}
+		var result prscan.CommentResult
+		if err := json.Unmarshal(data, &result); err != nil {
+			return prscan.CommentResult{}, fmt.Errorf("the running app returned an unreadable reply")
+		}
+		return result, nil
+	}
 }
 
 func runPRScan(args []string, stdout, stderr io.Writer, interrupts <-chan os.Signal) int {
@@ -289,7 +387,9 @@ func runPRScan(args []string, stdout, stderr io.Writer, interrupts <-chan os.Sig
 		fmt.Fprintf(stderr, "bluntcode pr scan: %v\n", prscan.ErrOffline)
 		return 3
 	}
-	req, err := newPRService(app.paths.DataDir, app.db).BuildRequest(ctx, work, cfg.pr, cfg.profile)
+	service := newPRService(app.paths.DataDir, app.db)
+	service.SetCommentDB(app.db)
+	req, err := service.BuildRequest(ctx, work, cfg.pr, cfg.profile)
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode pr scan: %v\n", err)
 		return 3
@@ -302,7 +402,13 @@ func runPRScan(args []string, stdout, stderr io.Writer, interrupts <-chan os.Sig
 		defer signal.Stop(ch)
 		interrupts = ch
 	}
-	return runSingleScan(app, cfg, work, scans.Baseline{}, stdout, stderr, interrupts).code
+	result := runSingleScan(app, cfg, work, scans.Baseline{}, stdout, stderr, interrupts)
+	if result.scanID == "" {
+		return result.code
+	}
+	return runPRComment(cfg, func(req prscan.CommentRequest) (prscan.CommentResult, error) {
+		return service.Comment(ctx, result.scanID, req)
+	}, result.code, stdout, stderr)
 }
 
 // runRemotePRScan starts the PR scan through the running app and then
@@ -348,7 +454,10 @@ func runRemotePRScan(cfg scanConfig, stdout, stderr io.Writer, interrupts <-chan
 		fmt.Fprintf(stderr, "bluntcode pr scan: scanning via the running app at %s\n", client.base)
 	}
 	result, handled := finishRemoteScan(ctx, client, cfg, work, started.ID, false, interrupts, stdout, stderr)
-	return result.code, handled
+	if !handled || result.code == 130 || result.code == 4 || result.exitNow {
+		return result.code, handled
+	}
+	return runPRComment(cfg, remotePRCommenter(ctx, client, started.ID), result.code, stdout, stderr), handled
 }
 
 // prVerdictExitCode applies the PR gate. The server computed the verdict with
