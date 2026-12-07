@@ -33,6 +33,19 @@ describe('parseRoute', () => {
     expect(parseRoute('/scans/scan-9/')).toEqual({ page: 'scan', id: 'scan-9' });
   });
 
+  it('sends unknown or over-long workspace subpaths to the 404 page instead of a silent fallback', () => {
+    // Regression: "/workspaces/{id}/pull-requests" (and any other unknown
+    // subpath) used to fall through to the plain workspace overview, so the
+    // URL said one page while the screen rendered another.
+    expect(parseRoute('/workspaces/ws-1/bogus')).toEqual({ page: 'not-found' });
+    expect(parseRoute('/workspaces/ws-1/pull-requets')).toEqual({ page: 'not-found' });
+    expect(parseRoute('/workspaces/ws-1/scans/extra')).toEqual({ page: 'not-found' });
+    expect(parseRoute('/workspaces/ws-1/pull-requests/reviews')).toEqual({ page: 'not-found' });
+    // The real subpages and the overview itself still parse.
+    expect(parseRoute('/workspaces/ws-1/pull-requests')).toEqual({ page: 'pulls', id: 'ws-1' });
+    expect(parseRoute('/workspaces/ws-1')).toEqual({ page: 'workspace', id: 'ws-1' });
+  });
+
   it('sends unknown prefixes to the 404 page and keeps any segment as an inert id', () => {
     expect(parseRoute('/definitely/not/a/page')).toEqual({ page: 'not-found' });
     // An id is opaque: hostile characters ride along as data for the page's

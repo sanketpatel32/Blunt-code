@@ -13,7 +13,10 @@ const DialogOverlay = React.forwardRef<React.ElementRef<typeof DialogPrimitive.O
   // sync with --color-dialog-backdrop (it was still the old 0.52 alpha), so Radix
   // dialogs rendered a darker scrim than native ones. z-50 also collided with
   // --z-toast, which let a modal paint over notifications.
-  <DialogPrimitive.Overlay ref={ref} className={cn('fixed inset-0 z-[var(--z-dialog)] bg-[var(--color-dialog-backdrop)] backdrop-blur-[8px] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0', className)} {...props} />
+  // No backdrop blur: the stylesheet's drafting-sheet rule (.modal-dialog::backdrop
+  // is blur-free) applies to Radix dialogs too — the scan confirmation used to
+  // frost the whole app while the native dialogs beside it stayed flat.
+  <DialogPrimitive.Overlay ref={ref} className={cn('fixed inset-0 z-[var(--z-dialog)] bg-[var(--color-dialog-backdrop)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0', className)} {...props} />
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 

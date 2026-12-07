@@ -678,10 +678,31 @@ describe('HistoryPage', () => {
       expect(host.querySelector('.compare-panel')).not.toBeNull();
       expect(host.querySelector('.compare-headline')!.textContent).toContain('1 new');
       expect(host.querySelector('.compare-strip')).toBeNull();
-      // Pair complete: the row menus drop compare controls, exports remain.
+      // Pair complete: row menus KEEP a compare entry so the pair can be
+      // changed without closing the panel first — picking it restarts the
+      // selection with that scan as the new base.
       const finalMenu = await openRowMenu(dataRows(host)[0]);
-      expect(finalMenu.map((item) => item.textContent)).toEqual(['Export Markdown', 'Export JSON', 'Export SARIF', 'Export HTML']);
+      expect(finalMenu.map((item) => item.textContent)).toEqual(['Compare with…', 'Export Markdown', 'Export JSON', 'Export SARIF', 'Export HTML']);
       await closeRowMenu();
+    });
+
+    it('restarts the selection when a compare menu item is picked while a comparison is open', async () => {
+      mockComparePages([[newerScan, olderScan]]);
+      const host = await renderPage();
+      const rows = dataRows(host);
+      await openRowMenu(rows[0]);
+      await pickMenuItem('Compare with…');
+      const secondMenu = await openRowMenu(dataRows(host)[1]);
+      expect(secondMenu.map((item) => item.textContent)).toContain('Compare with this');
+      await pickMenuItem('Compare with this');
+      expect(host.querySelector('.compare-panel')).not.toBeNull();
+      // With the panel up, picking Compare with… on a row abandons the old
+      // pair and starts a fresh selection rooted at that row's scan.
+      await openRowMenu(dataRows(host)[1]);
+      await pickMenuItem('Compare with…');
+      expect(host.querySelector('.compare-panel')).toBeNull();
+      expect(host.querySelector('.compare-strip')).not.toBeNull();
+      expect(window.location.search).toBe('?compare=older');
     });
 
     it('exits via Cancel compare and via Escape', async () => {

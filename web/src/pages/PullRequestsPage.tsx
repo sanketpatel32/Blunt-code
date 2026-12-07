@@ -8,7 +8,7 @@ import type { Notice } from '../lib/notice';
 import { message } from '../lib/notice';
 import { preciseDate, relativeTime, scanStateDisplay } from '../lib/format';
 import { isActiveScanState } from '../lib/scanEvents';
-import { forgeText } from '../lib/forgeText';
+import { forgeText, safeForgeUrl } from '../lib/forgeText';
 import { VERDICT_DISPLAY } from '../lib/prVerdict';
 import { useLoad } from '../hooks/useLoad';
 import { Empty, ErrorPanel } from '../components/ui';
@@ -49,7 +49,6 @@ export function PullRequestsPage({ workspaceId, go, notify }: { workspaceId: str
   const [profile, setProfile] = useState('');
   const [startingPR, setStartingPR] = useState<string>();
   async function scan(pr: string) {
-    if (startingPR) return;
     setStartingPR(pr);
     try {
       const started = await api.startPRScan(workspaceId, pr, profile || undefined);
@@ -68,7 +67,7 @@ export function PullRequestsPage({ workspaceId, go, notify }: { workspaceId: str
         meta={repository ? <code className="pr-inbox-repo">{repository}</code> : undefined}
         actions={<Button variant="outline" size="sm" onClick={() => void list.reload()} disabled={list.loading}><RefreshCw aria-hidden="true" />Refresh</Button>}
       />
-      <PasteBox busy={Boolean(startingPR)} profile={profile} onProfile={setProfile} onScan={(pr) => void scan(pr)} />
+      <PasteBox scanning={startingPR} profile={profile} onProfile={setProfile} onScan={(pr) => void scan(pr)} />
       {hasIdentity && <fieldset className="segmented pr-inbox-filters" aria-label="Show pull requests">
         {(Object.keys(FILTER_LABELS) as Filter[]).map((value) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{FILTER_LABELS[value]}</button>)}
       </fieldset>}
@@ -77,14 +76,18 @@ export function PullRequestsPage({ workspaceId, go, notify }: { workspaceId: str
   </div>;
 }
 
-function PasteBox({ busy, profile, onProfile, onScan }: { busy: boolean; profile: string; onProfile: (p: string) => void; onScan: (pr: string) => void }) {
+function PasteBox({ scanning, profile, onProfile, onScan }: { scanning?: string; profile: string; onProfile: (p: string) => void; onScan: (pr: string) => void }) {
   const inputId = useId();
   const hintId = useId();
   const [value, setValue] = useState('');
+  // Local busy state: only a scan started FROM this form locks it — a scan
+  // started on a table row no longer freezes the paste box (and vice versa).
+  const [pending, setPending] = useState<string>();
+  const busy = pending !== undefined && pending === scanning;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const pr = value.trim();
-    if (pr) onScan(pr);
+    if (pr) { setPending(pr); onScan(pr); }
   };
   return <form className="pr-paste" onSubmit={submit} aria-label="Scan a pull request">
     <label htmlFor={inputId} className="pr-paste-label">Pull request number or URL</label>
@@ -113,27 +116,39 @@ function InboxBody({ list, filter, go, onScan, startingPR }: { list: { data?: PR
     return <ErrorPanel error={list.error} retry={list.reload} />;
   }
   const data = list.data;
-  const items = data?.items ?? [];
+  const [query, setQuery] = useState('');
+  const allItems = data?.items ?? [];
+  // Client-side text filter over the already-fetched page: matches the PR
+  // number, title, author, or either branch name.
+  const needle = query.trim().toLowerCase();
+  const items = needle
+    ? allItems.filter((pr) => [`#${pr.number}`, pr.title, pr.author, pr.head_branch, pr.base_branch].some((field) => (field ?? '').toLowerCase().includes(needle)))
+    : allItems;
   const omitted = data?.omitted ?? 0;
   const omittedNote = omitted > 0 ? <p className="muted pr-inbox-omitted" role="note">{omitted} open pull {omitted === 1 ? 'request' : 'requests'} could not be read (for example, the source fork was deleted) and {omitted === 1 ? 'is' : 'are'} not listed.</p> : null;
-  if (!items.length) {
+  if (!allItems.length) {
     return <>{omittedNote}<Empty title={filter === 'all' ? 'No open pull requests' : filter === 'mine' ? 'No open pull requests by you' : 'No reviews requested from you'} icon={<GitPullRequest />}>{filter === 'all' ? 'When someone opens a pull request on this repository, it shows up here. You can still paste a number or URL above.' : 'Switch to All to see every open pull request.'}</Empty></>;
   }
   return <>
     {omittedNote}
-    <DataTableShell className="pr-inbox-table overflow-x-auto rounded-[var(--radius-card)] border border-[var(--color-rule-faint)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]">
+    <div className="pr-inbox-search">
+      <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter by title, number, author, or branch" aria-label="Filter pull requests" className="pr-inbox-search-input" />
+      {needle && <span className="muted pr-inbox-search-count">{items.length} of {allItems.length}</span>}
+    </div>
+    {!items.length && <Empty title="No pull requests match" icon={<GitPullRequest />} action={<Button variant="outline" size="sm" onClick={() => setQuery('')}>Clear filter</Button>}>Nothing in this list matches “{query.trim()}”.</Empty>}
+    {items.length > 0 && <DataTableShell className="pr-inbox-table overflow-x-auto rounded-[var(--radius-card)] border border-[var(--color-rule-faint)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]">
       <table className="table-dense rtable">
         <caption className="sr-only">Open pull requests{data?.repository ? ` in ${data.repository}` : ''}</caption>
         <thead className="bg-[var(--color-surface-muted)]"><tr>
           <th scope="col">#</th><th scope="col">Title</th><th scope="col">Author</th><th scope="col">Updated</th><th scope="col">Verdict</th><th scope="col"><span className="sr-only">Scan</span></th>
         </tr></thead>
-        <tbody>{items.map((pr) => <PRRow key={pr.number} pr={pr} go={go} onScan={onScan} starting={startingPR === String(pr.number)} disabled={Boolean(startingPR)} />)}</tbody>
+        <tbody>{items.map((pr) => <PRRow key={pr.number} pr={pr} go={go} onScan={onScan} starting={startingPR === String(pr.number)} />)}</tbody>
       </table>
-    </DataTableShell>
+    </DataTableShell>}
   </>;
 }
 
-function PRRow({ pr, go, onScan, starting, disabled }: { pr: ListedPR; go: (r: Route) => void; onScan: (pr: string) => void; starting: boolean; disabled: boolean }) {
+function PRRow({ pr, go, onScan, starting }: { pr: ListedPR; go: (r: Route) => void; onScan: (pr: string) => void; starting: boolean }) {
   const title = forgeText(pr.title) || '(untitled)';
   const head = forgeText(pr.head_branch);
   const base = forgeText(pr.base_branch);
@@ -141,14 +156,16 @@ function PRRow({ pr, go, onScan, starting, disabled }: { pr: ListedPR; go: (r: R
   return <tr>
     <td data-label="#" className="pr-num tabular-nums">#{pr.number}</td>
     <td data-label="Title" className="pr-title-cell">
-      <span className="pr-title" title={title}>{title}</span>
+      {safeForgeUrl(pr.url)
+        ? <a className="pr-title pr-title-link" href={safeForgeUrl(pr.url)} target="_blank" rel="noreferrer" title={title} aria-label={`${title} — open pull request #${pr.number} on the forge`}>{title}</a>
+        : <span className="pr-title" title={title}>{title}</span>}
       <span className="pr-branches" title={`${head} → ${base}`}>{head} → {base}{pr.from_fork && <span className="tag pr-fork">fork</span>}</span>
     </td>
     <td data-label="Author" className="pr-author" title={forgeText(pr.author)}>{forgeText(pr.author) || '—'}</td>
     <td data-label="Updated" title={preciseDate(pr.updated_at)}>{relativeTime(pr.updated_at)}</td>
     <td data-label="Verdict"><VerdictCell scan={pr.scan} go={go} /></td>
     <td className="rtable-actions"><div className="table-actions">
-      <Button size="sm" variant={pr.scan ? 'outline' : 'default'} disabled={disabled || active} onClick={() => onScan(String(pr.number))} aria-label={`${pr.scan ? 'Rescan' : 'Scan'} pull request #${pr.number}`}>
+      <Button size="sm" variant={pr.scan ? 'outline' : 'default'} disabled={starting || active} onClick={() => onScan(String(pr.number))} aria-label={`${pr.scan ? 'Rescan' : 'Scan'} pull request #${pr.number}`}>
         {starting ? 'Starting…' : active ? 'Scanning…' : pr.scan ? 'Rescan' : 'Scan'}
       </Button>
     </div></td>

@@ -93,15 +93,61 @@ describe('ComparePanel', () => {
     expect(newSection.querySelector('.badge')?.textContent).toBe('Biome'); // analyzerName resolves display names
   });
 
-  it('caps sections at 10 rows with a "+N more" details expansion', async () => {
+  it('caps sections at 10 rows and mounts the rest in bounded chunks instead of one mass expansion', async () => {
     mockScans();
     vi.mocked(api.compareScans).mockResolvedValue(comparison());
     const host = await renderPanel('newer', 'older');
     const persistent = [...host.querySelectorAll('.compare-section')].find((section) => section.querySelector('.compare-section-toggle')?.textContent!.includes('Still present'))!;
     expect(persistent.querySelectorAll(':scope > .what-changed-list > li')).toHaveLength(10);
-    const details = persistent.querySelector('details.what-changed-more')!;
-    expect(details.querySelector('summary')!.textContent).toBe('+2 more still present');
-    expect(details.querySelectorAll('.what-changed-row')).toHaveLength(2);
+    // No eager <details> mass-mount: thousands of remaining rows must never
+    // hit the DOM in one synchronous expansion. A chunked button steps 100 at a time.
+    expect(persistent.querySelector('details.what-changed-more')).toBeNull();
+    const more = persistent.querySelector<HTMLButtonElement>('.what-changed-more-button')!;
+    expect(more.textContent).toBe('Show 2 more still present (2 remaining)');
+    await act(async () => { more.click(); });
+    expect(persistent.querySelectorAll(':scope > .what-changed-list > li')).toHaveLength(12);
+    expect(persistent.querySelector('.what-changed-more-button')).toBeNull();
+  });
+
+  it('falls back to rule id or message when the finding title is empty', async () => {
+    mockScans();
+    vi.mocked(api.compareScans).mockResolvedValue(comparison({
+      new: [
+        findingOf('n-blank', { title: '', rule_id: 'no-empty-title' }),
+        findingOf('n-msg', { title: '', rule_id: '', message: 'First line of the message.\nSecond line.' }),
+      ],
+      summary: { new: 2, fixed: 1, persistent: 12 },
+    }));
+    const host = await renderPanel('newer', 'older');
+    const rules = [...host.querySelectorAll('.what-changed-rule')].map((el) => el.textContent);
+    expect(rules).toContain('no-empty-title');
+    expect(rules).toContain('First line of the message.');
+    expect(rules.every((text) => text && text.length > 0)).toBe(true);
+  });
+
+  it('identifies the compared scans by short id and finding count in the subheader', async () => {
+    mockScans();
+    vi.mocked(api.compareScans).mockResolvedValue(comparison());
+    const host = await renderPanel('newer', 'older');
+    const sub = host.querySelector('.compare-sub')!.textContent!;
+    // Two scans finished in the same minute must still be distinguishable.
+    expect(sub).toContain('#older');
+    expect(sub).toContain('#newer');
+  });
+
+  it('keeps a Close comparison recovery control on the error state', async () => {
+    vi.mocked(api.scan).mockRejectedValue(new Error('SCAN_NOT_FOUND: Scan was not found.'));
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    const onClose = vi.fn();
+    await act(async () => { root.render(<ComparePanel aId="newer" bId="missing" onClose={onClose} />); });
+    await act(async () => {});
+    expect(host.textContent).toContain('Nothing here anymore');
+    const close = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Close comparison')!;
+    expect(close).toBeTruthy();
+    await act(async () => { close.click(); });
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('collapses a section through its aria-expanded toggle', async () => {
