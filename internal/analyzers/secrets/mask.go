@@ -3,23 +3,32 @@ package secrets
 import (
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
-var endPrivateKeyRe = regexp.MustCompile(`-----END (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----`)
+var endPrivateKeyRe = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
+
+var (
+	puttyPrivateLinesRe = regexp.MustCompile(`^Private-Lines: ([0-9]+)`)
+	puttyPrivateMACRe   = regexp.MustCompile(`^Private-MAC: `)
+)
 
 // MaskPrivateKeyBlocks replaces every line of each private key block in text
 // with ***, preserving line count so positions stay aligned with the source.
 // The detector only matches the BEGIN marker, but everything through the END
 // marker is key material; a block truncated before its END marker is redacted
 // to the end of the text because there is no safe way to tell where the key
-// body stops.
+// body stops. PuTTY .ppk files have no BEGIN/END armor: the count line itself
+// is harmless, but the counted base64 lines and the Private-MAC oracle are
+// redacted.
 func MaskPrivateKeyBlocks(text string) string {
-	if !privateKeyRe.MatchString(text) {
+	if !privateKeyRe.MatchString(text) && !strings.Contains(text, "Private-Lines: ") {
 		return text
 	}
 	lines := strings.SplitAfter(text, "\n")
 	inBlock := false
+	puttyRemaining := 0
 	for i, line := range lines {
 		switch {
 		case inBlock:
@@ -27,10 +36,23 @@ func MaskPrivateKeyBlocks(text string) string {
 			if endPrivateKeyRe.MatchString(line) {
 				inBlock = false
 			}
+		case puttyRemaining > 0:
+			lines[i] = redactLine(line)
+			puttyRemaining--
 		case privateKeyRe.MatchString(line):
 			lines[i] = redactLine(line)
 			if !endPrivateKeyRe.MatchString(line) {
 				inBlock = true
+			}
+		case puttyPrivateMACRe.MatchString(line):
+			// The MAC is a keyed check over the private material: for an
+			// encrypted key it is exactly the oracle a passphrase cracker needs.
+			lines[i] = redactLine(line)
+		default:
+			if loc := puttyPrivateLinesRe.FindStringSubmatch(line); loc != nil {
+				if n, err := strconv.Atoi(loc[1]); err == nil {
+					puttyRemaining = n
+				}
 			}
 		}
 	}

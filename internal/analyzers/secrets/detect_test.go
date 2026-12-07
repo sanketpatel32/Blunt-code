@@ -65,9 +65,10 @@ func TestStructuredDetection(t *testing.T) {
 		{"private key openssh", "-----BEGIN OPENSSH PRIVATE KEY-----", []string{rulePrivateKeyBlock}},
 		{"private key untyped", "-----BEGIN PRIVATE KEY-----", []string{rulePrivateKeyBlock}},
 		{"private key near-miss public", "-----BEGIN PUBLIC KEY-----", nil},
-		{"private key near-miss dsa unsupported", "-----BEGIN DSA PRIVATE KEY-----", nil},
+		{"private key dsa", "-----BEGIN DSA PRIVATE KEY-----", []string{rulePrivateKeyBlock}},
 		{"private key near-miss truncated", "-----BEGIN PRIVATE KEY", nil},
-		{"private key near-miss pgp block suffix", "-----BEGIN PGP PRIVATE KEY BLOCK-----", nil},
+		{"private key pgp block", "-----BEGIN PGP PRIVATE KEY BLOCK-----", []string{rulePrivateKeyBlock}},
+		{"private key encrypted pkcs8", "-----BEGIN ENCRYPTED PRIVATE KEY-----", []string{rulePrivateKeyBlock}},
 		// JWTs.
 		{"jwt positive", `session = "` + jwt + `"`, []string{ruleJWT}},
 		{"jwt near-miss two segments", "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0NTY3ODkwIn0", nil},

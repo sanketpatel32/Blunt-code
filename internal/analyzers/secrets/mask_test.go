@@ -50,3 +50,37 @@ func TestMaskRedactsTruncatedPrivateKeyBlock(t *testing.T) {
 		t.Fatalf("truncated block was not redacted from the BEGIN line onward: %q", got)
 	}
 }
+
+func TestMaskRedactsEveryPrivateKeyArmorShape(t *testing.T) {
+	body := "MIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAreview"
+	for _, header := range []string{"PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "DSA PRIVATE KEY", "OPENSSH PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "PGP PRIVATE KEY BLOCK"} {
+		input := "before\n-----BEGIN " + header + "-----\n" + body + "\n-----END " + header + "-----\nafter\n"
+		got := Mask(input)
+		if strings.Contains(got, body) {
+			t.Fatalf("%s body survived masking: %q", header, got)
+		}
+		if strings.Contains(got, "PRIVATE KEY") {
+			t.Fatalf("%s armor survived masking: %q", header, got)
+		}
+		if !strings.HasPrefix(got, "before\n") || !strings.HasSuffix(got, "after\n") {
+			t.Fatalf("%s redaction escaped its block: %q", header, got)
+		}
+	}
+}
+
+func TestMaskRedactsPuTTYPrivateLinesAndMAC(t *testing.T) {
+	keyMaterial := "AAAAC3NzaC1lZDI1NTE5AAAAIReview"
+	input := "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPublic-Lines: 1\npubline\nPrivate-Lines: 2\n" + keyMaterial + "\nmorekeymaterial\nPrivate-MAC: 0123456789abcdef\nafter\n"
+	got := Mask(input)
+	for _, forbidden := range []string{keyMaterial, "morekeymaterial", "0123456789abcdef"} {
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("PuTTY material %q survived masking: %q", forbidden, got)
+		}
+	}
+	if !strings.Contains(got, "Private-Lines: 2\n") || !strings.HasSuffix(got, "after\n") {
+		t.Fatalf("PuTTY redaction escaped the key section: %q", got)
+	}
+	if strings.Count(got, "\n") != strings.Count(input, "\n") {
+		t.Fatalf("line count changed: got %d want %d", strings.Count(got, "\n"), strings.Count(input, "\n"))
+	}
+}

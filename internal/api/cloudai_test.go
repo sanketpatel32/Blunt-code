@@ -305,36 +305,49 @@ func TestCloudAIRefusesUnsafeDestinationAndRedirect(t *testing.T) {
 
 func TestCloudAIPayloadNeverContainsPrivateKeyMaterial(t *testing.T) {
 	keyBody := "MIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAreview"
-	// The excerpt window opens inside the key body, so no BEGIN marker survives
-	// unless masking happened on the complete pinned source before slicing.
-	pinned := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END PRIVATE KEY-----\n"
-	s := testServer(t)
-	doer, _ := installCloudTestDeps(t, s)
-	saveCloudSettings(t, s, "https://api.example.test/v1/chat/completions")
-	f := finding("test", "RULE", "main.py", "review me", analyzers.SeverityHigh, analyzers.CategorySecurity)
-	f.Title, f.StartLine, f.EndLine = "Use parameterized queries", 30, 30
-	scanID, findingID, _ := createPinnedDiffFinding(t, s, pinned, f)
+	cases := map[string]string{
+		// The excerpt window opens inside the key body, so no BEGIN marker
+		// survives unless masking happened on the complete pinned source
+		// before slicing.
+		"PRIVATE KEY":              "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END PRIVATE KEY-----\n",
+		"RSA PRIVATE KEY":          "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END RSA PRIVATE KEY-----\n",
+		"DSA PRIVATE KEY":          "-----BEGIN DSA PRIVATE KEY-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END DSA PRIVATE KEY-----\n",
+		"ENCRYPTED PRIVATE KEY":    "-----BEGIN ENCRYPTED PRIVATE KEY-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END ENCRYPTED PRIVATE KEY-----\n",
+		"PGP PRIVATE KEY BLOCK":    "-----BEGIN PGP PRIVATE KEY BLOCK-----\n" + strings.Repeat(keyBody+"\n", 59) + "-----END PGP PRIVATE KEY BLOCK-----\n",
+		"putty ppk":                "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPublic-Lines: 1\npub\nPrivate-Lines: 55\n" + strings.Repeat(keyBody+"\n", 55) + "Private-MAC: 0123456789abcdef\n",
+		"truncated before end tag": "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat(keyBody+"\n", 59),
+	}
+	for name, pinned := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := testServer(t)
+			doer, _ := installCloudTestDeps(t, s)
+			saveCloudSettings(t, s, "https://api.example.test/v1/chat/completions")
+			f := finding("test", "RULE", "main.py", "review me", analyzers.SeverityHigh, analyzers.CategorySecurity)
+			f.Title, f.StartLine, f.EndLine = "Use parameterized queries", 30, 30
+			scanID, findingID, _ := createPinnedDiffFinding(t, s, pinned, f)
 
-	response := send(t, s, http.MethodPost, cloudURL(scanID, findingID, "preview"), "")
-	if response.Code != 200 {
-		t.Fatalf("preview = %d %s", response.Code, response.Body.String())
-	}
-	var preview struct {
-		Payload            string `json:"payload"`
-		PayloadSHA256      string `json:"payload_sha256"`
-		ConfirmationSHA256 string `json:"confirmation_sha256"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &preview); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(preview.Payload, "PRIVATE KEY") || strings.Contains(preview.Payload, "MIIBVQIBADAN") {
-		t.Fatalf("preview payload contains private key material:\n%s", preview.Payload)
-	}
-	response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), cloudSendBody(preview.PayloadSHA256, preview.ConfirmationSHA256))
-	if response.Code != 200 {
-		t.Fatalf("send = %d %s", response.Code, response.Body.String())
-	}
-	if strings.Contains(string(doer.body), "PRIVATE KEY") || strings.Contains(string(doer.body), "MIIBVQIBADAN") {
-		t.Fatalf("sent payload contains private key material:\n%s", doer.body)
+			response := send(t, s, http.MethodPost, cloudURL(scanID, findingID, "preview"), "")
+			if response.Code != 200 {
+				t.Fatalf("preview = %d %s", response.Code, response.Body.String())
+			}
+			var preview struct {
+				Payload            string `json:"payload"`
+				PayloadSHA256      string `json:"payload_sha256"`
+				ConfirmationSHA256 string `json:"confirmation_sha256"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &preview); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(preview.Payload, "PRIVATE KEY") || strings.Contains(preview.Payload, "MIIBVQIBADAN") {
+				t.Fatalf("preview payload contains private key material:\n%s", preview.Payload)
+			}
+			response = send(t, s, http.MethodPost, cloudURL(scanID, findingID, "send"), cloudSendBody(preview.PayloadSHA256, preview.ConfirmationSHA256))
+			if response.Code != 200 {
+				t.Fatalf("send = %d %s", response.Code, response.Body.String())
+			}
+			if strings.Contains(string(doer.body), "PRIVATE KEY") || strings.Contains(string(doer.body), "MIIBVQIBADAN") {
+				t.Fatalf("sent payload contains private key material:\n%s", doer.body)
+			}
+		})
 	}
 }
