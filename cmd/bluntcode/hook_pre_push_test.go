@@ -10,6 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"bluntcode/internal/analyzers"
+	"bluntcode/internal/config"
+	"bluntcode/internal/database"
+	"bluntcode/internal/gitx"
 	"bluntcode/internal/instance"
 )
 
@@ -50,7 +54,7 @@ type prePushDiffRow struct {
 
 func prePushDiffRows(t *testing.T, app *appCore, workspaceID string) []prePushDiffRow {
 	t.Helper()
-	rows, err := app.db.SQL.QueryContext(context.Background(), `SELECT COALESCE(base_sha, ''), COALESCE(head_sha, ''), COALESCE(diff_source, ''), profile FROM scans WHERE workspace_id = ? AND kind = 'diff' ORDER BY rowid`, workspaceID)
+	rows, err := app.db.SQL.QueryContext(context.Background(), `SELECT COALESCE(base_sha, ''), COALESCE(head_sha, ''), COALESCE(diff_source, ''), profile FROM scans WHERE (? = '' OR workspace_id = ?) AND kind = 'diff' ORDER BY rowid`, workspaceID, workspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +127,7 @@ func TestHookPrePushForcePushUsesPresentRemoteTipDirectly(t *testing.T) {
 func TestResolvePrePushBaseFallsBackWhenRemoteTipIsMissingLocally(t *testing.T) {
 	repo := prePushMainRepo(t, "print('base')\n")
 	baseSHA := cliDiffGit(t, repo, "rev-parse", "HEAD")
+	cliDiffGit(t, repo, "update-ref", "refs/remotes/origin/main", baseSHA)
 	cliDiffGit(t, repo, "checkout", "-b", "feature")
 	localSHA := commitPrePushMainPy(t, repo, "print('feature')\n", "feature")
 	missingRemoteTip := strings.Repeat("f", 40)
@@ -144,6 +149,7 @@ func TestResolvePrePushBaseFallsBackWhenRemoteTipIsMissingLocally(t *testing.T) 
 func TestHookPrePushNewBranchUsesFallbackMergeBase(t *testing.T) {
 	repo := prePushMainRepo(t, "print('base')\n")
 	baseSHA := cliDiffGit(t, repo, "rev-parse", "HEAD")
+	cliDiffGit(t, repo, "update-ref", "refs/remotes/origin/main", baseSHA)
 	cliDiffGit(t, repo, "checkout", "-b", "feature")
 	localSHA := commitPrePushMainPy(t, repo, "print('feature')\n# BC_HIGH\n", "feature")
 
@@ -214,53 +220,194 @@ func TestHookPrePushSeveralRefsScansAllAndAggregatesWorst(t *testing.T) {
 	}
 }
 
-func TestHookPrePushCloneWithoutOriginHeadFallsBackToMain(t *testing.T) {
-	source := prePushMainRepo(t, "print('base')\n")
-	baseSHA := cliDiffGit(t, source, "rev-parse", "HEAD")
-	bare := filepath.Join(t.TempDir(), "remote.git")
-	cliDiffGit(t, source, "init", "--bare", bare)
-	cliDiffGit(t, source, "remote", "add", "origin", bare)
-	cliDiffGit(t, source, "push", "-u", "origin", "main")
-	cliDiffGit(t, source, "--git-dir", bare, "symbolic-ref", "HEAD", "refs/heads/main")
-	clone := filepath.Join(t.TempDir(), "clone")
-	cliDiffGit(t, source, "clone", bare, clone)
-	cliDiffGit(t, clone, "config", "user.email", "clone@example.test")
-	cliDiffGit(t, clone, "config", "user.name", "Clone Test")
-	cmd := exec.Command("git", "update-ref", "-d", "refs/remotes/origin/HEAD")
-	cmd.Dir = clone
-	_ = cmd.Run()
+// A clone's refs/remotes/origin/HEAD is a symref to origin's default branch;
+// without it the explicit refs/remotes/origin/main candidate is used.
+func TestHookPrePushCloneUsesOriginHeadSymrefOrOriginMain(t *testing.T) {
+	for _, dropHead := range []bool{false, true} {
+		t.Run(fmt.Sprintf("drop origin HEAD=%v", dropHead), func(t *testing.T) {
+			source := prePushMainRepo(t, "print('base')\n")
+			baseSHA := cliDiffGit(t, source, "rev-parse", "HEAD")
+			bare := filepath.Join(t.TempDir(), "remote.git")
+			cliDiffGit(t, source, "init", "--bare", bare)
+			cliDiffGit(t, source, "remote", "add", "origin", bare)
+			cliDiffGit(t, source, "push", "-u", "origin", "main")
+			cliDiffGit(t, source, "--git-dir", bare, "symbolic-ref", "HEAD", "refs/heads/main")
+			clone := filepath.Join(t.TempDir(), "clone")
+			cliDiffGit(t, source, "clone", bare, clone)
+			cliDiffGit(t, clone, "config", "user.email", "clone@example.test")
+			cliDiffGit(t, clone, "config", "user.name", "Clone Test")
+			if got := cliDiffGit(t, clone, "symbolic-ref", "refs/remotes/origin/HEAD"); got != "refs/remotes/origin/main" {
+				t.Fatalf("origin/HEAD symref = %q, want refs/remotes/origin/main", got)
+			}
+			if dropHead {
+				cliDiffGit(t, clone, "update-ref", "--no-deref", "-d", "refs/remotes/origin/HEAD")
+			}
 
-	cliDiffGit(t, clone, "checkout", "-b", "feature")
-	localSHA := commitPrePushMainPy(t, clone, "print('clone')\n# BC_HIGH\n", "clone feature")
-	app, work := cliDiffCore(t, clone, &cliDiffAnalyzer{})
-	useTestScanCore(t, app)
-	input := prePushInputLine("refs/heads/feature", localSHA, "refs/heads/feature", zeroPrePushOID())
-	code, stdout, stderr := runPrePushInRepo(t, clone, input)
-	if code != 1 {
-		t.Fatalf("exit = %d, want main fallback gate exit 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
-	}
-	rows := prePushDiffRows(t, app, work.ID)
-	if len(rows) != 1 || rows[0].baseSHA != baseSHA {
-		t.Fatalf("clone fallback rows = %+v, want base %s", rows, baseSHA)
+			cliDiffGit(t, clone, "checkout", "-b", "feature")
+			localSHA := commitPrePushMainPy(t, clone, "print('clone')\n# BC_HIGH\n", "clone feature")
+			app, work := cliDiffCore(t, clone, &cliDiffAnalyzer{})
+			useTestScanCore(t, app)
+			input := prePushInputLine("refs/heads/feature", localSHA, "refs/heads/feature", zeroPrePushOID())
+			code, stdout, stderr := runPrePushInRepo(t, clone, input)
+			if code != 1 {
+				t.Fatalf("exit = %d, want tracking-ref fallback gate exit 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			}
+			rows := prePushDiffRows(t, app, work.ID)
+			if len(rows) != 1 || rows[0].baseSHA != baseSHA {
+				t.Fatalf("clone fallback rows = %+v, want base %s", rows, baseSHA)
+			}
+		})
 	}
 }
 
-func TestHookPrePushNoMergeBaseCandidateWarnsAndAllows(t *testing.T) {
-	repo := prePushMainRepo(t, "print('base')\n")
-	cliDiffGit(t, repo, "branch", "-M", "topic")
-	localSHA := commitPrePushMainPy(t, repo, "print('topic')\n# BC_HIGH\n", "topic")
+// Local branches and same-named tags are not evidence the remote has a commit:
+// with no remote-tracking ref the whole pushed tree is scanned.
+func TestHookPrePushWithoutRemoteTrackingRefScansEmptyTree(t *testing.T) {
+	repo := prePushMainRepo(t, "print('base')\n# BC_HIGH unpushed\n")
+	cliDiffGit(t, repo, "tag", "master")
+	cliDiffGit(t, repo, "checkout", "-b", "topic")
+	localSHA := commitPrePushMainPy(t, repo, "print('topic')\n# BC_HIGH unpushed\n", "topic")
 	app, work := cliDiffCore(t, repo, &cliDiffAnalyzer{})
 	useTestScanCore(t, app)
 	input := prePushInputLine("refs/heads/topic", localSHA, "refs/heads/topic", zeroPrePushOID())
 	code, stdout, stderr := runPrePushInRepo(t, repo, input)
-	if code != 0 {
-		t.Fatalf("exit = %d, want no-candidate allow exit 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	if code != 1 {
+		t.Fatalf("exit = %d, want empty-tree gate exit 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
-	if !strings.Contains(stderr, "no merge-base candidate resolved") {
-		t.Fatalf("missing no-candidate warning:\n%s", stderr)
+	rows := prePushDiffRows(t, app, work.ID)
+	if len(rows) != 1 || rows[0].baseSHA != gitx.EmptyTree || rows[0].headSHA != localSHA {
+		t.Fatalf("no-tracking-ref rows = %+v, want base %s head %s", rows, gitx.EmptyTree, localSHA)
 	}
-	if rows := prePushDiffRows(t, app, work.ID); len(rows) != 0 {
-		t.Fatalf("no-candidate fallback created %d diff scans, want 0", len(rows))
+}
+
+type realPushRepo struct {
+	repo, remote, dataDir string
+}
+
+// newRealPushRepo makes a fresh repo with a bare path remote added (no clone,
+// so no remote-tracking refs exist) and the pre-push hook installed. Local
+// mode runs the hook against a hermetic scan core in dataDir.
+func newRealPushRepo(t *testing.T, local bool) realPushRepo {
+	t.Helper()
+	r := realPushRepo{repo: hookTestRepo(t, ""), remote: filepath.Join(t.TempDir(), "remote.git")}
+	cliDiffGit(t, r.repo, "init", "--bare", r.remote)
+	cliDiffGit(t, r.repo, "remote", "add", "origin", r.remote)
+	cliDiffGit(t, r.repo, "checkout", "-b", "main")
+	installNamedHookHelper(t, r.repo, "pre-push")
+	if local {
+		isolateDataDir(t)
+		r.dataDir = t.TempDir()
+		t.Setenv("BLUNTCODE_HOOK_HELPER_DATA", r.dataDir)
+	}
+	return r
+}
+
+func (r realPushRepo) push(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"push"}, args...)...)
+	cmd.Dir = r.repo
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func (r realPushRepo) remoteHas(t *testing.T, ref string) bool {
+	t.Helper()
+	cmd := exec.Command("git", "--git-dir", r.remote, "rev-parse", "--verify", "--quiet", ref)
+	return cmd.Run() == nil
+}
+
+func (r realPushRepo) diffRows(t *testing.T) []prePushDiffRow {
+	t.Helper()
+	paths, err := config.NewPaths(r.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.Open(context.Background(), paths.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	return prePushDiffRows(t, &appCore{db: db}, "")
+}
+
+func TestHookPrePushRealGitFirstPushScansWholeTree(t *testing.T) {
+	r := newRealPushRepo(t, true)
+	tip := commitPrePushMainPy(t, r.repo, "print('first')\n# BC_HIGH first push secret\n", "first")
+	out, err := r.push(t, "-u", "origin", "main")
+	if err == nil || !strings.Contains(out, "push blocked") {
+		t.Fatalf("first push with secret err=%v, want blocked:\n%s", err, out)
+	}
+	if r.remoteHas(t, "refs/heads/main") {
+		t.Fatal("blocked first push still reached the remote")
+	}
+	rows := r.diffRows(t)
+	if len(rows) != 1 || rows[0].baseSHA != gitx.EmptyTree || rows[0].headSHA != tip {
+		t.Fatalf("first push rows = %+v, want base %s head %s", rows, gitx.EmptyTree, tip)
+	}
+}
+
+func TestHookPrePushRealGitCleanFirstPushThenIncrementalPush(t *testing.T) {
+	r := newRealPushRepo(t, true)
+	first := commitPrePushMainPy(t, r.repo, "print('clean')\n", "first")
+	if out, err := r.push(t, "-u", "origin", "main"); err != nil {
+		t.Fatalf("clean first push: %v\n%s", err, out)
+	}
+	second := commitPrePushMainPy(t, r.repo, "print('clean again')\n", "second")
+	if out, err := r.push(t, "origin", "main"); err != nil {
+		t.Fatalf("clean second push: %v\n%s", err, out)
+	}
+	if !r.remoteHas(t, second) {
+		t.Fatal("second push did not reach the remote")
+	}
+	rows := r.diffRows(t)
+	if len(rows) != 2 || rows[0].baseSHA != gitx.EmptyTree || rows[0].headSHA != first || rows[1].baseSHA != first || rows[1].headSHA != second {
+		t.Fatalf("push rows = %+v, want empty-tree..%s then %s..%s", rows, first, first, second)
+	}
+}
+
+func TestHookPrePushRealGitUnpushedLocalMainSecretBlocksFeaturePush(t *testing.T) {
+	r := newRealPushRepo(t, true)
+	pushed := commitPrePushMainPy(t, r.repo, "print('clean')\n", "pushed")
+	if out, err := r.push(t, "-u", "origin", "main"); err != nil {
+		t.Fatalf("clean first push: %v\n%s", err, out)
+	}
+	commitPrePushMainPy(t, r.repo, "print('clean')\n# BC_HIGH local main secret\n", "unpushed secret")
+	cliDiffGit(t, r.repo, "checkout", "-b", "feature")
+	if err := os.WriteFile(filepath.Join(r.repo, "feature.txt"), []byte("feature\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cliDiffGit(t, r.repo, "add", "feature.txt")
+	cliDiffGit(t, r.repo, "commit", "-m", "feature")
+	tip := cliDiffGit(t, r.repo, "rev-parse", "HEAD")
+	out, err := r.push(t, "origin", "feature")
+	if err == nil || !strings.Contains(out, "push blocked") {
+		t.Fatalf("feature push carrying unpushed secret err=%v, want blocked:\n%s", err, out)
+	}
+	if r.remoteHas(t, "refs/heads/feature") {
+		t.Fatal("blocked feature push still reached the remote")
+	}
+	rows := r.diffRows(t)
+	if len(rows) != 2 || rows[1].baseSHA != pushed || rows[1].headSHA != tip {
+		t.Fatalf("feature push rows = %+v, want base origin/main %s head %s", rows, pushed, tip)
+	}
+}
+
+func TestHookPrePushRealGitHandoffFirstPushSendsEmptyTreeBase(t *testing.T) {
+	r := newRealPushRepo(t, false)
+	introduced := analyzers.Finding{AnalyzerID: "test", RuleID: "high", Severity: analyzers.SeverityHigh, Category: analyzers.CategorySecurity, RelativePath: "main.py", StartLine: 2, DiffClass: "introduced"}
+	fake := &proxyFake{kind: "diff", profile: "standard", state: "completed", diffVerdict: "block", findings: []analyzers.Finding{introduced}}
+	holdHookHandoffInstance(t, fake)
+	tip := commitPrePushMainPy(t, r.repo, "print('first')\n# BC_HIGH first push secret\n", "first")
+	out, err := r.push(t, "-u", "origin", "main")
+	if err == nil || !strings.Contains(out, "push blocked") {
+		t.Fatalf("handoff first push err=%v, want blocked:\n%s", err, out)
+	}
+	body := hookScanPostBody(t, fake)
+	if body["base"] != gitx.EmptyTree || body["head"] != tip || body["merge_base"] != false {
+		t.Fatalf("handoff scan body = %#v, want base %s head %s merge_base false", body, gitx.EmptyTree, tip)
+	}
+	if r.remoteHas(t, "refs/heads/main") {
+		t.Fatal("blocked handoff push still reached the remote")
 	}
 }
 

@@ -390,6 +390,9 @@ func TestUnbornHEADAndInitialIndex(t *testing.T) {
 	if got != EmptyTree {
 		t.Fatalf("RevParse(unborn HEAD) = %s, want empty tree", got)
 	}
+	if got, err := RevParse(context.Background(), repo, EmptyTree); err != nil || got != EmptyTree {
+		t.Fatalf("RevParse(EmptyTree) = %s, %v; want empty tree", got, err)
+	}
 	writeWorktreeFile(t, repo, "initial.txt", "initial\n")
 	runTestGit(t, repo, "", "-c", "core.autocrlf=false", "add", "--", "initial.txt")
 	changes, err := ChangedFiles(context.Background(), repo, EmptyTree, SourceIndex)

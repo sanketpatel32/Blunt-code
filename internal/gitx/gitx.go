@@ -233,8 +233,12 @@ func validateRev(name, rev string) error {
 }
 
 // RevParse resolves rev to a full commit object ID. HEAD on an unborn branch
-// resolves to EmptyTree so initial commits can use it as their base.
+// resolves to EmptyTree so initial commits can use it as their base, and
+// EmptyTree itself resolves to itself so callers can pass it as a base.
 func RevParse(ctx context.Context, repo, rev string) (string, error) {
+	if rev == EmptyTree {
+		return EmptyTree, nil
+	}
 	oid, err := revParse(ctx, repo, rev)
 	return oid, redactDiagnostic(err)
 }

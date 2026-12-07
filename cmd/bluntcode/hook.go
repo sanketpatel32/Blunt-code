@@ -32,7 +32,6 @@ const (
 	prePushMaxLineBytes = 64 << 10
 )
 
-var errPrePushNoBase = errors.New("no pre-push merge-base candidate resolved")
 var hookStdin io.Reader = os.Stdin
 
 type prePushRef struct {
@@ -460,10 +459,6 @@ func runPrePushHook(remote string, stdout, stderr io.Writer) int {
 	for _, ref := range actionable {
 		base, err := resolvePrePushBase(context.Background(), root, remote, ref)
 		if err != nil {
-			if errors.Is(err, errPrePushNoBase) {
-				fmt.Fprintf(stderr, "bluntcode hook: warning: no merge-base candidate resolved for %s; allowing this ref\n", ref.localRef)
-				continue
-			}
 			fmt.Fprintf(stderr, "bluntcode hook: %s: %v\n", ref.localRef, err)
 			worst = worstHookExit(worst, 3)
 			continue
@@ -571,7 +566,9 @@ func resolvePrePushBase(ctx context.Context, repo, remote string, ref prePushRef
 			return "", fmt.Errorf("verify remote tip: %w", err)
 		}
 	}
-	for _, candidate := range []string{"refs/remotes/" + remote + "/HEAD", "main", "master"} {
+	// Only remote-tracking refs prove the remote already has a commit; local
+	// branches may hold unpushed work. HEAD is a symref git follows here.
+	for _, candidate := range []string{"refs/remotes/" + remote + "/HEAD", "refs/remotes/" + remote + "/main", "refs/remotes/" + remote + "/master"} {
 		if _, err := gitx.RevParse(ctx, repo, candidate); err != nil {
 			if errors.Is(err, gitx.ErrRevisionNotFound) {
 				continue
@@ -589,7 +586,8 @@ func resolvePrePushBase(ctx context.Context, repo, remote string, ref prePushRef
 			return base, nil
 		}
 	}
-	return "", errPrePushNoBase
+	// Nothing the remote is known to have: every file at the pushed tip is new.
+	return gitx.EmptyTree, nil
 }
 
 func worstHookExit(current, next int) int {
