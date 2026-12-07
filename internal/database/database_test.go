@@ -1224,15 +1224,27 @@ func TestLargeVolumeDashboardQueries(t *testing.T) {
 		}
 	}
 	// These mirror the production query shapes (including the kind='full'
-	// filter) so a plan regression is visible in the failure output.
-	t.Logf("EXPLAIN RecentScans: %s", explainPlan(t, db, `SELECT scans.id FROM scans JOIN workspaces ON workspaces.id=scans.workspace_id WHERE scans.kind='full' ORDER BY scans.started_at DESC,scans.id DESC LIMIT 10`))
-	t.Logf("EXPLAIN RecentScans COUNT: %s", explainPlan(t, db, `SELECT COUNT(*) FROM scans WHERE scans.kind='full'`))
+	// filter) so a plan regression is visible in the failure output. kind sits
+	// after the 5KB snapshot_json, so a full scan here walks every overflow
+	// chain (the ~1.8x regression migration 014 fixed).
+	for name, want := range map[string]struct{ query, index string }{
+		"RecentScans":       {`SELECT scans.id FROM scans JOIN workspaces ON workspaces.id=scans.workspace_id WHERE scans.kind='full' ORDER BY scans.started_at DESC,scans.id DESC LIMIT 10`, "idx_scans_kind_started"},
+		"RecentScans COUNT": {`SELECT COUNT(*) FROM scans WHERE scans.kind='full'`, "COVERING INDEX idx_scans_kind_started"},
+		"Scans(workspace)":  {`SELECT id FROM scans WHERE workspace_id='dash03' AND kind='full' ORDER BY started_at DESC, id DESC`, "idx_scans_workspace_kind_started"},
+	} {
+		plan := explainPlan(t, db, want.query)
+		t.Logf("EXPLAIN %s: %s", name, plan)
+		if !strings.Contains(plan, want.index) || strings.Contains(plan, "TEMP B-TREE") {
+			t.Fatalf("%s plan %q does not use %s without a sort", name, plan, want.index)
+		}
+	}
 	t.Logf("EXPLAIN ScanSummary window: %s", explainPlan(t, db, `SELECT COUNT(*),COALESCE(SUM(latest.critical_count),0),COALESCE(SUM(latest.total_findings),0) FROM (SELECT critical_count,total_findings,ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY COALESCE(finished_at,started_at) DESC,id DESC) AS recency FROM scans WHERE kind='full' AND state IN ('completed','completed_with_warnings')) latest WHERE recency=1`))
 	var summary ScanSummary
 	var recent []RecentScan
 	var total int
 	// Reference: one full LIKE scan over every scan row's snapshot manifest.
-	// Observed ratio 4.3-5.5 (one idle outlier at 7.1).
+	// Observed ratio 4.3-5.5 (one idle outlier at 7.1) before migration 014's
+	// kind indexes; 1.9-2.6 after.
 	sample := perfguard.Measure(t, 10, func() error {
 		var err error
 		if summary, err = db.ScanSummary(ctx); err != nil {
