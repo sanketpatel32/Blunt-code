@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { api } from '../api';
 import { useLoad } from '../hooks/useLoad';
 import { copyToClipboard } from '../lib/clipboard';
+import { buildScanCommand, validateCliCommandValue } from '../lib/cliCommand';
 import { PageHeader } from '../components/PageHeader';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -493,16 +494,22 @@ export function CLIPage() {
     }
   };
 
+  const builderTargetError = validateCliCommandValue(builderTarget, 'Target path', { required: true });
+  const builderOutputError = validateCliCommandValue(builderOutput, 'Output file');
+  const builderCommandError = builderTargetError ?? builderOutputError;
+
   const generatedBuilderCommand = useMemo(() => {
-    const parts = ['bluntcode scan', builderTarget || '.'];
-    if (builderProfile !== 'standard') parts.push(`--profile ${builderProfile}`);
-    if (builderFailOn !== 'none') parts.push(`--fail-on ${builderFailOn}`);
-    if (builderFormat !== 'text') parts.push(`--format ${builderFormat}`);
-    if (builderOutput.trim()) parts.push(`--output ${builderOutput.trim()}`);
-    if (builderIncremental) parts.push('--incremental');
-    if (builderQuiet) parts.push('--quiet');
-    return parts.join(' ');
-  }, [builderTarget, builderProfile, builderFailOn, builderFormat, builderOutput, builderIncremental, builderQuiet]);
+    if (builderCommandError) return '';
+    return buildScanCommand({
+      target: builderTarget,
+      profile: builderProfile,
+      failOn: builderFailOn,
+      format: builderFormat,
+      output: builderOutput,
+      incremental: builderIncremental,
+      quiet: builderQuiet,
+    });
+  }, [builderCommandError, builderTarget, builderProfile, builderFailOn, builderFormat, builderOutput, builderIncremental, builderQuiet]);
 
   return (
     <div className="page wide cli-page">
@@ -858,8 +865,11 @@ export function CLIPage() {
                 type="text"
                 value={builderTarget}
                 onChange={(e) => setBuilderTarget(e.target.value)}
+                aria-invalid={builderTargetError ? true : undefined}
+                aria-describedby={builderTargetError ? 'builder-target-error' : undefined}
                 className="cli-builder-input"
               />
+              {builderTargetError && <p id="builder-target-error" role="alert" className="cli-builder-error">{builderTargetError}</p>}
             </div>
 
             <div className="cli-builder-field">
@@ -919,8 +929,11 @@ export function CLIPage() {
                 placeholder="leave empty for stdout"
                 value={builderOutput}
                 onChange={(e) => setBuilderOutput(e.target.value)}
+                aria-invalid={builderOutputError ? true : undefined}
+                aria-describedby={builderOutputError ? 'builder-output-error' : undefined}
                 className="cli-builder-input"
               />
+              {builderOutputError && <p id="builder-output-error" role="alert" className="cli-builder-error">{builderOutputError}</p>}
             </div>
 
             <div className="cli-builder-checkboxes">
@@ -947,11 +960,12 @@ export function CLIPage() {
           <div className="cli-generated-wrap">
             <div className="cli-section-label">Generated Command:</div>
             <div className="cli-generated-box">
-              <code className="cli-generated-code">{generatedBuilderCommand}</code>
+              <code className="cli-generated-code">{generatedBuilderCommand || 'Fix the highlighted input before copying this command.'}</code>
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={() => copy(generatedBuilderCommand)}
+                disabled={!generatedBuilderCommand}
                 className="shrink-0"
               >
                 {copiedText === generatedBuilderCommand ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}

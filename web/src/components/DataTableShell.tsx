@@ -7,15 +7,22 @@ export type DataTableShellProps = {
   className?: string;
   stickyFirstColumn?: boolean;
   minWidth?: string;
+  /** Accessible name for the horizontal scroll region. Keyboard users need
+   *  the wrapper itself in the tab order so Shift+wheel is not the only way
+   *  to reach off-screen columns. */
+  label?: string;
 };
 
 export const DataTableShell = React.forwardRef<HTMLDivElement, DataTableShellProps>(function DataTableShell(
-  { children, className, stickyFirstColumn = false },
+  { children, className, stickyFirstColumn = false, label = 'Data table' },
   ref,
 ) {
   return (
     <div
       ref={ref}
+      role="region"
+      aria-label={label}
+      tabIndex={0}
       className={cn(
         'table-wrap relative',
         stickyFirstColumn && 'data-table-sticky-first',

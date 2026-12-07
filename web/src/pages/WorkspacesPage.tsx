@@ -147,7 +147,7 @@ export function WorkspacesPage({ go, onAdd, notify }: { go: (r: Route) => void; 
           />
           {workspaces.length ? (
             <>
-            <DataTableShell className="ws-table-wrap" stickyFirstColumn>
+            <DataTableShell label="Workspaces table" className="ws-table-wrap" stickyFirstColumn>
               <table className="table-dense ws-table rtable">
                 <caption className="sr-only">Registered workspaces with languages, risk grade, findings, and last scan</caption>
                 <thead>

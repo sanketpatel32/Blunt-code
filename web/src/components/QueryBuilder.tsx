@@ -5,7 +5,7 @@ import { Button } from './ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Combobox, type ComboboxOption } from './ui/combobox';
 import { cn } from '../lib/utils';
-import { FIELD_LABELS, OP_LABELS, QUERY_FIELDS, QUERY_OPS, type QueryGroup, type QueryRow, nextRowId, previewSql, queryGroupToFilter, buildUrlSearchFromFilter } from '../lib/queryBuilder';
+import { FIELD_LABELS, OP_LABELS, QUERY_FIELDS, QUERY_OPS, type QueryGroup, type QueryRow, nextRowId, previewSql, queryGroupToFilter, querySupportIssues, buildUrlSearchFromFilter } from '../lib/queryBuilder';
 import type { FindingFilter, SortState } from '../pages/report/ReportView';
 import { Trash2, Plus, Copy, Check, GripVertical, CopyPlus, X } from 'lucide-react';
 import { copyToClipboard } from '../lib/clipboard';
@@ -19,6 +19,9 @@ type Props = {
   rules?: string[];
   sort?: SortState;
   page?: number;
+  /** The search page's separate free-text filter. It is not a structured
+   *  condition, but a copied link must still preserve it. */
+  textQuery?: string;
 };
 
 const SEVERITY_OPTS = ['critical', 'high', 'medium', 'low', 'info'];
@@ -37,10 +40,17 @@ function optionsForField(field: QueryRow['field'], analyzers: string[], rules: s
   });
 }
 
-export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers = [], rules = [], sort, page }: Props) {
+export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers = [], rules = [], sort, page, textQuery = '' }: Props) {
   const [copied, setCopied] = useState(false);
   const preview = useMemo(() => previewSql(group), [group]);
-  const urlSearch = useMemo(() => buildUrlSearchFromFilter(queryGroupToFilter(group), sort, page), [group, sort, page]);
+  const supportIssues = useMemo(() => querySupportIssues(group), [group]);
+  const urlSearch = useMemo(() => {
+    if (supportIssues.length) return '';
+    const filter = queryGroupToFilter(group);
+    const freeText = textQuery.trim();
+    if (freeText) filter.q = freeText;
+    return buildUrlSearchFromFilter(filter, sort, page);
+  }, [group, sort, page, supportIssues, textQuery]);
   const dragIdxRef = useRef<number | null>(null);
 
   const updateRow = (id: string, patch: Partial<QueryRow>) => {
@@ -140,11 +150,11 @@ export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers 
             const opts = optionsForField(row.field, analyzers, rules, counts);
             const isFreeText = opts.length === 0;
             return (
-              <div key={row.id} role="listitem" className="group/row flex flex-wrap items-center gap-1.5 rounded-[var(--radius-lg)] border border-[var(--color-rule-faint)] bg-[var(--color-surface)] p-2 focus-within:border-[var(--color-rule-strong)] focus-within:shadow-xs">
+              <div key={row.id} role="listitem" className="query-row group/row items-center gap-1.5 rounded-[var(--radius-lg)] border border-[var(--color-rule-faint)] bg-[var(--color-surface)] p-2 focus-within:border-[var(--color-rule-strong)] focus-within:shadow-xs">
                 <button
                   type="button"
                   aria-label={`Drag to reorder condition ${idx + 1}`}
-                  className="flex h-8 w-6 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-ink-ghost)] hover:text-[var(--color-ink-soft)] hover:bg-[var(--color-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus)] cursor-grab active:cursor-grabbing touch-none"
+                  className="query-row-drag flex h-8 w-6 items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-ink-ghost)] hover:text-[var(--color-ink-soft)] hover:bg-[var(--color-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus)] cursor-grab active:cursor-grabbing touch-none"
                   onPointerDown={(e) => handlePointerDown(e, idx)}
                   onPointerUp={(e) => handlePointerUp(e, idx)}
                   onKeyDown={(e) => handleKeyReorder(e, idx)}
@@ -153,7 +163,7 @@ export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers 
                   <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
                 <Select value={row.field} onValueChange={(v) => updateRow(row.id, { field: v as QueryRow['field'], value: '' })}>
-                  <SelectTrigger className="h-8 w-[130px] shrink-0 text-xs" aria-label={`Field for condition ${idx + 1}`}>
+                  <SelectTrigger className="query-row-field h-8 w-full min-w-0 text-xs" aria-label={`Field for condition ${idx + 1}`}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -166,7 +176,7 @@ export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers 
                 </Select>
 
                 <Select value={row.op} onValueChange={(v) => updateRow(row.id, { op: v as QueryRow['op'] })}>
-                  <SelectTrigger className="h-8 w-[130px] shrink-0 text-xs" aria-label={`Operator for condition ${idx + 1}`}>
+                  <SelectTrigger className="query-row-op h-8 w-full min-w-0 text-xs" aria-label={`Operator for condition ${idx + 1}`}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -178,7 +188,7 @@ export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers 
                   </SelectContent>
                 </Select>
 
-                <div className="min-w-[10rem] flex-1">
+                <div className="query-row-value min-w-0">
                   {isFreeText ? (
                     <input
                       value={row.value}
@@ -200,10 +210,10 @@ export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers 
                   )}
                 </div>
 
-                <Button variant="ghost" size="icon" aria-label={`Duplicate condition ${idx + 1}`} onClick={() => duplicateRow(row.id)} className="h-8 w-8 shrink-0 text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]">
+                <Button variant="ghost" size="icon" aria-label={`Duplicate condition ${idx + 1}`} onClick={() => duplicateRow(row.id)} className="query-row-duplicate h-8 w-8 text-[var(--color-ink-faint)] hover:text-[var(--color-ink)]">
                   <CopyPlus className="h-3.5 w-3.5" />
                 </Button>
-                <Button variant="ghost" size="icon" aria-label={`Remove condition ${idx + 1}`} onClick={() => removeRow(row.id)} className="h-8 w-8 shrink-0 text-[var(--color-ink-faint)] hover:text-[var(--color-danger)]">
+                <Button variant="ghost" size="icon" aria-label={`Remove condition ${idx + 1}`} onClick={() => removeRow(row.id)} className="query-row-remove h-8 w-8 text-[var(--color-ink-faint)] hover:text-[var(--color-danger)]">
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               </div>
@@ -218,7 +228,14 @@ export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers 
         <p className="mt-1 font-mono text-xs text-[var(--color-ink)] break-all" aria-live="polite">
           {preview}
         </p>
-        {urlSearch ? (
+        {supportIssues.length > 0 ? (
+          <div role="alert" className="mt-2 rounded-[var(--radius-md)] border border-[var(--color-warning-border,var(--color-rule))] bg-[var(--color-warning-soft,var(--color-surface))] px-2.5 py-2 text-xs text-[var(--color-warning-text,var(--color-ink-soft))]">
+            <p className="font-semibold">This query cannot be applied exactly.</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {supportIssues.map((issue) => <li key={issue}>{issue}</li>)}
+            </ul>
+          </div>
+        ) : urlSearch ? (
           <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="URL preview">
             <Badge variant="outline" className="font-mono text-xs max-w-full truncate">
               ?{urlSearch}
@@ -231,7 +248,10 @@ export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers 
         {onApply && (
           <Button
             size="sm"
-            onClick={() => onApply(queryGroupToFilter(group))}
+            onClick={() => {
+              if (!supportIssues.length) onApply(queryGroupToFilter(group));
+            }}
+            disabled={supportIssues.length > 0}
             className="motion-reduce:transition-none"
           >
             Apply filters
@@ -239,7 +259,7 @@ export function QueryBuilder({ group, onChange, onApply, facetCounts, analyzers 
         )}
         <Popover>
           <PopoverTrigger asChild>
-            <Button variant="outline" size="sm" aria-label="Share query link">
+            <Button variant="outline" size="sm" aria-label="Share query link" disabled={supportIssues.length > 0}>
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
               {copied ? 'Copied' : 'Copy link'}
             </Button>

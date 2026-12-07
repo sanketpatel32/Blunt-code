@@ -588,6 +588,11 @@ button.search-quicklook:hover { color: var(--color-accent-strong); text-decorati
 button.search-quicklook:focus-visible { outline: var(--rule-focus) solid var(--color-focus); outline-offset: 2px; }
 .page-search .search-finding-line .tag { flex-shrink: 0; }
 .page-search .search-row-open {
+  display: inline-flex;
+  align-items: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  padding: 0 var(--space-2xs);
   color: var(--color-ink-soft);
   font-size: var(--text-xs);
   font-weight: 600;
@@ -644,11 +649,17 @@ button.search-quicklook:focus-visible { outline: var(--rule-focus) solid var(--c
 .page-search .search-occurrence-line {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: var(--space-xs);
   padding-left: calc(0.55rem + var(--space-2xs) + var(--space-xs));
 }
 .page-search .search-occurrence {
   display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
   padding: var(--space-3xs) var(--space-xs);
   border: var(--rule) solid var(--color-rule-faint);
   border-radius: var(--radius-xs);
@@ -1529,6 +1540,8 @@ button.search-quicklook:focus-visible { outline: var(--rule-focus) solid var(--c
   border-color: var(--color-accent);
   box-shadow: 0 0 0 3px var(--color-accent-glow);
 }
+.cli-builder-input[aria-invalid='true'] { border-color: var(--color-danger); }
+.cli-builder-error { margin: 0; font-size: var(--text-xs); color: var(--color-danger-text); }
 .cli-builder-checkboxes {
   display: flex;
   flex-direction: column;
@@ -1996,6 +2009,10 @@ fieldset.chip-group, fieldset.chip-rail { border: 0; padding: 0; }
   background-size: 2rem 100%, 2rem 100%, 0.9rem 100%, 0.9rem 100%;
   background-repeat: no-repeat;
   background-attachment: local, local, scroll, scroll;
+}
+.table-wrap:focus-visible {
+  outline: var(--rule-focus) solid var(--color-focus);
+  outline-offset: -3px;
 }
 .table-wrap table { width: 100%; min-width: 44rem; font-size: var(--text-sm); }
 .table-wrap th, .table-wrap td { padding: var(--space-sm) var(--space-md); border-bottom: var(--rule) solid var(--color-rule-faint); text-align: left; white-space: nowrap; }
@@ -3579,6 +3596,15 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
 .feed-findings { display: inline-flex; align-items: center; gap: var(--space-xs); font-size: var(--text-xs); color: var(--color-ink-soft); flex: 0 1 auto; min-width: 0; }
 .feed-findings-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .feed-time { margin-left: auto; padding-left: var(--space-xs); font-size: var(--text-2xs); color: var(--color-ink-faint); white-space: nowrap; }
+/* In the two-column board's narrowest desktop band the workspace name and
+   scan details cannot share one line. Force the detail button onto the full
+   second line before its state/count/timestamp chips are pushed through the
+   panel's clipped edge. Above 70rem the column is wide enough; below 59.375rem
+   the board stacks and gives the feed the whole page width again. */
+@media (min-width: 59.375rem) and (max-width: 70rem) {
+  .feed-detail { flex: 1 1 100%; }
+  .feed-time { margin-left: 0; }
+}
 
 /* ── Engines foot ────────────────────────────────────────────────── */
 .board-foot {
@@ -4614,11 +4640,27 @@ body:has(.workspace-page) .design-topbar nav a {
    so the tint must live on that cell (same wash as its row); --shadow-card keeps
    its sticky separation. Hover and the active selection repaint the wash — same
    specificity, later rules win. */
-.findings-table tbody tr.row-critical td:first-child { box-shadow: inset 2px 0 0 var(--color-danger), var(--shadow-card); background: var(--color-danger-soft); }
-.findings-table tbody tr.row-high td:first-child { box-shadow: inset 2px 0 0 color-mix(in oklch, var(--color-danger) 45%, var(--color-rule)), var(--shadow-card); background: color-mix(in oklch, var(--color-danger-soft) 55%, var(--color-surface)); }
-.findings-table tbody tr.row-medium td:first-child { box-shadow: inset 2px 0 0 var(--color-warning), var(--shadow-card); background: color-mix(in oklch, var(--color-warning-soft) 40%, var(--color-surface)); }
+/* The soft severity tokens are translucent in the light theme. Layer them
+   over the opaque surface instead of using them as the cell's only background;
+   otherwise the horizontally scrolling File/Tool/Status cells remain visible
+   through the pinned cell. */
+.findings-table tbody tr.row-critical td:first-child { box-shadow: inset 2px 0 0 var(--color-danger), var(--shadow-card); background: linear-gradient(var(--color-danger-soft), var(--color-danger-soft)), var(--color-surface); }
+.findings-table tbody tr.row-high td:first-child { box-shadow: inset 2px 0 0 color-mix(in oklch, var(--color-danger) 45%, var(--color-rule)), var(--shadow-card); background: linear-gradient(color-mix(in oklch, var(--color-danger-soft) 55%, transparent), color-mix(in oklch, var(--color-danger-soft) 55%, transparent)), var(--color-surface); }
+.findings-table tbody tr.row-medium td:first-child { box-shadow: inset 2px 0 0 var(--color-warning), var(--shadow-card); background: linear-gradient(color-mix(in oklch, var(--color-warning-soft) 40%, transparent), color-mix(in oklch, var(--color-warning-soft) 40%, transparent)), var(--color-surface); }
 .findings-table tbody tr:hover td:first-child { background: var(--color-surface-muted); }
 .findings-table tbody tr.active td:first-child { box-shadow: inset 2px 0 0 var(--color-accent-strong), var(--shadow-card); background: var(--color-accent-soft); }
+/* The pinned severity column is a desktop affordance. At tablet widths the
+   table only overflows by a few columns, so pinning a wide cell over the
+   horizontally moving cells costs more data (and click targets) than it
+   preserves. Below this width the column scrolls with the row. */
+@media (max-width: 64rem) {
+  .findings-table thead th:first-child,
+  .findings-table tbody td:first-child {
+    position: static !important;
+    left: auto !important;
+    box-shadow: none !important;
+  }
+}
 /* Rows are themselves focusable/operable, so text decoration alone is too
    subtle. Keep the ring inside the row because the horizontally scrollable
    table wrapper clips a positive outline offset. */
@@ -5297,8 +5339,12 @@ body:has(.workspace-page) .design-topbar nav a {
 .icon-button { min-width: 1.5rem; min-height: 1.5rem; }
 /* Checkbox visuals grow to 1.25rem; the ::after overlay carries the target to
    1.5rem around them. */
-.tree-row input[type='checkbox'],
-.findings-table input[type='checkbox'] { width: 1.25rem; height: 1.25rem; }
+.tree-row input[type='checkbox'] { width: 1.25rem; height: 1.25rem; }
+/* Audit-measured target size is the control box itself; a transparent
+   pseudo-element does not help a finger that misses the input. Keep the row
+   dense by tightening its neighbours, not by shipping a 20px checkbox. */
+.findings-table input[type='checkbox'],
+.search-column-toggle input[type='checkbox'] { width: 1.5rem; height: 1.5rem; flex: none; }
 /* Row-level text controls get a min-height so the whole row band is clickable
    rather than just the glyphs. */
 .th-sort,
@@ -5331,6 +5377,34 @@ input[type='checkbox']::after {
 }
 /* The activity feed's workspace name is a text link 14px wide. */
 .feed-workspace { min-width: 1.5rem; }
+
+/* Advanced-query rows live in a 460px sheet, so one horizontal flex line was
+   never a reliable layout: the value control compressed into a sliver while
+   the duplicate/remove buttons competed for the same width. The controls are
+   explicitly placed in a small grid instead. The value always owns an
+   unobstructed second line; at phone widths the field and operator split the
+   first two lines rather than overlapping the row actions. */
+.query-row {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(5.25rem, 1fr) minmax(5.25rem, 1fr) 2rem 2rem;
+  grid-template-areas:
+    "drag field op duplicate remove"
+    "value value value value value";
+}
+.query-row-drag { grid-area: drag; }
+.query-row-field { grid-area: field; }
+.query-row-op { grid-area: op; }
+.query-row-value { grid-area: value; }
+.query-row-duplicate { grid-area: duplicate; }
+.query-row-remove { grid-area: remove; }
+@media (max-width: 26rem) {
+  .query-row {
+    grid-template-columns: 1.5rem minmax(4rem, 1fr) minmax(4rem, 1fr) 2rem 2rem;
+    grid-template-areas:
+      "drag field field duplicate remove"
+      ". op value value value";
+  }
+}
 
 /* ── 10 · The scan report ──────────────────────────────────────────────
    The most conventional-looking page in the app, and it carried every

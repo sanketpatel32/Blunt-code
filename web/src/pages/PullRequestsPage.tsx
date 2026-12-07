@@ -136,7 +136,7 @@ function InboxBody({ list, filter, go, onScan, startingPR }: { list: { data?: PR
       {needle && <span className="muted pr-inbox-search-count">{items.length} of {allItems.length}</span>}
     </div>
     {!items.length && <Empty title="No pull requests match" icon={<GitPullRequest />} action={<Button variant="outline" size="sm" onClick={() => setQuery('')}>Clear filter</Button>}>Nothing in this list matches “{query.trim()}”.</Empty>}
-    {items.length > 0 && <DataTableShell className="pr-inbox-table overflow-x-auto rounded-[var(--radius-card)] border border-[var(--color-rule-faint)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]">
+    {items.length > 0 && <DataTableShell label="Pull requests table" className="pr-inbox-table overflow-x-auto rounded-[var(--radius-card)] border border-[var(--color-rule-faint)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]">
       <table className="table-dense rtable">
         <caption className="sr-only">Open pull requests{data?.repository ? ` in ${data.repository}` : ''}</caption>
         <thead className="bg-[var(--color-surface-muted)]"><tr>

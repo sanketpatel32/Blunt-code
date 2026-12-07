@@ -169,7 +169,7 @@ export function ToolsPage({ notify, go }: { notify: (n: Notice) => void; go?: (r
             </>}
           </span>
         </div>
-        {analyzers.loading ? <SkeletonTable rows={ANALYZER_CATALOG.length} cols={5} className="tool-table" /> : !rows.length ? <Empty title="Nothing to set up" icon={<WrenchIcon />}>Analyzers appear automatically. Optional tools can be installed from here.</Empty> : <DataTableShell className="tool-table">
+        {analyzers.loading ? <SkeletonTable rows={ANALYZER_CATALOG.length} cols={5} className="tool-table" /> : !rows.length ? <Empty title="Nothing to set up" icon={<WrenchIcon />}>Analyzers appear automatically. Optional tools can be installed from here.</Empty> : <DataTableShell label="Analyzer tools table" className="tool-table">
           <table className="rtable">
             <thead>
               <tr>
