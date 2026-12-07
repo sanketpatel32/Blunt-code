@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Notice } from '../lib/notice';
+import { I18nProvider } from '../lib/i18n';
 import { SettingsPage } from './SettingsPage';
 
 declare global {
@@ -32,7 +33,7 @@ async function renderPage(fetchMock: ReturnType<typeof vi.fn>) {
   document.body.append(host);
   const notify = vi.fn<(notice: Notice) => void>();
   root = createRoot(host);
-  await act(async () => { root.render(<SettingsPage notify={notify} />); });
+  await act(async () => { root.render(<I18nProvider><SettingsPage notify={notify} /></I18nProvider>); });
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   return { host, notify };
 }
@@ -45,6 +46,7 @@ afterEach(async () => {
   await act(async () => { root?.unmount(); });
   document.body.replaceChildren();
   vi.unstubAllGlobals();
+  window.localStorage.removeItem('bluntcode.lang');
 });
 
 describe('SettingsPage data folders', () => {
@@ -187,6 +189,51 @@ describe('SettingsPage local AI', () => {
         local_ai_model: 'local-fake',
       }),
     }));
+  });
+
+  it('rejects a non-loopback local AI endpoint before saving', async () => {
+    const fetchMock = settingsMock();
+    const { host } = await renderPage(fetchMock);
+    const input = host.querySelector<HTMLInputElement>('input[type="url"]')!;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(input, 'https://example.com/v1/chat/completions');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.textContent).toContain('Local AI only accepts loopback hosts');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(button(host, 'Save local AI settings')!.disabled).toBe(true);
+    await act(async () => { button(host, 'Save local AI settings')!.click(); await Promise.resolve(); });
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith('/settings') && (init as RequestInit | undefined)?.method === 'PATCH')).toBe(false);
+  });
+
+  it('marks local AI settings busy while saving', async () => {
+    let release!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { release = resolve; });
+    const fetchMock = vi.fn((input: string, init?: RequestInit) => {
+      if (input.endsWith('/meta')) return Promise.resolve(json({ data_directory: 'C:\Users\you\BluntCode' }));
+      if (input.endsWith('/settings') && init?.method === 'PATCH') return pending;
+      if (input.endsWith('/settings')) return Promise.resolve(json({ offline: false, open_browser: true }));
+      return Promise.resolve(json({}));
+    });
+    const { host } = await renderPage(fetchMock);
+    const form = host.querySelector<HTMLFormElement>('.local-ai-form')!;
+    await act(async () => { button(host, 'Save local AI settings')!.click(); });
+    expect(form.getAttribute('aria-busy')).toBe('true');
+    expect(host.textContent).toContain('Saving settings…');
+    expect(button(host, 'Saving…')!.disabled).toBe(true);
+    await act(async () => { release(json({})); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(button(host, 'Save local AI settings')!.disabled).toBe(false);
+  });
+
+  it('localizes the Settings shell in German and discloses the remaining translation scope', async () => {
+    window.localStorage.setItem('bluntcode.lang', 'de');
+    const { host } = await renderPage(settingsMock());
+    expect(host.querySelector('h1')?.textContent).toBe('Einstellungen');
+    expect(host.textContent).toContain('Datenschutz');
+    expect(host.textContent).toContain('Datenordner');
+    expect(host.textContent).toContain('detaillierte Einstellungen und Analyzer-Ausgaben bleiben auf Englisch');
+    expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toBe('DE');
   });
 });
 
