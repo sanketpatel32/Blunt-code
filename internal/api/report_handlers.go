@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Server) reportModel(ctx context.Context, scan core.Scan, work core.Workspace) (reports.Model, error) {
-	findings, err := s.db.Findings(ctx, scan.ID)
+	findings, err := s.db.FindingsForReport(ctx, scan)
 	if err != nil {
 		return reports.Model{}, err
 	}
@@ -27,7 +27,7 @@ func (s *Server) reportModel(ctx context.Context, scan core.Scan, work core.Work
 	if err != nil {
 		return reports.Model{}, err
 	}
-	findings = scans.FilterSuppressed(findings, suppressed)
+	findings = scans.FilterSuppressedForScan(findings, suppressed, scan.Kind)
 	metrics, err := s.db.Metrics(ctx, scan.ID)
 	if err != nil {
 		return reports.Model{}, err
@@ -41,15 +41,17 @@ func (s *Server) reportModel(ctx context.Context, scan core.Scan, work core.Work
 	if scan.Snapshot != nil {
 		selectedPaths = scan.Snapshot.SelectedFiles
 	}
-	if previousID, previousErr := s.db.PreviousCompletedScanID(ctx, scan.WorkspaceID, scan.ID); previousErr == nil {
-		// The comparison only reads fingerprint + analyzer + path of the
-		// previous scan's findings; loading full rows doubled the decode
-		// (metadata_json unmarshal and ORDER BY included) for fields the
-		// renderers never touch.
-		previous, previousFindingsErr := s.db.FindingIdentities(ctx, previousID)
-		succeeded, succeededErr := s.db.SuccessfulAnalyzerIDs(ctx, scan.ID)
-		if previousFindingsErr == nil && succeededErr == nil {
-			comparison = scans.Compare(findings, scans.FilterSuppressed(previous, suppressed), scans.NewComparisonCoverage(succeeded, selectedPaths))
+	if scan.Kind != core.ScanKindDiff {
+		if previousID, previousErr := s.db.PreviousCompletedScanID(ctx, scan.WorkspaceID, scan.ID); previousErr == nil {
+			// The comparison only reads fingerprint + analyzer + path of the
+			// previous scan's findings; loading full rows doubled the decode
+			// (metadata_json unmarshal and ORDER BY included) for fields the
+			// renderers never touch.
+			previous, previousFindingsErr := s.db.FindingIdentities(ctx, previousID)
+			succeeded, succeededErr := s.db.SuccessfulAnalyzerIDs(ctx, scan.ID)
+			if previousFindingsErr == nil && succeededErr == nil {
+				comparison = scans.Compare(findings, scans.FilterSuppressed(previous, suppressed), scans.NewComparisonCoverage(succeeded, selectedPaths))
+			}
 		}
 	}
 	startedAt := scan.StartedAt
@@ -102,6 +104,7 @@ func (s *Server) reportModel(ctx context.Context, scan core.Scan, work core.Work
 		StartedAt: startedAtValue(startedAt), FinishedAt: finishedAtValue(scan.FinishedAt), Files: files, SkippedFiles: make([]string, skippedCount), Findings: findings, Metrics: metrics, Runs: runs,
 		Comparison: reports.Comparison{New: comparison.New, Fixed: comparison.Fixed, Persistent: comparison.Persistent, NotEvaluatedAnalyzerIDs: comparison.NotEvaluatedAnalyzerIDs},
 		Provenance: provenance,
+		Diff:       reports.DiffReportFor(scan, findings),
 	}), nil
 }
 
@@ -164,15 +167,6 @@ func (s *Server) reportMarkdown(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "SCAN_NOT_FOUND", "Scan was not found.")
 		return
 	}
-	path, err := s.db.ReportPath(r.Context(), id)
-	if err != nil || path == "" {
-		fail(w, 404, "REPORT_NOT_FOUND", "Markdown report is not available.")
-		return
-	}
-	if _, err := os.Stat(path); err != nil {
-		fail(w, 404, "REPORT_NOT_FOUND", "Markdown report is not available.")
-		return
-	}
 	scan, err := s.db.Scan(r.Context(), id)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "SCAN_NOT_FOUND", "Scan was not found.")
@@ -185,6 +179,26 @@ func (s *Server) reportMarkdown(w http.ResponseWriter, r *http.Request) {
 	work, err := s.db.Workspace(r.Context(), scan.WorkspaceID)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not load report.")
+		return
+	}
+	if scan.Kind == core.ScanKindDiff {
+		model, err := s.reportModel(r.Context(), scan, work)
+		if err != nil {
+			fail(w, 500, "DATABASE_ERROR", "Could not load report.")
+			return
+		}
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		reportDisposition(w, r, "blunt-code-diff-report.md", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(reports.DiffMarkdown(model)))
+		return
+	}
+	path, err := s.db.ReportPath(r.Context(), id)
+	if err != nil || path == "" {
+		fail(w, 404, "REPORT_NOT_FOUND", "Markdown report is not available.")
+		return
+	}
+	if _, err := os.Stat(path); err != nil {
+		fail(w, 404, "REPORT_NOT_FOUND", "Markdown report is not available.")
 		return
 	}
 	model, err := s.reportModel(r.Context(), scan, work)

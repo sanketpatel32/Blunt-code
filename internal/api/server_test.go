@@ -140,13 +140,13 @@ func csvRows(t *testing.T, s *Server, scanID, query string) [][]string {
 	if err != nil {
 		t.Fatalf("invalid CSV: %v: %q", err, body)
 	}
-	wantHeader := "severity,category,analyzer,rule_id,title,message,file,line,column,end_line,status,remediation,documentation_url"
+	wantHeader := "severity,category,analyzer,rule_id,title,message,file,line,column,end_line,status,remediation,documentation_url,diff_class"
 	if len(records) == 0 || strings.Join(records[0], ",") != wantHeader {
 		t.Fatalf("unexpected header: %#v", records)
 	}
 	for _, row := range records {
-		if len(row) != 13 {
-			t.Fatalf("every row must carry 13 fields: %#v", row)
+		if len(row) != 14 {
+			t.Fatalf("every row must carry 14 fields: %#v", row)
 		}
 	}
 	return records
@@ -507,7 +507,7 @@ func TestFindingsCSVSURVIVESHostileCorpus(t *testing.T) {
 		}
 	}
 
-	// Structure: header intact, one row per finding, 13 columns everywhere.
+	// Structure: header intact, one row per finding, 14 columns everywhere.
 	records, err := csv.NewReader(bytes.NewReader(body[len(csvBOM):])).ReadAll()
 	if err != nil {
 		t.Fatalf("invalid CSV: %v: %q", err, body)
@@ -515,13 +515,13 @@ func TestFindingsCSVSURVIVESHostileCorpus(t *testing.T) {
 	if len(records) != 1+len(corpus) {
 		t.Fatalf("expected header plus %d rows, got %d records", len(corpus), len(records))
 	}
-	wantHeader := "severity,category,analyzer,rule_id,title,message,file,line,column,end_line,status,remediation,documentation_url"
+	wantHeader := "severity,category,analyzer,rule_id,title,message,file,line,column,end_line,status,remediation,documentation_url,diff_class"
 	if strings.Join(records[0], ",") != wantHeader {
 		t.Fatalf("unexpected header: %#v", records[0])
 	}
 	for _, row := range records {
-		if len(row) != 13 {
-			t.Fatalf("every row must carry 13 fields: %#v", row)
+		if len(row) != 14 {
+			t.Fatalf("every row must carry 14 fields: %#v", row)
 		}
 	}
 

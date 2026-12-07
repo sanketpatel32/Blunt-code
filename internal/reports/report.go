@@ -43,6 +43,7 @@ type Input struct {
 	Metrics               []analyzers.Metric
 	Runs                  []Run
 	Comparison            Comparison
+	Diff                  *DiffReport
 }
 
 // Provenance is the compact identity of one scan run: what bytes were

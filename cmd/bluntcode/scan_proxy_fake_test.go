@@ -24,16 +24,20 @@ import (
 // exercises the real proxy HTTP flow: workspace creation, scan start/409,
 // scan detail polling, findings pages, fixed-count lookup, events, and cancel.
 type proxyFake struct {
-	mu               sync.Mutex
-	conflict         bool
-	kind             string
-	profile          string
-	state            string
-	completeAfterGet int
-	findings         []analyzers.Finding
-	scanPosts        []string
-	scanGets         int
-	cancelCalls      int
+	mu                sync.Mutex
+	conflict          bool
+	kind              string
+	profile           string
+	defaultProfile    string
+	state             string
+	completeAfterGet  int
+	findings          []analyzers.Finding
+	findingsPages     [][]analyzers.Finding
+	findingsErrorPage int
+	diffVerdict       string
+	scanPosts         []string
+	scanGets          int
+	cancelCalls       int
 }
 
 func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -44,8 +48,19 @@ func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces":
 		var input map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&input)
+		f.mu.Lock()
+		defaultProfile := f.defaultProfile
+		f.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]string{"id": "work-1", "name": "Demo", "root_path": input["root_path"]})
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": "work-1", "name": "Demo", "root_path": input["root_path"], "default_profile": defaultProfile})
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces/work-1/diff-scans":
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.scanPosts = append(f.scanPosts, string(body))
+		profile := f.profile
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(proxyScanDetail("scan-1", "running", profile, "diff"))
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/workspaces/work-1/scans":
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
@@ -68,14 +83,36 @@ func (f *proxyFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.completeAfterGet > 0 && gets >= f.completeAfterGet {
 			state = "completed"
 		}
-		kind, profile := f.kind, f.profile
+		kind, profile, verdict := f.kind, f.profile, f.diffVerdict
 		f.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(proxyScanDetail("scan-1", state, profile, kind))
+		payload := proxyScanDetail("scan-1", state, profile, kind)
+		if kind == "diff" {
+			payload["diff_verdict"] = verdict
+		}
+		_ = json.NewEncoder(w).Encode(payload)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/scans/scan-1/findings":
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if page < 1 {
+			page = 1
+		}
 		f.mu.Lock()
 		items := append([]analyzers.Finding(nil), f.findings...)
+		hasNext := false
+		if len(f.findingsPages) > 0 {
+			items = nil
+			if page <= len(f.findingsPages) {
+				items = append([]analyzers.Finding(nil), f.findingsPages[page-1]...)
+			}
+			hasNext = page < len(f.findingsPages)
+		}
+		failPage := f.findingsErrorPage
 		f.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "has_next": false})
+		if failPage == page {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, `{"error":{"code":"FINDINGS_UNAVAILABLE","message":"findings unavailable"}}`)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": items, "has_next": hasNext})
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/scans/scan-1/fixed":
 		_ = json.NewEncoder(w).Encode(map[string]any{"comparison_available": false, "total_fixed": 0})
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/scans/scan-1/events":
@@ -340,5 +377,218 @@ func TestProxyClientStartedInterruptCancelsAndExitsFour(t *testing.T) {
 	_, cancelCalls := fake.counts()
 	if cancelCalls != 1 {
 		t.Fatalf("client-started interrupt posted %d cancels, want 1", cancelCalls)
+	}
+}
+
+func TestProxiedDiffScanPaginatesFindingsAndDropsSuppressed(t *testing.T) {
+	suppressedHigh := analyzers.Finding{AnalyzerID: "test", RuleID: "suppressed-high", Severity: analyzers.SeverityHigh, Category: analyzers.CategorySecurity, RelativePath: "main.py", StartLine: 1, DiffClass: "introduced", Status: scans.StatusSuppressed}
+	openLow := analyzers.Finding{AnalyzerID: "test", RuleID: "open-low", Severity: analyzers.SeverityLow, Category: analyzers.CategorySecurity, RelativePath: "main.py", StartLine: 2, DiffClass: "introduced"}
+	fake := &proxyFake{
+		kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: "warn",
+		findingsPages: [][]analyzers.Finding{{suppressedHigh}, {openLow}},
+	}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	cfg := scanConfig{path: t.TempDir(), profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10, diff: "main", head: "HEAD"}
+	var stdout, stderr bytes.Buffer
+	code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+	if !handled || code != 0 {
+		t.Fatalf("run=(%d,%v), want paginated diff pass; stdout=%q stderr=%q", code, handled, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "introduced 1") || strings.Contains(stdout.String(), "1 high") {
+		t.Fatalf("pagination/suppression not reflected in summary: %q", stdout.String())
+	}
+}
+
+func TestProxiedDiffScanFindingsFetchFailureExitsThree(t *testing.T) {
+	suppressedHigh := analyzers.Finding{AnalyzerID: "test", RuleID: "suppressed-high", Severity: analyzers.SeverityHigh, Category: analyzers.CategorySecurity, RelativePath: "main.py", StartLine: 1, DiffClass: "introduced", Status: scans.StatusSuppressed}
+	fake := &proxyFake{
+		kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: "pass",
+		findingsPages: [][]analyzers.Finding{{suppressedHigh}, {}}, findingsErrorPage: 2,
+	}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	cfg := scanConfig{path: t.TempDir(), profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10, diff: "main", head: "HEAD"}
+	var stdout, stderr bytes.Buffer
+	code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+	if !handled || code != 3 {
+		t.Fatalf("run=(%d,%v), want findings failure exit 3; stdout=%q stderr=%q", code, handled, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "could not fetch scan findings") || !strings.Contains(stderr.String(), "page 2") {
+		t.Fatalf("findings failure detail missing from stderr: %q", stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("failed findings fetch must not print a partial success summary: %q", stdout.String())
+	}
+}
+
+func TestProxiedDiffScanExitZeroOneAndThree(t *testing.T) {
+	introduced := analyzers.Finding{AnalyzerID: "test", RuleID: "high", Severity: analyzers.SeverityHigh, Category: analyzers.CategorySecurity, RelativePath: "main.py", StartLine: 1, DiffClass: "introduced"}
+	cases := []struct {
+		name     string
+		verdict  string
+		findings []analyzers.Finding
+		want     int
+	}{
+		{name: "pass exits zero", verdict: "pass", want: 0},
+		{name: "introduced block exits one", verdict: "block", findings: []analyzers.Finding{introduced}, want: 1},
+		{name: "incomplete exits three", verdict: "incomplete", want: 3},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			fake := &proxyFake{kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: item.verdict, findings: item.findings}
+			pointProxyAt(t, newProxyFakeServer(t, fake))
+			cfg := scanConfig{path: t.TempDir(), profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10, diff: "main", head: "HEAD"}
+			var stdout, stderr bytes.Buffer
+			code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+			if !handled || code != item.want {
+				t.Fatalf("run=(%d,%v), want (%d,true); stdout=%q stderr=%q", code, handled, item.want, stdout.String(), stderr.String())
+			}
+			if fake.scanPostCount() != 1 {
+				t.Fatalf("diff scan posts=%d, want 1", fake.scanPostCount())
+			}
+		})
+	}
+}
+
+func TestProxiedDiffScanRequestShape(t *testing.T) {
+	fake := &proxyFake{kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	cfg := scanConfig{path: t.TempDir(), profile: "deep", profileSet: true, timeout: time.Minute, quiet: true, githubCap: 10, diff: "origin/main", head: "HEAD"}
+	var stdout, stderr bytes.Buffer
+	if code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil); !handled || code != 0 {
+		t.Fatalf("run=(%d,%v), want proxy success; stderr=%q", code, handled, stderr.String())
+	}
+	fake.mu.Lock()
+	body := fake.scanPosts[0]
+	fake.mu.Unlock()
+	for _, want := range []string{`"base":"origin/main"`, `"head":"HEAD"`, `"merge_base":true`, `"profile":"deep"`, `"fail_on":"high+"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("diff scan request missing %s: %s", want, body)
+		}
+	}
+}
+
+func TestProxiedDiffUsageErrorExitsTwo(t *testing.T) {
+	fake := &proxyFake{kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	cfg := scanConfig{path: filepath.Join(t.TempDir(), "missing"), profile: "standard", timeout: time.Minute, quiet: true, githubCap: 10, diff: "main"}
+	var stdout, stderr bytes.Buffer
+	code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+	if !handled || code != 2 {
+		t.Fatalf("run=(%d,%v), want proxied usage exit 2; stderr=%q", code, handled, stderr.String())
+	}
+	if fake.scanPostCount() != 0 {
+		t.Fatalf("usage error reached scan creation")
+	}
+}
+
+func parseProxyDiffConfig(t *testing.T, root string, extraArgs ...string) scanConfig {
+	t.Helper()
+	args := []string{root, "--diff", "main", "--head", "HEAD", "--quiet"}
+	args = append(args, extraArgs...)
+	cfg, err := parseScanFlags(args, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("parseScanFlags: %v", err)
+	}
+	return cfg
+}
+
+// TestProxiedDiffScanResolvesRepoConfig pins the same effective policy the
+// direct CLI uses before the request crosses the existing API envelope.
+func TestProxiedDiffScanResolvesRepoConfig(t *testing.T) {
+	cases := []struct {
+		name        string
+		repoProfile bool
+		extraArgs   []string
+		wantProfile string
+		wantMax     string
+	}{
+		{"repo config beats workspace and default", true, nil, "deep", `"max_findings":50`},
+		{"workspace fills an omitted repo profile", false, nil, "pentest", `"max_findings":50`},
+		{"cli profile and max pieces win independently", true, []string{"--profile", "quick", "--max-findings", "3"}, "quick", `"max_findings":3`},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			root := t.TempDir()
+			config := "version: 1\n"
+			if item.repoProfile {
+				config += "profile: deep\n"
+			}
+			config += "baseline: .bluntcode/missing.sarif\ngate: { fail_on: critical, max_findings: 50 }\nunknown_proxy_key: true\n"
+			writeScanRepoConfig(t, root, config)
+			fake := &proxyFake{kind: "diff", profile: "standard", defaultProfile: "pentest", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+			pointProxyAt(t, newProxyFakeServer(t, fake))
+			cfg := parseProxyDiffConfig(t, root, item.extraArgs...)
+			var stdout, stderr bytes.Buffer
+			code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+			if !handled || code != 0 {
+				t.Fatalf("run=(%d,%v), want proxy success; stdout=%q stderr=%q", code, handled, stdout.String(), stderr.String())
+			}
+			if fake.scanPostCount() != 1 {
+				t.Fatalf("diff scan posts=%d, want 1", fake.scanPostCount())
+			}
+			fake.mu.Lock()
+			body := fake.scanPosts[0]
+			fake.mu.Unlock()
+			for _, want := range []string{`"profile":"` + item.wantProfile + `"`, `"fail_on":"critical+"`, item.wantMax} {
+				if !strings.Contains(body, want) {
+					t.Fatalf("diff scan request missing %s: %s", want, body)
+				}
+			}
+			if !strings.Contains(stderr.String(), "unknown_proxy_key") {
+				t.Fatalf("unknown-key warning missing: %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestProxiedDiffScanUsesWorkspaceProfileWithoutRepoConfig(t *testing.T) {
+	cases := []struct {
+		name        string
+		extraArgs   []string
+		wantProfile string
+	}{
+		{"workspace default applies", nil, analyzers.ProfileDeep},
+		{"cli profile wins", []string{"--profile", "quick"}, analyzers.ProfileQuick},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			root := t.TempDir()
+			fake := &proxyFake{kind: "diff", profile: item.wantProfile, defaultProfile: analyzers.ProfileDeep, state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+			pointProxyAt(t, newProxyFakeServer(t, fake))
+			cfg := parseProxyDiffConfig(t, root, item.extraArgs...)
+			var stdout, stderr bytes.Buffer
+			code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+			if !handled || code != 0 {
+				t.Fatalf("run=(%d,%v), want proxy success; stdout=%q stderr=%q", code, handled, stdout.String(), stderr.String())
+			}
+			if fake.scanPostCount() != 1 {
+				t.Fatalf("diff scan posts=%d, want 1", fake.scanPostCount())
+			}
+			fake.mu.Lock()
+			body := fake.scanPosts[0]
+			fake.mu.Unlock()
+			if want := `"profile":"` + item.wantProfile + `"`; !strings.Contains(body, want) {
+				t.Fatalf("diff scan request missing %s: %s", want, body)
+			}
+		})
+	}
+}
+
+func TestProxiedDiffScanRepoSchemaErrorExitsTwo(t *testing.T) {
+	root := t.TempDir()
+	writeScanRepoConfig(t, root, "version: 1\ngate: { max_findings: 0 }\n")
+	fake := &proxyFake{kind: "diff", profile: "standard", state: "running", completeAfterGet: 1, diffVerdict: "pass"}
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	cfg := parseProxyDiffConfig(t, root)
+	var stdout, stderr bytes.Buffer
+	code, handled := runRemoteScanWithInterrupts(cfg, &stdout, &stderr, nil)
+	if !handled || code != 2 {
+		t.Fatalf("run=(%d,%v), want schema exit 2; stderr=%q", code, handled, stderr.String())
+	}
+	if fake.scanPostCount() != 0 {
+		t.Fatalf("schema error reached diff scan creation")
+	}
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "positive integer") || !strings.Contains(stderr.String(), "usage: bluntcode scan") {
+		t.Fatalf("schema error output stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }

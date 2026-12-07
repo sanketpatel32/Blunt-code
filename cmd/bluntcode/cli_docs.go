@@ -146,6 +146,8 @@ func printScanDoc(w io.Writer) {
 	fmt.Fprintln(w, "  --json                         Print a machine-readable JSON summary instead of human text")
 	fmt.Fprintln(w, "  --output <file>                Write report to file instead of stdout")
 	fmt.Fprintln(w, "  --save-baseline <file>         Write the scan's SARIF document after a completed scan (same bytes as --format sarif)")
+	fmt.Fprintln(w, "  --diff <base-ref>              Scan only the merge-base diff against base-ref")
+	fmt.Fprintln(w, "  --head <ref>                   Diff head revision (default worktree; index is unsupported)")
 	fmt.Fprintln(w, "  --incremental                  Only scan files modified since previous completed scan")
 	fmt.Fprintln(w, "  --jobs N                       Run up to N analyzers concurrently (default 3; 1 = sequential)")
 	fmt.Fprintln(w, "  --github-cap N                 Max GitHub annotations per severity before truncation (1-50, default 10)")

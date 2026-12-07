@@ -52,6 +52,7 @@ type sarifResult struct {
 	Message             sarifText         `json:"message"`
 	Locations           []sarifLocation   `json:"locations,omitempty"`
 	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	Properties          map[string]any    `json:"properties,omitempty"`
 }
 type sarifText struct {
 	Text string `json:"text"`
@@ -107,6 +108,9 @@ func SARIF(m Model) sarifLog {
 		// control bytes through the fingerprint bag.
 		if fingerprint := scrubControls(strings.TrimSpace(f.Fingerprint)); fingerprint != "" {
 			result.PartialFingerprints = map[string]string{SARIFFingerprintKey: fingerprint}
+		}
+		if f.DiffClass != "" {
+			result.Properties = map[string]any{"bluntcode": map[string]string{"diff_class": f.DiffClass}}
 		}
 		if uri := sarifArtifactURI(f.RelativePath); uri != "" {
 			result.Locations = []sarifLocation{{PhysicalLocation: sarifPhysicalLocation{

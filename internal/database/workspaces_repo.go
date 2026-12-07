@@ -698,7 +698,7 @@ func scanSelectColumns(alias string) string {
 	for i, column := range columns {
 		columns[i] = prefix + column
 	}
-	return strings.Join(columns, ",") + `,COALESCE(` + prefix + `base_scan_id,''),COALESCE(` + prefix + `diff_key,''),COALESCE(` + prefix + `error_summary,''),` + prefix + `snapshot_json`
+	return strings.Join(columns, ",") + `,COALESCE(` + prefix + `base_scan_id,''),COALESCE(` + prefix + `diff_key,''),COALESCE(` + prefix + `error_summary,''),` + prefix + `snapshot_json` + `,COALESCE(` + prefix + `head_sha,''),COALESCE(` + prefix + `head_source,''),COALESCE(` + prefix + `base_sha,''),COALESCE(` + prefix + `diff_source,''),COALESCE(` + prefix + `diff_verdict,''),COALESCE(` + prefix + `diff_summary_json,'{}'),COALESCE(` + prefix + `pr_meta_json,'{}')`
 }
 
 // hydrateScanRow scans one row selected via scanSelectColumns into s — the
@@ -706,8 +706,15 @@ func scanSelectColumns(alias string) string {
 // included. It accepts *sql.Row and *sql.Rows alike.
 func hydrateScanRow(row interface{ Scan(dest ...any) error }, s *core.Scan) error {
 	var started, finished sql.NullString
-	if err := row.Scan(&s.ID, &s.WorkspaceID, &s.State, &s.Profile, &s.Kind, &started, &finished, &s.CandidateFileCount, &s.SelectedFileCount, &s.TotalFindings, &s.CriticalCount, &s.HighCount, &s.MediumCount, &s.LowCount, &s.InfoCount, &s.BaseScanID, &s.DiffKey, &s.ErrorSummary, &s.SnapshotJSON); err != nil {
+	var prMetaJSON string
+	if err := row.Scan(&s.ID, &s.WorkspaceID, &s.State, &s.Profile, &s.Kind, &started, &finished, &s.CandidateFileCount, &s.SelectedFileCount, &s.TotalFindings, &s.CriticalCount, &s.HighCount, &s.MediumCount, &s.LowCount, &s.InfoCount, &s.BaseScanID, &s.DiffKey, &s.ErrorSummary, &s.SnapshotJSON, &s.HeadSHA, &s.HeadSource, &s.BaseSHA, &s.DiffSource, &s.DiffVerdict, &s.DiffSummaryJSON, &prMetaJSON); err != nil {
 		return err
+	}
+	if prMetaJSON != "" && prMetaJSON != "{}" {
+		var meta core.PRScanMeta
+		if json.Unmarshal([]byte(prMetaJSON), &meta) == nil {
+			s.PRMeta = &meta
+		}
 	}
 	s.StartedAt, _ = parseNullableTime(started)
 	s.FinishedAt, _ = parseNullableTime(finished)

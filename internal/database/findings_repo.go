@@ -40,7 +40,7 @@ func (d *DB) FindingIdentities(ctx context.Context, scanID string) ([]analyzers.
 func (d *DB) Finding(ctx context.Context, scanID, id string) (analyzers.Finding, error) {
 	var f analyzers.Finding
 	var severity, category, metadata string
-	err := d.SQL.QueryRowContext(ctx, `SELECT id,analyzer_id,COALESCE(rule_id,''),fingerprint,severity,category,COALESCE(title,''),message,COALESCE(relative_path,''),COALESCE(start_line,0),COALESCE(start_column,0),COALESCE(end_line,0),COALESCE(end_column,0),COALESCE(remediation,''),COALESCE(documentation_url,''),COALESCE(raw_severity,''),metadata_json FROM findings WHERE scan_id=? AND id=?`, scanID, id).Scan(&f.ID, &f.AnalyzerID, &f.RuleID, &f.Fingerprint, &severity, &category, &f.Title, &f.Message, &f.RelativePath, &f.StartLine, &f.StartColumn, &f.EndLine, &f.EndColumn, &f.Remediation, &f.DocumentationURL, &f.RawSeverity, &metadata)
+	err := d.SQL.QueryRowContext(ctx, `SELECT id,analyzer_id,COALESCE(rule_id,''),fingerprint,severity,category,COALESCE(title,''),message,COALESCE(relative_path,''),COALESCE(start_line,0),COALESCE(start_column,0),COALESCE(end_line,0),COALESCE(end_column,0),COALESCE(remediation,''),COALESCE(documentation_url,''),COALESCE(raw_severity,''),metadata_json,COALESCE(diff_class,''),COALESCE(matched_base_fingerprint,'') FROM findings WHERE scan_id=? AND id=?`, scanID, id).Scan(&f.ID, &f.AnalyzerID, &f.RuleID, &f.Fingerprint, &severity, &category, &f.Title, &f.Message, &f.RelativePath, &f.StartLine, &f.StartColumn, &f.EndLine, &f.EndColumn, &f.Remediation, &f.DocumentationURL, &f.RawSeverity, &metadata, &f.DiffClass, &f.MatchedBaseFingerprint)
 	if err != nil {
 		return analyzers.Finding{}, err
 	}
@@ -71,7 +71,8 @@ type FindingFilter struct {
 	// slash styles accepted, case-insensitive). Path keeps its substring
 	// semantics for backward compatibility.
 	PathPrefix string
-	Status     string   // "new", "persistent", or "suppressed"
+	Status     string // "new", "persistent", or "suppressed"
+	DiffClass  string
 	Statuses   []string // multi-value Status; takes precedence when non-empty
 	Query      string
 	Sort       string // severity, path, line, rule, analyzer, or status
@@ -115,7 +116,7 @@ const MaxFindingsExportRows = 50000
 
 // findingColumns is the projection shared by every filtered findings query;
 // nullable text is coalesced so row scans never observe SQL NULLs.
-const findingColumns = `findings.id,findings.analyzer_id,COALESCE(findings.rule_id,''),findings.fingerprint,findings.severity,findings.category,COALESCE(findings.title,''),findings.message,COALESCE(findings.relative_path,''),COALESCE(findings.start_line,0),COALESCE(findings.start_column,0),COALESCE(findings.end_line,0),COALESCE(findings.end_column,0),COALESCE(findings.remediation,''),COALESCE(findings.documentation_url,''),COALESCE(findings.raw_severity,''),findings.metadata_json`
+const findingColumns = `findings.id,findings.analyzer_id,COALESCE(findings.rule_id,''),findings.fingerprint,findings.severity,findings.category,COALESCE(findings.title,''),findings.message,COALESCE(findings.relative_path,''),COALESCE(findings.start_line,0),COALESCE(findings.start_column,0),COALESCE(findings.end_line,0),COALESCE(findings.end_column,0),COALESCE(findings.remediation,''),COALESCE(findings.documentation_url,''),COALESCE(findings.raw_severity,''),findings.metadata_json,COALESCE(findings.diff_class,''),COALESCE(findings.matched_base_fingerprint,'')`
 
 // severityRankExpr maps severity names onto a descending sort rank
 // (critical=5 down to info=1). The findings list and the fixed-findings panel
@@ -132,6 +133,26 @@ const suppressedStatusExpr = `EXISTS (SELECT 1 FROM suppressed_findings suppress
 // than a correlated per-row probe on large scans (findings.fingerprint and
 // suppressed_findings.fingerprint are both NOT NULL, so NOT IN is safe).
 const suppressedNotInExpr = `findings.fingerprint NOT IN (SELECT fingerprint FROM suppressed_findings WHERE workspace_id=?)`
+
+// diffSuppressedStatusExpr is the section-5.4 suppression rule: only Existing
+// rows can be suppressed, and only through the fingerprint of their matched
+// base row. Introduced and Related rows are never suppressed.
+const diffSuppressedStatusExpr = `EXISTS (SELECT 1 FROM suppressed_findings suppressed WHERE suppressed.workspace_id=? AND suppressed.fingerprint=findings.matched_base_fingerprint AND findings.diff_class='existing')`
+const diffSuppressedNotInExpr = `NOT (findings.diff_class='existing' AND findings.matched_base_fingerprint IN (SELECT fingerprint FROM suppressed_findings WHERE workspace_id=?))`
+
+func suppressionStatusExpr(scan core.Scan) string {
+	if scan.Kind == core.ScanKindDiff {
+		return diffSuppressedStatusExpr
+	}
+	return suppressedStatusExpr
+}
+
+func suppressionNotInExpr(scan core.Scan) string {
+	if scan.Kind == core.ScanKindDiff {
+		return diffSuppressedNotInExpr
+	}
+	return suppressedNotInExpr
+}
 
 // findingQuery carries the filter, ordering, and comparison-status machinery
 // shared by FindingsPage and FindingsCSV so the paged JSON list and the CSV
@@ -184,11 +205,15 @@ func (d *DB) buildFindingQuery(ctx context.Context, scan core.Scan, filter Findi
 
 	// statusExpr is deliberately repeated in the SELECT/WHERE/ORDER clauses so
 	// SQLite can filter before paging without transferring a full finding set.
-	statusExpr := `CASE WHEN ` + suppressedStatusExpr + ` THEN 'suppressed' WHEN EXISTS (SELECT 1 FROM findings previous WHERE previous.scan_id=? AND previous.fingerprint=findings.fingerprint) THEN 'persistent' ELSE 'new' END`
+	statusExpr := `CASE WHEN ` + suppressionStatusExpr(scan) + ` THEN 'suppressed' WHEN EXISTS (SELECT 1 FROM findings previous WHERE previous.scan_id=? AND previous.fingerprint=findings.fingerprint) THEN 'persistent' ELSE 'new' END`
 	where := []string{"findings.scan_id=?"}
 	args := []any{scan.ID}
+	if scan.Kind == core.ScanKindDiff && scan.BaseScanID != "" {
+		where[0] = `(findings.scan_id=? OR (findings.scan_id=? AND findings.diff_class IN ('fixed','not_evaluated')))`
+		args = []any{scan.ID, scan.BaseScanID}
+	}
 	if filter.ExcludeSuppressed && filter.Status != "suppressed" && !hasStatus(statuses, "suppressed") {
-		where = append(where, suppressedNotInExpr)
+		where = append(where, suppressionNotInExpr(scan))
 		args = append(args, scan.WorkspaceID)
 	}
 	addEquals := func(column, value string) {
@@ -208,6 +233,12 @@ func (d *DB) buildFindingQuery(ctx context.Context, scan core.Scan, filter Findi
 		where = append(where, "LOWER(findings.severity) IN ("+strings.Join(placeholders, ",")+")")
 	}
 	addEquals("findings.category", filter.Category)
+	if filter.DiffClass != "" {
+		if filter.DiffClass != "introduced" && filter.DiffClass != "related" && filter.DiffClass != "existing" && filter.DiffClass != "fixed" && filter.DiffClass != "not_evaluated" {
+			return findingQuery{}, fmt.Errorf("diff_class must be introduced, related, existing, fixed, or not_evaluated")
+		}
+		addEquals("COALESCE(findings.diff_class,'')", filter.DiffClass)
+	}
 	addEquals("findings.analyzer_id", filter.Analyzer)
 	addEquals("COALESCE(findings.rule_id,'')", filter.Rule)
 	if filter.Path != "" {
@@ -331,7 +362,7 @@ func (q findingQuery) selectArgs() []any {
 func scanFindingRow(rows *sql.Rows) (analyzers.Finding, error) {
 	var f analyzers.Finding
 	var severity, category, metadata string
-	if err := rows.Scan(&f.ID, &f.AnalyzerID, &f.RuleID, &f.Fingerprint, &severity, &category, &f.Title, &f.Message, &f.RelativePath, &f.StartLine, &f.StartColumn, &f.EndLine, &f.EndColumn, &f.Remediation, &f.DocumentationURL, &f.RawSeverity, &metadata, &f.Status); err != nil {
+	if err := rows.Scan(&f.ID, &f.AnalyzerID, &f.RuleID, &f.Fingerprint, &severity, &category, &f.Title, &f.Message, &f.RelativePath, &f.StartLine, &f.StartColumn, &f.EndLine, &f.EndColumn, &f.Remediation, &f.DocumentationURL, &f.RawSeverity, &metadata, &f.DiffClass, &f.MatchedBaseFingerprint, &f.Status); err != nil {
 		return analyzers.Finding{}, err
 	}
 	f.Severity = analyzers.Severity(severity)
@@ -746,7 +777,7 @@ func (d *DB) SearchFindings(ctx context.Context, filter GlobalFindingsFilter) ([
 		var f analyzers.Finding
 		var severity, category, metadata, status string
 		var scanID, workspaceID string
-		if err := rows.Scan(&f.ID, &f.AnalyzerID, &f.RuleID, &f.Fingerprint, &severity, &category, &f.Title, &f.Message, &f.RelativePath, &f.StartLine, &f.StartColumn, &f.EndLine, &f.EndColumn, &f.Remediation, &f.DocumentationURL, &f.RawSeverity, &metadata, &status, &scanID, &workspaceID); err != nil {
+		if err := rows.Scan(&f.ID, &f.AnalyzerID, &f.RuleID, &f.Fingerprint, &severity, &category, &f.Title, &f.Message, &f.RelativePath, &f.StartLine, &f.StartColumn, &f.EndLine, &f.EndColumn, &f.Remediation, &f.DocumentationURL, &f.RawSeverity, &metadata, &f.DiffClass, &f.MatchedBaseFingerprint, &status, &scanID, &workspaceID); err != nil {
 			return nil, 0, err
 		}
 		f.Severity = analyzers.Severity(severity)

@@ -43,6 +43,10 @@ type Server struct {
 	openFolder   func(dir string) error
 	cache        *workspaceCaches
 	token        string
+	// diffPRRepo is the P4-owned resolver for app-owned PR content stores.
+	// It stays nil in D4, so PR previews report source_unavailable rather
+	// than reading the registered workspace root.
+	diffPRRepo scans.PRPreviewRepoResolver
 	// wsLocks serializes per-workspace check-and-act sequences (active-scan
 	// probe then delete, active-scan probe then start) that are otherwise a
 	// read-then-act race on the scans table.
@@ -133,6 +137,13 @@ func StaticGuard(next http.Handler) http.Handler { return securityMiddleware(nex
 // SetShutdown connects the local stop action to the host application's
 // graceful shutdown lifecycle. It is deliberately supplied by cmd, not HTTP.
 func (s *Server) SetShutdown(fn func()) { s.shutdown = fn }
+
+// SetDiffPreviewRepoResolver installs the P4 app-owned PR store resolver.
+// It is configuration, not scan input: callers never supply repository paths
+// through preview or diff-scan HTTP requests.
+func (s *Server) SetDiffPreviewRepoResolver(fn scans.PRPreviewRepoResolver) {
+	s.diffPRRepo = fn
+}
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.health)
 	s.mux.HandleFunc("GET /api/v1/integrations", s.listIntegrations)
@@ -178,6 +189,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/workspaces/{id}/scans", s.listScans)
 	s.mux.HandleFunc("DELETE /api/v1/workspaces/{id}/scans", s.pruneWorkspaceScans)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/scans", s.startScan)
+	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/diff-scans", s.startDiffScan)
 	s.mux.HandleFunc("POST /api/v1/workspaces/{id}/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("POST /api/v1/pentest/probe", s.pentestProbe)
 	s.mux.HandleFunc("GET /api/v1/scans", s.recentScans)
@@ -187,6 +199,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/scans/{id}/cancel", s.cancelScan)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/events", s.scanEvents)
 	s.mux.HandleFunc("GET /api/v1/scans/{id}/findings", s.findings)
+	s.mux.HandleFunc("GET /api/v1/scans/{id}/diff-summary", s.diffSummary)
 	// Export routes get a per-handler write deadline: a stalled reader holds
 	// the handler goroutine — and, with MaxOpenConns(1), its DB slot — forever
 	// otherwise. SSE and the JSON API stay deadline-free by design.
@@ -418,7 +431,7 @@ const csvBOM = "\xef\xbb\xbf"
 
 // findingsCSVHeader is the fixed export column order; findingsCSVHeader and
 // the row writer below must stay in sync.
-var findingsCSVHeader = []string{"severity", "category", "analyzer", "rule_id", "title", "message", "file", "line", "column", "end_line", "status", "remediation", "documentation_url"}
+var findingsCSVHeader = []string{"severity", "category", "analyzer", "rule_id", "title", "message", "file", "line", "column", "end_line", "status", "remediation", "documentation_url", "diff_class"}
 
 type sourcePreviewLine struct {
 	Number int    `json:"number"`

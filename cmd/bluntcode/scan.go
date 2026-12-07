@@ -24,6 +24,7 @@ import (
 	"bluntcode/internal/database"
 	"bluntcode/internal/events"
 	"bluntcode/internal/instance"
+	"bluntcode/internal/repoconfig"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
 )
@@ -38,7 +39,7 @@ const (
 	scanStatePollInterval = 2 * time.Second
 )
 
-const scanUsage = "usage: bluntcode scan <path> [--profile quick|standard|deep|pentest] [--target <url>] [--format text|json|github|sarif|csv|jsonl|markdown] [--json] [--output <file>] [--timeout 30m] [--quiet] [--fail-on high+] [--max-findings N] [--baseline <scan-id-or-sarif>] [--save-baseline <file>] [--gate-analyzer <ids>] [--gate-category <categories>] [--jobs N] [--incremental] [--github-cap N] [--watch] [--watch-poll <interval>] [--watch-quiet <window>]"
+const scanUsage = "usage: bluntcode scan <path> [--profile quick|standard|deep|pentest] [--target <url>] [--format text|json|github|sarif|csv|jsonl|markdown] [--json] [--output <file>] [--timeout 30m] [--quiet] [--fail-on high+] [--max-findings N] [--baseline <scan-id-or-sarif>] [--save-baseline <file>] [--gate-analyzer <ids>] [--gate-category <categories>] [--jobs N] [--incremental] [--github-cap N] [--watch] [--watch-poll <interval>] [--watch-quiet <window>] [--diff <base-ref> [--head <ref>]]"
 
 // The stdout report formats of `bluntcode scan`. text (the default) keeps the
 // historical human summary; json prints the full versioned JSON report
@@ -63,8 +64,9 @@ const (
 
 // scanConfig is the validated command line of `bluntcode scan`.
 type scanConfig struct {
-	path    string
-	profile string
+	path       string
+	profile    string
+	profileSet bool
 	// target is the live endpoint the pentest profile's DAST probe requests
 	// (--target); empty keeps the scan static-only.
 	target string
@@ -110,9 +112,18 @@ type scanConfig struct {
 	// polled and the scan reruns whenever files change. Gate flags still
 	// report per scan but never exit the process; Ctrl+C (exit 130) stops it.
 	watch bool
+	// diff/head select diff-scan mode (--diff/--head). Head defaults to the
+	// worktree; merge-base behavior is fixed on for CLI diff scans.
+	diff string
+	head string
 	// gate is the CI fail-gate assembled from --fail-on and --max-findings;
-	// the zero value keeps the historical gate-free exit codes.
-	gate scans.GateConfig
+	// the zero value keeps the historical gate-free exit codes. failOnSet
+	// preserves the explicit empty --fail-on form the flag historically
+	// accepted, so it can clear a configured severity gate instead of looking
+	// like an omitted flag.
+	gate        scans.GateConfig
+	failOnSet   bool
+	baselineSet bool
 }
 
 // parseScanFlags parses and validates the scan command line. Parse and
@@ -143,6 +154,8 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 	watchPollFlag := flags.Duration("watch-poll", 0, "watch mode filesystem poll interval (250ms to 1m; default 2s)")
 	watchQuietFlag := flags.Duration("watch-quiet", 0, "watch mode quiet window before a rescan starts (100ms to 2m; default 1.5s)")
 	githubCap := flags.Int("github-cap", 10, "max annotations shown per GitHub severity level before a truncation notice (1-50)")
+	diffBase := flags.String("diff", "", "scan only changes since this git base ref (merge-base by default); head defaults to the worktree")
+	headRef := flags.String("head", "", "diff scan head: a git ref or worktree (default worktree); index is hook-only because CLI diff scans use merge-base")
 	watch := flags.Bool("watch", false, "keep running and rescan automatically when workspace files change (polls every 2s; a rescan starts after 1.5s without further changes); gate flags never exit the process; Ctrl+C stops it")
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, scanUsage)
@@ -162,9 +175,7 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 		flags.PrintDefaults()
 	}
 	var positional []string
-	maxFindingsSet := false
-	baselineSet := false
-	jobsSet := false
+	explicit := map[string]bool{}
 	remaining := args
 	for {
 		if err := flags.Parse(remaining); err != nil {
@@ -176,15 +187,7 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 		// an omitted --baseline from an explicit (invalid) --baseline "", and
 		// an omitted --jobs from an explicit (invalid) --jobs 0.
 		flags.Visit(func(f *flag.Flag) {
-			if f.Name == "max-findings" {
-				maxFindingsSet = true
-			}
-			if f.Name == "baseline" {
-				baselineSet = true
-			}
-			if f.Name == "jobs" {
-				jobsSet = true
-			}
+			explicit[f.Name] = true
 		})
 		if flags.NArg() == 0 {
 			break
@@ -203,9 +206,9 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 	if len(positional) != 1 {
 		return usageError("exactly one workspace path is required")
 	}
-	cfg := scanConfig{path: positional[0], profile: *profile, json: *jsonOut, format: *format, timeout: *timeout, quiet: *quiet, baseline: *baseline, jobs: *jobs, incremental: *incremental, watch: *watch, output: *output, saveBaseline: *saveBaseline}
-	if cfg.profile != analyzers.ProfileQuick && cfg.profile != analyzers.ProfileStandard && cfg.profile != analyzers.ProfileDeep && cfg.profile != analyzers.ProfilePentest {
-		return usageError("profile must be quick, standard, deep, or pentest")
+	cfg := scanConfig{path: positional[0], profile: *profile, profileSet: explicit["profile"], json: *jsonOut, format: *format, timeout: *timeout, quiet: *quiet, baseline: *baseline, baselineSet: explicit["baseline"], jobs: *jobs, incremental: *incremental, watch: *watch, output: *output, saveBaseline: *saveBaseline, diff: strings.TrimSpace(*diffBase), head: strings.TrimSpace(*headRef)}
+	if _, err := analyzers.ParseProfile(cfg.profile); err != nil {
+		return usageError(err.Error())
 	}
 	normalizedTarget, targetErr := scans.NormalizeScanTarget(cfg.profile, strings.TrimSpace(*target))
 	if errors.Is(targetErr, scans.ErrTargetNeedsPentest) {
@@ -275,25 +278,92 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 	if cfg.timeout <= 0 {
 		return usageError("timeout must be a positive duration such as 5m")
 	}
-	if baselineSet && cfg.baseline == "" {
+	if explicit["baseline"] && cfg.baseline == "" {
 		return usageError("baseline must be a scan ID or the path of a SARIF file")
 	}
-	if *failOn != "" {
-		spec, specErr := scans.ParseSeveritySpec(*failOn)
-		if specErr != nil {
-			return usageError(specErr.Error())
+	if explicit["fail-on"] {
+		cfg.failOnSet = true
+		if strings.TrimSpace(*failOn) != "" {
+			spec, specErr := scans.ParseSeveritySpec(*failOn)
+			if specErr != nil {
+				return usageError(specErr.Error())
+			}
+			cfg.gate.FailOn = spec
 		}
-		cfg.gate.FailOn = spec
 	}
-	if maxFindingsSet {
+	if explicit["max-findings"] {
 		if *maxFindings <= 0 {
 			return usageError("max-findings must be a positive integer")
 		}
 		cfg.gate.MaxFindings = *maxFindings
 	}
-	if jobsSet && cfg.jobs <= 0 {
+	if explicit["jobs"] && cfg.jobs <= 0 {
 		return usageError("jobs must be a positive integer")
 	}
+	if explicit["diff"] && cfg.diff == "" {
+		return usageError("diff must name a git base ref")
+	}
+	if explicit["head"] && cfg.head == "" {
+		return usageError("head must name a git ref or worktree")
+	}
+	if !explicit["diff"] && explicit["head"] {
+		return usageError("--head requires --diff")
+	}
+	if cfg.diff != "" {
+		if cfg.head == "" {
+			cfg.head = "worktree"
+		}
+		if cfg.head == "index" {
+			return usageError("--head index cannot be used with --diff because CLI diff scans use merge-base; use the worktree or a git ref")
+		}
+		if cfg.watch {
+			return usageError("--diff cannot be combined with --watch")
+		}
+		if cfg.baseline != "" || cfg.saveBaseline != "" {
+			return usageError("--diff cannot be combined with --baseline or --save-baseline: diff scans already compare against their git base")
+		}
+		if cfg.target != "" {
+			return usageError("--diff cannot be combined with --target")
+		}
+		if cfg.jobs != 0 || cfg.incremental {
+			return usageError("--diff cannot be combined with --jobs or --incremental")
+		}
+		if len(cfg.gateAnalyzers) > 0 || len(cfg.gateCategories) > 0 {
+			return usageError("--diff gates only Introduced findings; --gate-analyzer and --gate-category cannot narrow that contract")
+		}
+	}
+	return cfg, nil
+}
+
+// applyScanRepoConfig resolves the committed config exactly once per scan
+// invocation. The workspace layer is supplied by the caller because direct
+// scans read it from SQLite while proxied scans receive it from the running
+// app. Unknown keys warn; invalid values are usage errors before a scan starts.
+func applyScanRepoConfig(cfg scanConfig, root, workspaceProfile string, stderr io.Writer) (scanConfig, error) {
+	repoCfg, warnings, err := repoconfig.LoadRoot(root)
+	for _, key := range warnings {
+		fmt.Fprintf(stderr, "bluntcode scan: warning: ignoring unknown .bluntcode.yml key %s\n", terminalSafe(key))
+	}
+	if err != nil {
+		return scanConfig{}, err
+	}
+	overrides := repoconfig.ScanOverrides{
+		Profile: cfg.profile, ProfileSet: cfg.profileSet,
+		Gate: cfg.gate, FailOnSet: cfg.failOnSet,
+		Baseline: cfg.baseline, BaselineSet: cfg.baselineSet,
+	}
+	workspace := repoconfig.WorkspaceSettings{Profile: workspaceProfile}
+	if cfg.diff != "" {
+		resolved := repoconfig.ResolveDiffScan(repoCfg, overrides, workspace)
+		cfg.profile = resolved.Profile
+		cfg.gate = resolved.Gate
+		cfg.baseline = ""
+		return cfg, nil
+	}
+	resolved := repoconfig.ResolveFullScan(root, repoCfg, overrides, workspace)
+	cfg.profile = resolved.Profile
+	cfg.gate = resolved.Gate
+	cfg.baseline = resolved.Baseline
 	return cfg, nil
 }
 
@@ -302,31 +372,40 @@ func runScan(args []string) {
 	os.Exit(runScanCommand(args, os.Stdout, os.Stderr))
 }
 
+// openScanCore is the production core constructor; tests replace it so the
+// normal scan command entry point can run hermetic analyzer fixtures.
+var openScanCore = openCore
+
 // scanSummary is everything the CLI prints after a scan reaches a terminal
 // state. It is kept as plain data so output rendering can be tested without
 // live services.
 type scanSummary struct {
-	scanID        string
-	workspace     string
-	workspacePath string
-	profile       string
-	state         string
-	startedAt     time.Time
-	finishedAt    time.Time
-	critical      int
-	high          int
-	medium        int
-	low           int
-	info          int
-	total         int
-	hasPrevious   bool
-	newCount      int
-	fixedCount    int
-	persistent    int
-	runs          []reports.Run
-	reportPath    string
-	errorSummary  string
-	timedOut      bool
+	scanID         string
+	workspace      string
+	workspacePath  string
+	profile        string
+	state          string
+	startedAt      time.Time
+	finishedAt     time.Time
+	critical       int
+	high           int
+	medium         int
+	low            int
+	info           int
+	total          int
+	hasPrevious    bool
+	newCount       int
+	fixedCount     int
+	persistent     int
+	runs           []reports.Run
+	reportPath     string
+	errorSummary   string
+	timedOut       bool
+	diffScan       bool
+	diffVerdict    string
+	diffIntroduced int
+	diffRelated    int
+	diffFixed      int
 	// findings keeps the raw rows behind the counts above so the CI gate can
 	// evaluate severity and comparison status without a second query.
 	findings []analyzers.Finding
@@ -351,7 +430,7 @@ func buildScanSummary(ctx context.Context, db *database.DB, work core.Workspace,
 	if err != nil {
 		return scanSummary{}, err
 	}
-	findings, err := db.Findings(ctx, scanID)
+	findings, err := db.FindingsForReport(ctx, scan)
 	if err != nil {
 		return scanSummary{}, err
 	}
@@ -359,7 +438,7 @@ func buildScanSummary(ctx context.Context, db *database.DB, work core.Workspace,
 	if err != nil {
 		return scanSummary{}, err
 	}
-	findings = scans.FilterSuppressed(findings, suppressed)
+	findings = scans.FilterSuppressedForScan(findings, suppressed, scan.Kind)
 	runs, err := db.AnalyzerRuns(ctx, scanID)
 	if err != nil {
 		return scanSummary{}, err
@@ -386,6 +465,8 @@ func buildScanSummary(ctx context.Context, db *database.DB, work core.Workspace,
 	if scan.FinishedAt != nil {
 		summary.finishedAt = *scan.FinishedAt
 	}
+	summary.diffScan = scan.Kind == core.ScanKindDiff
+	summary.diffVerdict = scan.DiffVerdict
 	for _, finding := range findings {
 		summary.total++
 		switch finding.Severity {
@@ -400,6 +481,14 @@ func buildScanSummary(ctx context.Context, db *database.DB, work core.Workspace,
 		default:
 			summary.info++
 		}
+		switch finding.DiffClass {
+		case "introduced":
+			summary.diffIntroduced++
+		case "related":
+			summary.diffRelated++
+		case "fixed":
+			summary.diffFixed++
+		}
 	}
 	// New/fixed/persistent against the previous completed scan, with exactly
 	// the same coverage rules as the Markdown report. Suppressed fingerprints
@@ -410,15 +499,17 @@ func buildScanSummary(ctx context.Context, db *database.DB, work core.Workspace,
 	if scan.Snapshot != nil {
 		selectedForCoverage = scan.Snapshot.SelectedFiles
 	}
-	if previousID, prevErr := db.PreviousCompletedScanID(ctx, work.ID, scanID); prevErr == nil {
-		previousFindings, findErr := db.Findings(ctx, previousID)
-		coverage, coverageErr := db.SuccessfulAnalyzerIDs(ctx, scanID)
-		if findErr == nil && coverageErr == nil {
-			diff := scans.Compare(findings, scans.FilterSuppressed(previousFindings, suppressed), scans.NewComparisonCoverage(coverage, selectedForCoverage))
-			summary.hasPrevious = true
-			summary.newCount = len(diff.New)
-			summary.fixedCount = len(diff.Fixed)
-			summary.persistent = len(diff.Persistent)
+	if scan.Kind != core.ScanKindDiff {
+		if previousID, prevErr := db.PreviousCompletedScanID(ctx, work.ID, scanID); prevErr == nil {
+			previousFindings, findErr := db.Findings(ctx, previousID)
+			coverage, coverageErr := db.SuccessfulAnalyzerIDs(ctx, scanID)
+			if findErr == nil && coverageErr == nil {
+				diff := scans.Compare(findings, scans.FilterSuppressed(previousFindings, suppressed), scans.NewComparisonCoverage(coverage, selectedForCoverage))
+				summary.hasPrevious = true
+				summary.newCount = len(diff.New)
+				summary.fixedCount = len(diff.Fixed)
+				summary.persistent = len(diff.Persistent)
+			}
 		}
 	}
 	return summary, nil
@@ -435,7 +526,7 @@ func runScanCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	app, release, err := openCore()
+	app, release, err := openScanCore()
 	if err != nil {
 		if errors.Is(err, instance.ErrAlreadyRunning) {
 			// The app holds the data directory, but it serves the same scan
@@ -455,6 +546,12 @@ func runScanCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode scan: %v\n", err)
 		return 3
+	}
+	cfg, err = applyScanRepoConfig(cfg, work.RootPath, work.DefaultProfile, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "bluntcode scan: %v\n", err)
+		fmt.Fprintln(stderr, scanUsage)
+		return 2
 	}
 	// The baseline resolves before the scan starts: an unknown scan ID or an
 	// unreadable/invalid SARIF file is a usage error (exit 2), not a failed
@@ -524,7 +621,16 @@ type scanRunResult struct {
 // can keep watching after a failed scan.
 func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline scans.Baseline, stdout, stderr io.Writer, interrupts <-chan os.Signal) scanRunResult {
 	ctx := context.Background()
-	scan, err := app.scans.DiscoverAndStartWithOptions(ctx, work, cfg.profile, userExcludePatterns(ctx, app.db, work.ID), scans.ScanOptions{Jobs: cfg.jobs, Incremental: cfg.incremental, TargetURL: cfg.target})
+	var scan core.Scan
+	var err error
+	if cfg.diff != "" {
+		scan, err = app.scans.StartDiff(ctx, work, scans.DiffRequest{
+			Repo: work.RootPath, Base: cfg.diff, Head: cfg.head, UseMergeBase: true,
+			DiffSource: "local", Profile: cfg.profile, IgnoreRules: userExcludePatterns(ctx, app.db, work.ID), Gate: cliDiffGate(cfg),
+		})
+	} else {
+		scan, err = app.scans.DiscoverAndStartWithOptions(ctx, work, cfg.profile, userExcludePatterns(ctx, app.db, work.ID), scans.ScanOptions{Jobs: cfg.jobs, Incremental: cfg.incremental, TargetURL: cfg.target})
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode scan: could not start scan: %v\n", err)
 		return scanRunResult{code: 3}
@@ -595,7 +701,11 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		var document []byte
 		switch cfg.format {
 		case scanFormatGitHub:
-			document = reports.GitHubAnnotationsWithCap(model, cfg.githubCap)
+			githubModel := model
+			if summary.diffScan {
+				githubModel.Findings = scans.FilterDiffIntroduced(model.Findings)
+			}
+			document = reports.GitHubAnnotationsWithCap(githubModel, cfg.githubCap)
 		case scanFormatSARIF:
 			document = reports.SARIFBytes(model)
 		case scanFormatCSV:
@@ -603,7 +713,11 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		case scanFormatJSONL:
 			document = reports.JSONL(model)
 		case scanFormatMarkdown:
-			document = []byte(reports.Markdown(model))
+			if summary.diffScan {
+				document = []byte(reports.DiffMarkdown(model))
+			} else {
+				document = []byte(reports.Markdown(model))
+			}
 		default:
 			document = reports.JSON(model)
 		}
@@ -642,6 +756,9 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		return scanRunResult{code: 130, interruptSeen: true}
 	}
 	code := scanExitCode(summary.state, summary.timedOut)
+	if summary.diffScan && summary.diffVerdict == "incomplete" {
+		code = 3
+	}
 	// Baseline mode always reports how much debt was inherited versus what the
 	// scan added, even without gate flags (which leave the exit code alone).
 	var gatedFindings []analyzers.Finding
@@ -651,6 +768,11 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		fmt.Fprintf(stderr, "baseline: %d known finding(s) excluded from gate, %d new finding(s)\n", len(known), len(fresh))
 	} else {
 		gatedFindings = summary.findings
+	}
+	effectiveGate := cfg.gate
+	if summary.diffScan {
+		gatedFindings = scans.FilterDiffIntroduced(summary.findings)
+		effectiveGate = cliDiffGate(cfg)
 	}
 	// Gate scoping narrows which findings the gate sees: only the listed
 	// analyzers and/or categories are counted. An empty flag means "all".
@@ -665,13 +787,20 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 	// that would have tripped it may never have been produced. With a baseline,
 	// only findings whose fingerprints it does not know are counted. In watch
 	// mode the caller ignores this code and keeps watching.
-	if code == 0 && cfg.gate.Enabled() {
-		if gate := scans.EvaluateGate(gatedFindings, cfg.gate); gate.Failed {
+	if code == 0 && effectiveGate.Enabled() {
+		if gate := scans.EvaluateGate(gatedFindings, effectiveGate); gate.Failed {
 			fmt.Fprintln(stderr, gate.FailureMessage())
 			return scanRunResult{code: 1}
 		}
 	}
 	return scanRunResult{code: code}
+}
+
+func cliDiffGate(cfg scanConfig) scans.GateConfig {
+	if cfg.gate.Enabled() || cfg.failOnSet {
+		return cfg.gate
+	}
+	return scans.DefaultDiffGateConfig()
 }
 
 // buildScanReportModel assembles the full report model behind
@@ -716,12 +845,14 @@ func buildScanReportModel(ctx context.Context, db *database.DB, work core.Worksp
 		files = make([]string, scan.SelectedFileCount)
 	}
 	comparison := reports.Comparison{}
-	if previousID, prevErr := db.PreviousCompletedScanID(ctx, work.ID, summary.scanID); prevErr == nil {
-		previousFindings, findErr := db.Findings(ctx, previousID)
-		coverage, coverageErr := db.SuccessfulAnalyzerIDs(ctx, summary.scanID)
-		if findErr == nil && coverageErr == nil {
-			diff := scans.Compare(summary.findings, scans.FilterSuppressed(previousFindings, suppressed), scans.NewComparisonCoverage(coverage, files))
-			comparison = reports.Comparison{New: diff.New, Fixed: diff.Fixed, Persistent: diff.Persistent, NotEvaluatedAnalyzerIDs: diff.NotEvaluatedAnalyzerIDs}
+	if scan.Kind != core.ScanKindDiff {
+		if previousID, prevErr := db.PreviousCompletedScanID(ctx, work.ID, summary.scanID); prevErr == nil {
+			previousFindings, findErr := db.Findings(ctx, previousID)
+			coverage, coverageErr := db.SuccessfulAnalyzerIDs(ctx, summary.scanID)
+			if findErr == nil && coverageErr == nil {
+				diff := scans.Compare(summary.findings, scans.FilterSuppressed(previousFindings, suppressed), scans.NewComparisonCoverage(coverage, files))
+				comparison = reports.Comparison{New: diff.New, Fixed: diff.Fixed, Persistent: diff.Persistent, NotEvaluatedAnalyzerIDs: diff.NotEvaluatedAnalyzerIDs}
+			}
 		}
 	}
 	skipped := scan.CandidateFileCount - scan.SelectedFileCount
@@ -735,6 +866,7 @@ func buildScanReportModel(ctx context.Context, db *database.DB, work core.Worksp
 		Files: files, SkippedFiles: make([]string, skipped),
 		Findings: summary.findings, Metrics: metrics, Runs: summary.runs, Comparison: comparison,
 		Provenance: provenance,
+		Diff:       reports.DiffReportFor(scan, summary.findings),
 	}), nil
 }
 
@@ -930,13 +1062,16 @@ func scanEventData(event events.Event) map[string]any {
 // is written to the terminal. Analyzer error summaries embed untrusted tool
 // output from the scanned workspace (for example `ruff exited 1: <stderr>`),
 // and raw ESC sequences, BEL, or embedded newlines could otherwise manipulate
-// the hosting terminal or forge additional log lines. The JSON output path is
-// unaffected: encoding/json always escapes control characters itself.
+// the hosting terminal or forge additional log lines. C1 controls
+// (U+0080-U+009F) are stripped too: U+009B is the single-byte CSI introducer
+// some UTF-8 terminals honor, so control sequences do not need an ESC byte.
+// The JSON output path is unaffected: encoding/json always escapes control
+// characters itself.
 func terminalSafe(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			r = ' '
 		}
 		b.WriteRune(r)
@@ -1054,6 +1189,14 @@ func writeTopFindings(w io.Writer, findings []analyzers.Finding, n int) {
 	}
 }
 
+func topFindings(w io.Writer, s scanSummary) {
+	findings := s.findings
+	if s.diffScan {
+		findings = scans.FilterDiffIntroduced(findings)
+	}
+	writeTopFindings(w, findings, 3)
+}
+
 func writeScanHuman(w io.Writer, s scanSummary) {
 	stateLabel := strings.ReplaceAll(s.state, "_", " ")
 	reason := ""
@@ -1064,10 +1207,17 @@ func writeScanHuman(w io.Writer, s scanSummary) {
 	switch s.state {
 	case "completed", "completed_with_warnings":
 		fmt.Fprintf(w, "Findings: %d critical, %d high, %d medium, %d low, %d info - %d total\n", s.critical, s.high, s.medium, s.low, s.info, s.total)
+		if s.diffScan {
+			verdict := s.diffVerdict
+			if verdict == "" {
+				verdict = "pass"
+			}
+			fmt.Fprintf(w, "introduced %d · related %d · fixed %d · %s\n", s.diffIntroduced, s.diffRelated, s.diffFixed, verdict)
+		}
 		if s.hasPrevious {
 			fmt.Fprintf(w, "Versus previous scan: %d new, %d fixed, %d persistent\n", s.newCount, s.fixedCount, s.persistent)
 		}
-		writeTopFindings(w, s.findings, 3)
+		topFindings(w, s)
 	}
 	for _, run := range s.runs {
 		line := fmt.Sprintf("  %s", scanAnalyzerDisplayName(run.AnalyzerID))
