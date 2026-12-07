@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,10 +11,18 @@ import (
 	"testing"
 	"time"
 
+	"bluntcode/internal/config"
+	"bluntcode/internal/instance"
 	"bluntcode/internal/repoconfig"
+	"bluntcode/internal/scans"
 )
 
 func hookTestRepo(t *testing.T, base string) string {
+	t.Helper()
+	return hookTestRepoFile(t, base, "main.py")
+}
+
+func hookTestRepoFile(t *testing.T, base, name string) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is required")
@@ -22,10 +32,10 @@ func hookTestRepo(t *testing.T, base string) string {
 	cliDiffGit(t, repo, "config", "user.email", "hook@example.test")
 	cliDiffGit(t, repo, "config", "user.name", "Hook Test")
 	if base != "" {
-		if err := os.WriteFile(filepath.Join(repo, "main.py"), []byte(base), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(base), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cliDiffGit(t, repo, "add", "main.py")
+		cliDiffGit(t, repo, "add", name)
 		cliDiffGit(t, repo, "commit", "-m", "base")
 	}
 	return repo
@@ -238,6 +248,195 @@ func TestHookInstallFlagForms(t *testing.T) {
 			}
 			if cfg.path != tt.path || cfg.preCommit != tt.preCommit || cfg.prePush != tt.prePush || cfg.force != tt.force {
 				t.Fatalf("parsed %+v, want path=%q preCommit=%v prePush=%v force=%v", cfg, tt.path, tt.preCommit, tt.prePush, tt.force)
+			}
+		})
+	}
+}
+
+func installHookHelper(t *testing.T, repo string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "#!/bin/sh\nBLUNTCODE_HOOK_HELPER=1\nexport BLUNTCODE_HOOK_HELPER\nexec " + shQuote(filepath.ToSlash(exe)) + " " + shQuote("-test.run=^TestHookHelperProcess$") + "\n"
+	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "pre-commit"), []byte(content), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHookHelperProcess(t *testing.T) {
+	if os.Getenv("BLUNTCODE_HOOK_HELPER") != "1" {
+		return
+	}
+	os.Exit(runHook([]string{"run", "pre-commit"}, os.Stdout, os.Stderr))
+}
+
+func holdHookHandoffInstance(t *testing.T, fake *proxyFake) {
+	t.Helper()
+	pointProxyAt(t, newProxyFakeServer(t, fake))
+	paths, err := config.DefaultPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, err := instance.Acquire(paths.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = guard.Close() })
+}
+
+func useAlreadyRunningScanCore(t *testing.T) {
+	t.Helper()
+	previous := openScanCore
+	openScanCore = func() (*appCore, func(), error) { return nil, nil, instance.ErrAlreadyRunning }
+	t.Cleanup(func() { openScanCore = previous })
+}
+
+func gitWithIndex(t *testing.T, repo, indexPath string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = repo
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if !strings.EqualFold(name, "GIT_INDEX_FILE") {
+			env = append(env, entry)
+		}
+	}
+	cmd.Env = append(env, "GIT_INDEX_FILE="+indexPath)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s with index %s: %v\n%s", strings.Join(args, " "), indexPath, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func indexBlobOID(t *testing.T, repo string, indexContent []byte, relPath string) string {
+	t.Helper()
+	indexPath := filepath.Join(t.TempDir(), "index")
+	if err := os.WriteFile(indexPath, indexContent, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(gitWithIndex(t, repo, indexPath, "ls-files", "-s", "--", relPath))
+	if len(fields) < 3 {
+		t.Fatalf("git ls-files output for %s is missing an object id", relPath)
+	}
+	return fields[1]
+}
+
+func hookScanPostBody(t *testing.T, fake *proxyFake) map[string]any {
+	t.Helper()
+	if fake.scanPostCount() != 1 {
+		t.Fatalf("scan posts = %d, want 1", fake.scanPostCount())
+	}
+	fake.mu.Lock()
+	raw := fake.scanPosts[0]
+	fake.mu.Unlock()
+	var body map[string]any
+	if err := json.Unmarshal([]byte(raw), &body); err != nil {
+		t.Fatalf("scan post is not JSON: %v\n%s", err, raw)
+	}
+	return body
+}
+
+func TestHookPreCommitHandoffUsesCommittingIndexContent(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{name: "commit -a", args: []string{"commit", "-am", "test"}},
+		{name: "commit path", args: []string{"commit", "-m", "test", "--", "a.txt"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := hookTestRepoFile(t, "clean\n", "a.txt")
+			installHookHelper(t, repo)
+			fake := &proxyFake{kind: "diff", profile: "standard", state: "completed", diffVerdict: "pass"}
+			holdHookHandoffInstance(t, fake)
+			cleanOID := cliDiffGit(t, repo, "rev-parse", "HEAD:a.txt")
+			if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("clean\nBC_HIGH lockfile secret\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			cliDiffGit(t, repo, tt.args...)
+
+			body := hookScanPostBody(t, fake)
+			encoded, ok := body["index_content"].(string)
+			if !ok || encoded == "" {
+				t.Fatalf("scan post missing index_content: %#v", body)
+			}
+			indexContent, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				t.Fatalf("index_content is not valid base64: %v", err)
+			}
+			oid := indexBlobOID(t, repo, indexContent, "a.txt")
+			if oid == cleanOID {
+				t.Fatalf("handed-off index still references the clean HEAD blob %s", oid)
+			}
+			blob := cliDiffGit(t, repo, "cat-file", "blob", oid)
+			if !strings.Contains(blob, "BC_HIGH lockfile secret") {
+				t.Fatalf("handed-off index blob does not contain the secret line:\n%s", blob)
+			}
+		})
+	}
+}
+
+func TestHookPreCommitPlainCommitOmitsIndexOverride(t *testing.T) {
+	repo := hookTestRepoFile(t, "clean\n", "a.txt")
+	installHookHelper(t, repo)
+	fake := &proxyFake{kind: "diff", profile: "standard", state: "completed", diffVerdict: "pass"}
+	holdHookHandoffInstance(t, fake)
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("clean\nBC_HIGH default index secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cliDiffGit(t, repo, "add", "a.txt")
+
+	cliDiffGit(t, repo, "commit", "-m", "test")
+
+	body := hookScanPostBody(t, fake)
+	if _, exists := body["index_content"]; exists {
+		t.Fatalf("plain commit carried an unnecessary index_content override: %#v", body)
+	}
+}
+
+func TestHookRemoteIndexHandoffFailsClosed(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		prepare func(repo string) string
+	}{
+		{name: "missing", prepare: func(repo string) string { return filepath.Join(repo, ".git", "missing-index") }},
+		{name: "oversize", prepare: func(repo string) string {
+			path := filepath.Join(repo, ".git", "oversize-index")
+			file, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := file.Truncate(scans.MaxDiffIndexContentBytes + 1); err != nil {
+				_ = file.Close()
+				t.Fatal(err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := hookTestRepoFile(t, "clean\n", "a.txt")
+			fake := &proxyFake{kind: "diff", profile: "standard", state: "completed", diffVerdict: "pass"}
+			pointProxyAt(t, newProxyFakeServer(t, fake))
+			useAlreadyRunningScanCore(t)
+			t.Setenv("GIT_INDEX_FILE", tt.prepare(repo))
+
+			code, stdout, stderr := runHookInRepo(t, repo)
+			if code == 0 {
+				t.Fatalf("hook exit = 0, want fail-closed non-zero\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+			}
+			if !strings.Contains(stderr, "cannot hand off the committing index") {
+				t.Fatalf("failure did not name the index handoff:\n%s", stderr)
+			}
+			if fake.scanPostCount() != 0 {
+				t.Fatalf("failure still started %d remote scans", fake.scanPostCount())
 			}
 		})
 	}

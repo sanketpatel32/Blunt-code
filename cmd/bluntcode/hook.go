@@ -17,6 +17,7 @@ import (
 	"bluntcode/internal/instance"
 	"bluntcode/internal/repoconfig"
 	"bluntcode/internal/scans"
+	"bluntcode/internal/workspace"
 )
 
 const hookUsage = "usage: bluntcode hook <install|uninstall|run> [args]"
@@ -254,6 +255,52 @@ func runHookRunCommand(args []string, stdout, stderr io.Writer) int {
 	return runPreCommitHook(stdout, stderr)
 }
 
+func hookIndexContent(ctx context.Context, root string) ([]byte, error) {
+	raw := os.Getenv("GIT_INDEX_FILE")
+	if raw == "" {
+		return nil, nil
+	}
+	indexPath := filepath.FromSlash(raw)
+	if !filepath.IsAbs(indexPath) {
+		indexPath = filepath.Join(root, indexPath)
+	}
+	indexPath = filepath.Clean(indexPath)
+	gitDir, err := gitx.GitDir(ctx, root)
+	if err != nil {
+		return nil, fmt.Errorf("resolve default index: %w", err)
+	}
+	defaultIndex := filepath.Join(gitDir, "index")
+	if workspace.CanonicalKey(indexPath) == workspace.CanonicalKey(defaultIndex) {
+		return nil, nil
+	}
+	info, err := os.Stat(indexPath)
+	if err != nil {
+		return nil, fmt.Errorf("read committing index %q: %w", indexPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("read committing index %q: not a regular file", indexPath)
+	}
+	if info.Size() > scans.MaxDiffIndexContentBytes {
+		return nil, fmt.Errorf("committing index %q exceeds the %d MiB handoff cap", indexPath, scans.MaxDiffIndexContentBytes/(1<<20))
+	}
+	file, err := os.Open(indexPath)
+	if err != nil {
+		return nil, fmt.Errorf("read committing index %q: %w", indexPath, err)
+	}
+	defer file.Close()
+	content, err := io.ReadAll(io.LimitReader(file, scans.MaxDiffIndexContentBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read committing index %q: %w", indexPath, err)
+	}
+	if len(content) > scans.MaxDiffIndexContentBytes {
+		return nil, fmt.Errorf("committing index %q exceeds the %d MiB handoff cap", indexPath, scans.MaxDiffIndexContentBytes/(1<<20))
+	}
+	if len(content) == 0 {
+		return nil, fmt.Errorf("committing index %q is empty", indexPath)
+	}
+	return content, nil
+}
+
 func runPreCommitHook(stdout, stderr io.Writer) int {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -281,6 +328,14 @@ func runPreCommitHook(stdout, stderr io.Writer) int {
 	app, release, err := openScanCore()
 	if err != nil {
 		if errors.Is(err, instance.ErrAlreadyRunning) {
+			indexCtx, indexCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			indexContent, indexErr := hookIndexContent(indexCtx, root)
+			indexCancel()
+			if indexErr != nil {
+				fmt.Fprintf(stderr, "bluntcode hook: cannot hand off the committing index: %v\n", indexErr)
+				return 3
+			}
+			cfg.indexContent = indexContent
 			result, handled, effective := runRemoteScanDetailedWithInterrupts(cfg, stdout, stderr, nil)
 			if !handled {
 				fmt.Fprintln(stderr, "bluntcode hook: another Blunt Code process is using the data directory and did not accept the API handoff; close it and retry")

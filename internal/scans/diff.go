@@ -23,6 +23,11 @@ import (
 	"bluntcode/internal/workspace"
 )
 
+// MaxDiffIndexContentBytes caps the committing-index bytes a scan handoff may
+// carry. The cap is deliberately far above ordinary repository indexes while
+// keeping one loopback request bounded.
+const MaxDiffIndexContentBytes = 64 << 20
+
 // DiffRequest requests one asynchronous diff scan. Head accepts a revision or
 // gitx.SourceIndex/gitx.SourceWorktree; an empty head means the worktree.
 // IgnoreRules and the scan profile apply identically to both materialized
@@ -31,7 +36,8 @@ import (
 // inside the scan queue slot before any other diff preparation. It may fill
 // Repo, Base, Head, IgnoreRules and Profile when they are unset, and owns the
 // final PRMeta value; it may not replace values the request already supplied
-// or mutate the request-owned lifecycle fields.
+// or mutate the request-owned lifecycle fields. IndexContent is valid only
+// with an index head and pins that scan to the supplied index bytes.
 type DiffRequest struct {
 	Repo         string
 	Base         string
@@ -43,6 +49,7 @@ type DiffRequest struct {
 	Untrusted    bool
 	IgnoreRules  []string
 	Gate         GateConfig
+	IndexContent []byte
 	Prepare      func(ctx context.Context, scanID string, req *DiffRequest) error
 	PRMeta       *core.PRScanMeta
 }
@@ -163,6 +170,15 @@ func validateDiffRefs(req DiffRequest) error {
 	if req.Base == "" {
 		return fmt.Errorf("diff base is required")
 	}
+	if req.IndexContent != nil && req.Head != gitx.SourceIndex {
+		return fmt.Errorf("diff index content requires head %q", gitx.SourceIndex)
+	}
+	if req.IndexContent != nil && len(req.IndexContent) == 0 {
+		return fmt.Errorf("diff index content is empty")
+	}
+	if len(req.IndexContent) > MaxDiffIndexContentBytes {
+		return fmt.Errorf("diff index content exceeds %d bytes", MaxDiffIndexContentBytes)
+	}
 	return nil
 }
 
@@ -232,6 +248,7 @@ func (s *Service) prepareDiffRequest(ctx context.Context, scanID string, req *Di
 		req.DiffSource = original.DiffSource
 		req.DiffKey = original.DiffKey
 		req.Untrusted = original.Untrusted
+		req.IndexContent = original.IndexContent
 	}
 	if err := validateDiffRefs(*req); err != nil {
 		return err
@@ -527,6 +544,38 @@ type preparedDiff struct {
 	manifestsChanged bool
 }
 
+// writeDiffIndexContent writes the committing index under the scan-owned
+// temporary root with a server-chosen name. The root is reset beforehand and
+// the file is exclusive, so neither the client nor repository content can
+// direct the write through a pre-existing symlink.
+func writeDiffIndexContent(tempRoot string, content []byte) (string, error) {
+	if len(content) == 0 {
+		return "", fmt.Errorf("index content is empty")
+	}
+	if err := os.MkdirAll(tempRoot, 0o700); err != nil {
+		return "", err
+	}
+	indexPath := filepath.Join(tempRoot, "index")
+	file, err := os.OpenFile(indexPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	written, writeErr := file.Write(content)
+	if writeErr == nil && written != len(content) {
+		writeErr = fmt.Errorf("short index write: wrote %d of %d bytes", written, len(content))
+	}
+	closeErr := file.Close()
+	if writeErr != nil {
+		_ = os.Remove(indexPath)
+		return "", writeErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(indexPath)
+		return "", closeErr
+	}
+	return indexPath, nil
+}
+
 func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Workspace, req DiffRequest, tempRoot string, baseScanID *string) (*preparedDiff, error) {
 	baseTip, err := gitx.RevParse(ctx, req.Repo, req.Base)
 	if err != nil {
@@ -571,12 +620,19 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 		}
 	}
 
+	if err := os.RemoveAll(tempRoot); err != nil {
+		return nil, fmt.Errorf("reset diff temporary root: %w", err)
+	}
+	if req.IndexContent != nil {
+		indexPath, err := writeDiffIndexContent(tempRoot, req.IndexContent)
+		if err != nil {
+			return nil, fmt.Errorf("write diff index override: %w", err)
+		}
+		ctx = gitx.WithIndexFile(ctx, indexPath)
+	}
 	changes, err := gitx.ChangedFiles(ctx, req.Repo, baseSHA, headSource)
 	if err != nil {
 		return nil, fmt.Errorf("list changed files: %w", err)
-	}
-	if err := os.RemoveAll(tempRoot); err != nil {
-		return nil, fmt.Errorf("reset diff temporary root: %w", err)
 	}
 	baseRoot := filepath.Join(tempRoot, "base")
 	headRoot := filepath.Join(tempRoot, "head")

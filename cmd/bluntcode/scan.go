@@ -123,6 +123,7 @@ type scanConfig struct {
 	// than the general scan layer, and hookOnTimeout carries its timeout policy.
 	hookPreCommit bool
 	hookOnTimeout string
+	indexContent  []byte
 	// gate is the CI fail-gate assembled from --fail-on and --max-findings;
 	// the zero value keeps the historical gate-free exit codes. failOnSet
 	// preserves the explicit empty --fail-on form the flag historically

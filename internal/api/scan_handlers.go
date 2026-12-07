@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -230,6 +231,27 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 202, scan)
 }
 
+const (
+	maxDiffIndexContentBase64Bytes = ((scans.MaxDiffIndexContentBytes + 2) / 3) * 4
+	maxDiffScanBodyBytes           = maxDiffIndexContentBase64Bytes + 4096
+)
+
+func decodeDiffScanRequest(w http.ResponseWriter, r *http.Request, into any) error {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxDiffScanBodyBytes))
+	d.DisallowUnknownFields()
+	if err := d.Decode(into); err != nil {
+		return err
+	}
+	var extra any
+	if err := d.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return errors.New("request body must contain exactly one JSON value")
+		}
+		return err
+	}
+	return nil
+}
+
 // startDiffScan accepts one local diff scan. It deliberately has no path or
 // file-list input: base and head are git revisions/sources, and analyzer inputs
 // come only from git materialization plus the pinned workspace root.
@@ -240,14 +262,15 @@ func (s *Server) startDiffScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Base        string `json:"base"`
-		Head        string `json:"head"`
-		MergeBase   *bool  `json:"merge_base"`
-		Profile     string `json:"profile"`
-		FailOn      string `json:"fail_on"`
-		MaxFindings int    `json:"max_findings"`
+		Base         string  `json:"base"`
+		Head         string  `json:"head"`
+		MergeBase    *bool   `json:"merge_base"`
+		Profile      string  `json:"profile"`
+		FailOn       string  `json:"fail_on"`
+		MaxFindings  int     `json:"max_findings"`
+		IndexContent *string `json:"index_content"`
 	}
-	if err := decode(r, &input); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+	if err := decodeDiffScanRequest(w, r, &input); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
 		fail(w, 400, "INVALID_JSON", "Invalid diff scan request.")
 		return
 	}
@@ -267,6 +290,27 @@ func (s *Server) startDiffScan(w http.ResponseWriter, r *http.Request) {
 	if useMergeBase && head == gitx.SourceIndex {
 		failField(w, 400, "INVALID_DIFF_REQUEST", "merge_base cannot be used with head index because the index has no commit identity.", "merge_base")
 		return
+	}
+	var indexContent []byte
+	if input.IndexContent != nil {
+		if head != gitx.SourceIndex {
+			failField(w, 400, "INVALID_DIFF_REQUEST", "index_content is valid only with head index.", "index_content")
+			return
+		}
+		if len(*input.IndexContent) == 0 {
+			failField(w, 400, "INVALID_DIFF_REQUEST", "index_content must not be empty.", "index_content")
+			return
+		}
+		if len(*input.IndexContent) > maxDiffIndexContentBase64Bytes {
+			failField(w, 400, "INVALID_DIFF_REQUEST", "index_content exceeds the 64 MiB index cap.", "index_content")
+			return
+		}
+		decoded, err := base64.StdEncoding.DecodeString(*input.IndexContent)
+		if err != nil || len(decoded) == 0 || len(decoded) > scans.MaxDiffIndexContentBytes {
+			failField(w, 400, "INVALID_DIFF_REQUEST", "index_content must be valid base64 for a non-empty index within the 64 MiB cap.", "index_content")
+			return
+		}
+		indexContent = decoded
 	}
 	if input.Profile != "" && input.Profile != "quick" && input.Profile != "standard" && input.Profile != "deep" && input.Profile != "pentest" {
 		fail(w, 400, "INVALID_PROFILE", "profile must be quick, standard, deep, or pentest.")
@@ -312,6 +356,7 @@ func (s *Server) startDiffScan(w http.ResponseWriter, r *http.Request) {
 		Profile:      input.Profile,
 		IgnoreRules:  patterns,
 		Gate:         gate,
+		IndexContent: indexContent,
 	})
 	if err != nil {
 		switch {

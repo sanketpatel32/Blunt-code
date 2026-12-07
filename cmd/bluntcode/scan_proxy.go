@@ -11,6 +11,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -359,6 +360,9 @@ func runRemoteScanDetailedWithInterrupts(cfg scanConfig, stdout, stderr io.Write
 		}
 		if gate.MaxFindings > 0 {
 			scanBody += fmt.Sprintf(`,"max_findings":%d`, gate.MaxFindings)
+		}
+		if len(cfg.indexContent) > 0 {
+			scanBody += `,"index_content":` + jsonString(base64.StdEncoding.EncodeToString(cfg.indexContent))
 		}
 		scanBody += `}`
 		startPath = "api/v1/workspaces/" + work.ID + "/diff-scans"
