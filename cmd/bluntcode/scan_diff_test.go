@@ -102,7 +102,17 @@ func cliDiffRepo(t *testing.T, base, head string) (repo, baseSHA, headSHA string
 
 func cliDiffCore(t *testing.T, root string, adapter analyzers.Analyzer) (*appCore, core.Workspace) {
 	t.Helper()
-	paths, err := config.NewPaths(t.TempDir())
+	app := cliDiffApp(t, t.TempDir(), adapter)
+	work, err := app.db.CreateWorkspace(context.Background(), core.Workspace{Name: "diff", RootPath: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, work
+}
+
+func cliDiffApp(t *testing.T, dataDir string, adapter analyzers.Analyzer) *appCore {
+	t.Helper()
+	paths, err := config.NewPaths(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,17 +121,13 @@ func cliDiffCore(t *testing.T, root string, adapter analyzers.Analyzer) (*appCor
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	work, err := db.CreateWorkspace(context.Background(), core.Workspace{Name: "diff", RootPath: root})
-	if err != nil {
-		t.Fatal(err)
-	}
 	registry := analyzers.NewRegistry()
 	if err := registry.Register(adapter); err != nil {
 		t.Fatal(err)
 	}
 	bus := events.New()
 	service := scans.New(db, registry, bus, filepath.Join(paths.DataDir, "reports"), paths.ToolsDir, nil)
-	return &appCore{paths: paths, db: db, bus: bus, registry: registry, scans: service}, work
+	return &appCore{paths: paths, db: db, bus: bus, registry: registry, scans: service}
 }
 
 func runCLIDiff(t *testing.T, adapter analyzers.Analyzer, headContent string) (int, string, string) {

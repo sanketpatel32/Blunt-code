@@ -2,6 +2,7 @@ package gitx
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,6 +135,21 @@ func uncoveredReasons(result MaterializeResult) map[string]UncoveredReason {
 		out[uncovered.Path] = uncovered.Reason
 	}
 	return out
+}
+
+func TestMergeBaseNoCommonAncestorReturnsTypedError(t *testing.T) {
+	repo := initRepo(t)
+	writeWorktreeFile(t, repo, "file.txt", "one\n")
+	one := commitWorktree(t, repo, "one")
+	runTestGit(t, repo, "", "checkout", "-q", "--orphan", "unrelated")
+	runTestGit(t, repo, "", "reset", "-q", "--hard")
+	writeWorktreeFile(t, repo, "file.txt", "two\n")
+	two := commitWorktree(t, repo, "two")
+
+	_, err := MergeBase(context.Background(), repo, one, two)
+	if !errors.Is(err, ErrNoMergeBase) {
+		t.Fatalf("MergeBase error = %v, want ErrNoMergeBase", err)
+	}
 }
 
 func TestRevParseMergeBaseAndDeleteRefs(t *testing.T) {
@@ -373,6 +389,9 @@ func TestUnbornHEADAndInitialIndex(t *testing.T) {
 	}
 	if got != EmptyTree {
 		t.Fatalf("RevParse(unborn HEAD) = %s, want empty tree", got)
+	}
+	if got, err := RevParse(context.Background(), repo, EmptyTree); err != nil || got != EmptyTree {
+		t.Fatalf("RevParse(EmptyTree) = %s, %v; want empty tree", got, err)
 	}
 	writeWorktreeFile(t, repo, "initial.txt", "initial\n")
 	runTestGit(t, repo, "", "-c", "core.autocrlf=false", "add", "--", "initial.txt")
