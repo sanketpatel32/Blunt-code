@@ -205,7 +205,7 @@ func TestAuthStatusScrubsHelperFailuresAcrossAllOutput(t *testing.T) {
 	if strings.Contains(combined, ghToken) || strings.Contains(combined, gcmToken) {
 		t.Fatalf("unredacted helper token in output: %q", combined)
 	}
-	if !strings.Contains(combined, "***") {
-		t.Fatalf("expected redacted warning output: %q", combined)
+	if strings.Contains(combined, "bad ") {
+		t.Fatalf("helper stderr prose must not be copied into output: %q", combined)
 	}
 }

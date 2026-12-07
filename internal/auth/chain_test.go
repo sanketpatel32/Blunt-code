@@ -372,8 +372,8 @@ func TestResolveBitbucketGCMFallsBackToDocumentedBasicWhenEmailExists(t *testing
 	if resolution.Credential.Source != SourceGCM || resolution.Credential.Kind != KindBitbucketUserToken || resolution.Credential.Email != "dev@example.test" {
 		t.Fatalf("credential = %#v, want validated GCM Basic user API token", resolution.Credential)
 	}
-	if !reflect.DeepEqual(kinds, []Kind{KindBitbucketAccessToken, KindBitbucketUserToken}) {
-		t.Fatalf("validation kind order = %v, want Bearer then Basic", kinds)
+	if !reflect.DeepEqual(kinds, []Kind{KindBitbucketUserToken}) {
+		t.Fatalf("validation kinds = %v, want Basic tried first and selected without Bearer", kinds)
 	}
 	rest := resolution.Credential.ForgeCredential()
 	if rest.Kind != forge.CredentialBasic || rest.Username != "dev@example.test" || rest.Token != "bitbucket-user-api-token" {
@@ -383,6 +383,30 @@ func TestResolveBitbucketGCMFallsBackToDocumentedBasicWhenEmailExists(t *testing
 	wantGit := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pair))
 	if got := resolution.Credential.GitAuthHeader(); got != wantGit {
 		t.Fatalf("GitAuthHeader() = %q, want %q", got, wantGit)
+	}
+}
+
+// TestResolveBitbucketGCMBasicWinsWhenBearerAlsoValidates pins the Atlassian
+// ambiguity: user API tokens also pass Bearer validation, but the spec wires
+// them as Basic email:token / x-bitbucket-api-token-auth with identity, so the
+// Basic candidate must be validated first.
+func TestResolveBitbucketGCMBasicWinsWhenBearerAlsoValidates(t *testing.T) {
+	runner := &fakeRunner{handler: func(req CommandRequest) (CommandResult, error) {
+		return CommandResult{Stdout: []byte("username=dev@example.test\npassword=bitbucket-user-api-token\n")}, nil
+	}}
+	chain := testChain(map[string]string{}, emptyVault(), runner)
+	repo := forge.RepoRef{Host: forge.HostBitbucket, Owner: "acme", Repo: "api"}
+	var kinds []Kind
+	chain.CredentialValidator = func(ctx context.Context, credential Credential, gotRepo forge.RepoRef) error {
+		kinds = append(kinds, credential.Kind)
+		return nil // every shape validates, as Atlassian documents for user API tokens
+	}
+	resolution := resolveRepoForTest(t, chain, forge.HostBitbucket, repo)
+	if resolution.Credential.Kind != KindBitbucketUserToken {
+		t.Fatalf("credential kind = %v, want Basic user API token even though Bearer also validates", resolution.Credential.Kind)
+	}
+	if !reflect.DeepEqual(kinds, []Kind{KindBitbucketUserToken}) {
+		t.Fatalf("validation kinds = %v, want Basic tried first and selected", kinds)
 	}
 }
 
@@ -550,17 +574,36 @@ func TestHelperFailureDetailsAreRedacted(t *testing.T) {
 	if resolution.Credential.Kind != KindAnonymous {
 		t.Fatalf("credential = %#v, want anonymous fallback", resolution.Credential)
 	}
-	var sawMask bool
 	for _, attempt := range resolution.Attempts {
 		if strings.Contains(attempt.Detail, ghToken) || strings.Contains(attempt.Detail, gcmToken) {
 			t.Fatalf("unredacted token in attempt detail %q", attempt.Detail)
 		}
-		if strings.Contains(attempt.Detail, "***") {
-			sawMask = true
+		if strings.Contains(attempt.Detail, "authentication failed") || strings.Contains(attempt.Detail, "helper rejected") {
+			t.Fatalf("helper stderr prose must not be copied into detail %q", attempt.Detail)
 		}
 	}
-	if !sawMask {
-		t.Fatalf("expected redaction mask in helper failure attempts: %#v", resolution.Attempts)
+}
+
+// TestHelperFailureStderrOpaqueTokenInProse pins the strict stderr contract:
+// when a failing helper writes no stdout at all, an opaque credential embedded
+// in a stderr sentence has no exact-value source to redact against, so the
+// only safe behavior is to never copy stderr prose into diagnostics.
+func TestHelperFailureStderrOpaqueTokenInProse(t *testing.T) {
+	opaque := "opaque-helper-token-123456789"
+	runner := &fakeRunner{handler: func(req CommandRequest) (CommandResult, error) {
+		return CommandResult{
+			ExitCode: 4,
+			Stderr:   []byte("fatal: authentication failed for " + opaque + "\n"),
+		}, nil
+	}}
+	resolution := resolveForTest(t, testChain(map[string]string{}, emptyVault(), runner), forge.HostGitHub)
+	if resolution.Credential.Kind != KindAnonymous {
+		t.Fatalf("credential = %#v, want anonymous fallback", resolution.Credential)
+	}
+	for _, attempt := range resolution.Attempts {
+		if strings.Contains(attempt.Detail, opaque) {
+			t.Fatalf("opaque stderr token leaked into detail %q", attempt.Detail)
+		}
 	}
 }
 

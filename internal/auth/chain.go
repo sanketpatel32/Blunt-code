@@ -408,15 +408,19 @@ func (c *Chain) resolveBitbucketGCM(ctx context.Context, repo forge.RepoRef) (Cr
 
 func bitbucketGCMCandidates(username, password string) []Credential {
 	candidates := make([]Credential, 0, 2)
-	bearer := Credential{Host: forge.HostBitbucket, Kind: KindBitbucketAccessToken, Token: password, Source: SourceGCM}
-	if err := bearer.Validate(); err == nil {
-		candidates = append(candidates, bearer)
-	}
+	// An email helper username means the password is most likely a user API
+	// token, which the spec wires as Basic email:token / x-bitbucket-api-token-auth.
+	// Atlassian also accepts user API tokens as Bearer, so trying Bearer first
+	// would misclassify them as identity-less access tokens; Basic must win.
 	if isEmailAddress(username) {
 		basic := Credential{Host: forge.HostBitbucket, Kind: KindBitbucketUserToken, Email: username, Token: password, Source: SourceGCM}
 		if err := basic.Validate(); err == nil {
 			candidates = append(candidates, basic)
 		}
+	}
+	bearer := Credential{Host: forge.HostBitbucket, Kind: KindBitbucketAccessToken, Token: password, Source: SourceGCM}
+	if err := bearer.Validate(); err == nil {
+		candidates = append(candidates, bearer)
 	}
 	return candidates
 }
@@ -525,7 +529,12 @@ func envKeyEqual(a, b string) bool {
 }
 
 func commandFailureDetail(prefix string, result CommandResult, err error) string {
-	secrets := commandSecretValues(result.Stdout, result.Stderr)
+	// Helper stderr is never copied: it is untrusted free-form text, and an
+	// opaque credential embedded in prose cannot be reliably recognized for
+	// redaction. The exit code and transport error still orient the user, who
+	// can rerun the helper themselves for detail. stdout-derived secret forms
+	// are still scrubbed from the remaining text as a belt-and-braces measure.
+	secrets := commandSecretValues(result.Stdout)
 	var text strings.Builder
 	text.WriteString(prefix)
 	if err != nil {
@@ -537,9 +546,8 @@ func commandFailureDetail(prefix string, result CommandResult, err error) string
 	if result.Truncated {
 		text.WriteString(": helper output exceeded the safety cap")
 	}
-	if stderr := strings.TrimSpace(string(result.Stderr)); stderr != "" {
-		text.WriteString(": ")
-		text.WriteString(stderr)
+	if len(result.Stderr) > 0 {
+		text.WriteString(": helper wrote stderr (not shown)")
 	}
 	return sanitizeDetail(text.String(), secrets...)
 }
