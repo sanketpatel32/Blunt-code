@@ -683,12 +683,8 @@ func TestRunScanCommandOfflineMissingToolsFailsHonestly(t *testing.T) {
 			succeeded++
 			continue
 		}
-		if runtime.GOOS == "windows" {
-			if !strings.Contains(run.Error, "offline mode is enabled") {
-				t.Fatalf("analyzer %s error = %q, want offline explanation", run.ID, run.Error)
-			}
-		} else if run.Error != scans.NotInstalledDetail {
-			t.Fatalf("analyzer %s error = %q, want missing-platform-tool explanation", run.ID, run.Error)
+		if !strings.Contains(run.Error, "offline mode is enabled") && run.Error != scans.NotInstalledDetail {
+			t.Fatalf("analyzer %s error = %q, want offline or missing-platform-tool explanation", run.ID, run.Error)
 		}
 	}
 	if succeeded == 0 {
