@@ -2076,6 +2076,27 @@ fieldset.chip-group, fieldset.chip-rail { border: 0; padding: 0; }
 .th-sort .sort-arrow { color: var(--color-ink-faint); font-size: var(--text-2xs); }
 .th-sort.active { color: var(--color-ink); background: var(--color-surface-muted); border-radius: var(--radius-xs); padding: 0 var(--space-2xs); }
 .th-sort.active .sort-arrow { color: var(--color-accent-strong); }
+/* 24px-wide keyboard/pointer target anchored inside each column's trailing
+   edge; the visual rule remains the border underneath it. pan-y keeps vertical
+   touch scrolling available while horizontal drags belong to the resizer. */
+.column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 4;
+  width: calc(var(--space-md) * 2);
+  height: 100%;
+  cursor: col-resize;
+  touch-action: pan-y;
+  user-select: none;
+  border-radius: var(--radius-xs);
+}
+.column-resize-handle:hover { background: var(--color-accent-ghost); }
+.column-resize-handle:focus-visible {
+  outline: var(--rule-focus) solid var(--color-focus);
+  outline-offset: calc(-1 * var(--rule-focus));
+  background: var(--color-accent-ghost);
+}
 .finding-summary .finding-message { display: block; margin-top: var(--space-3xs); }
 .finding-actions-cell { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); }
 .finding-row-actions { display: inline-flex; align-items: center; gap: var(--space-2xs); margin-left: auto; }
@@ -4100,17 +4121,22 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
 }
 
 /* ── Findings toolbar: search row + labelled filter groups ─────── */
+/* The shell is the sticky part so its opaque paper rectangle also masks the
+   rounded-corner gaps around the card. The card itself stays a solid surface:
+   translucent glass is what let rows read through while scrolling. */
+.analysis-toolbar-spacer { height: var(--space-lg); }
+.analysis-toolbar-shell {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: var(--color-paper);
+}
 .analysis-toolbar {
   display: grid;
   gap: 0;
-  position: sticky;
-  top: calc(var(--nav-h) + var(--space-2xs));
-  z-index: 30;
-  margin-top: var(--space-lg);
   border: var(--rule) solid var(--color-rule);
   border-radius: var(--radius-card);
-  background: color-mix(in oklch, var(--color-surface) 94%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--color-surface);
   box-shadow: var(--shadow-card);
   overflow: hidden;
 }
@@ -4184,11 +4210,14 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
   font: 600 var(--text-2xs) var(--font-body);
 }
 .analysis-toolbar .chip-group { flex-wrap: wrap; }
-/* Phones: the groups sat on one clipped line (toolbar is overflow: hidden),
-   hiding Status and most Tool chips, and the sticky toolbar covered most of
-   the viewport. Each group gets its own row and the toolbar scrolls away. */
+/* Small screens: the groups sat on one clipped line (toolbar is overflow:
+   hidden), and a sticky filter wall covered most of the viewport once the
+   mobile topbar appeared. Each group gets its own row and the toolbar scrolls
+   away. */
+@media (max-width: 700px) {
+  .analysis-toolbar-shell { position: static; }
+}
 @media (max-width: 40rem) {
-  .analysis-toolbar { position: static; }
   .toolbar-top { flex-wrap: wrap; }
   .toolbar-top .analysis-search { flex-basis: 100%; }
   /* .toolbar-groups is a column below 60rem, so no flex-basis here (100% would become height). */
@@ -4371,8 +4400,13 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
 .findings-table tbody tr.row-medium td:first-child { box-shadow: inset 2px 0 0 var(--color-warning), var(--shadow-card); background: color-mix(in oklch, var(--color-warning-soft) 40%, var(--color-surface)); }
 .findings-table tbody tr:hover td:first-child { background: var(--color-surface-muted); }
 .findings-table tbody tr.active td:first-child { box-shadow: inset 2px 0 0 var(--color-accent-strong), var(--shadow-card); background: var(--color-accent-soft); }
-.findings-table tbody tr:focus-visible { outline: none; }
-.findings-table tbody tr:focus-visible .finding-summary strong { text-decoration: underline; }
+/* Rows are themselves focusable/operable, so text decoration alone is too
+   subtle. Keep the ring inside the row because the horizontally scrollable
+   table wrapper clips a positive outline offset. */
+.findings-table tbody tr:focus-visible {
+  outline: var(--rule-focus) solid var(--color-focus);
+  outline-offset: calc(-1 * var(--rule-focus));
+}
 
 /* ── Load-more foot ──────────────────────────────────────────────── */
 .load-more {
@@ -4474,6 +4508,14 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
   padding: var(--space-2xs) var(--space-sm);
   border-top: var(--rule) solid var(--color-rule-faint);
 }
+/* The browser cannot report whether the external vscode: handler accepted the
+   launch, and clipboard access can itself be denied, so pane actions state the
+   outcome and leave the manual path beside them. */
+.source-action-status {
+  flex-basis: 100%;
+  color: var(--color-ink-faint);
+  font-size: var(--text-2xs);
+}
 .source-pane-comments {
   border-top: var(--rule) solid var(--color-rule-faint);
   max-height: 16rem;
@@ -4574,7 +4616,10 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
   .scan-hero-side { flex-direction: row; align-items: center; justify-content: space-between; width: 100%; }
   .analysis-verdict.verdict-card { grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); }
   .verdict-stats { padding-left: 0; padding-top: var(--space-md); border-left: 0; border-top: var(--rule) solid var(--color-rule-faint); }
-  .toolbar-groups { flex-direction: column; }
+  .toolbar-groups { flex-direction: column; flex-wrap: nowrap; }
+  /* In a column flex container flex-basis means height, not width; leaving the
+     wide Type group at 100% wrapped it into a second column and clipped it. */
+  .filter-group-wide { flex: none; width: 100%; }
   .filter-group + .filter-group { border-left: 0; border-top: var(--rule) solid var(--color-rule-faint); }
 }
 @media (prefers-reduced-motion: reduce) {

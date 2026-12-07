@@ -69,3 +69,34 @@ describe('SourcePane cloud AI confirmation', () => {
     expect(host.textContent).toContain('Read-only cloud suggestion');
   });
 });
+
+describe('SourcePane editor launch feedback', () => {
+  it('confirms a VS Code launch request and points to the manual fallback', async () => {
+    const fetchMock = vi.fn((input: string) => {
+      if (input.endsWith('/settings')) return Promise.resolve(json({}));
+      if (input.includes('/preview')) return Promise.resolve(json({ path: 'main.py', lines: [{ number: 1, text: 'x' }], highlight_start_line: 1, highlight_end_line: 1 }));
+      return Promise.resolve(json({}));
+    });
+    const host = await renderPane(fetchMock);
+    const open = host.querySelector<HTMLAnchorElement>('.open-in-editor')!;
+    expect(open.href).toContain('vscode://');
+    open.addEventListener('click', (event) => event.preventDefault()); // keep jsdom from following the external protocol
+
+    await act(async () => { open.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
+    const status = host.querySelector('.source-action-status');
+    expect(status?.getAttribute('role')).toBe('status');
+    expect(status?.textContent).toBe('VS Code launch requested. If nothing opens, use Copy location.');
+  });
+
+  it('says when copying the location fails instead of leaving the click silent', async () => {
+    const fetchMock = vi.fn((input: string) => {
+      if (input.endsWith('/settings')) return Promise.resolve(json({}));
+      if (input.includes('/preview')) return Promise.resolve(json({ path: 'main.py', lines: [{ number: 1, text: 'x' }], highlight_start_line: 1, highlight_end_line: 1 }));
+      return Promise.resolve(json({}));
+    });
+    const host = await renderPane(fetchMock);
+    await act(async () => { button(host, 'Copy location')!.click(); await Promise.resolve(); await Promise.resolve(); });
+    const alert = host.querySelector('.source-action-status[role="alert"]');
+    expect(alert?.textContent).toBe('Copy failed. Select the location text above and copy it manually.');
+  });
+});
