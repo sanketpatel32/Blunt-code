@@ -89,6 +89,9 @@ func TestHookPrePushExistingBranchScansRemoteTip(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("exit = %d, want introduced high gate exit 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
+	if !strings.Contains(stderr, "git push --no-verify") {
+		t.Fatalf("blocked push stderr lacks bypass hint:\n%s", stderr)
+	}
 	rows := prePushDiffRows(t, app, work.ID)
 	if len(rows) != 1 {
 		t.Fatalf("diff scan rows = %d, want 1", len(rows))
@@ -169,6 +172,20 @@ func TestHookPrePushDeletionSkipsScan(t *testing.T) {
 	}
 	if rows := prePushDiffRows(t, app, work.ID); len(rows) != 0 {
 		t.Fatalf("deletion created %d diff scans, want 0", len(rows))
+	}
+}
+
+func TestHookPrePushUpToDateRefSkipsScan(t *testing.T) {
+	repo := prePushMainRepo(t, "print('base')\n# BC_HIGH\n")
+	tip := cliDiffGit(t, repo, "rev-parse", "HEAD")
+	app, work := cliDiffCore(t, repo, &cliDiffAnalyzer{})
+	useTestScanCore(t, app)
+	code, stdout, stderr := runPrePushInRepo(t, repo, prePushInputLine("refs/heads/main", tip, "refs/heads/main", tip))
+	if code != 0 {
+		t.Fatalf("exit = %d, want up-to-date skip exit 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+	if rows := prePushDiffRows(t, app, work.ID); len(rows) != 0 {
+		t.Fatalf("up-to-date ref created %d diff scans, want 0", len(rows))
 	}
 }
 

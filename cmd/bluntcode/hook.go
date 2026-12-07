@@ -402,7 +402,7 @@ func runPrePushHook(remote string, stdout, stderr io.Writer) int {
 	}
 	actionable := make([]prePushRef, 0, len(refs))
 	for _, ref := range refs {
-		if !isZeroObjectID(ref.localOID) {
+		if !isZeroObjectID(ref.localOID) && !strings.EqualFold(ref.localOID, ref.remoteOID) {
 			actionable = append(actionable, ref)
 		}
 	}
@@ -488,6 +488,9 @@ func runPrePushHook(remote string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		worst = worstHookExit(worst, code)
+	}
+	if worst != 0 {
+		fmt.Fprintln(stderr, "bluntcode hook: push blocked; use git push --no-verify to bypass")
 	}
 	return worst
 }
