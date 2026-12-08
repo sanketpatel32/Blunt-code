@@ -26,9 +26,11 @@
 .page-workspaces .ws-table td { vertical-align: middle; white-space: nowrap; }
 .page-workspaces .ws-table td.ws-cell-findings { white-space: normal; }
 .page-workspaces .ws-table td.ws-cell-scan { white-space: nowrap; }
-/* The whole row is one link to the workspace detail. */
-.page-workspaces .ws-table tbody tr { cursor: pointer; }
-.page-workspaces .ws-table tbody tr:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+/* The workspace name is the explicit details link; row clicks no longer
+   compete with the row's scan and overflow controls. */
+.page-workspaces .ws-name-link { color: var(--color-ink); text-decoration: none; border-radius: var(--radius-xs); }
+.page-workspaces .ws-name-link:hover { color: var(--color-accent-strong); text-decoration: underline; text-underline-offset: 2px; }
+.page-workspaces .ws-name-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 /* First column stays put while the rest scrolls horizontally on narrow windows. */
 .page-workspaces .ws-table thead th:first-child,
 .page-workspaces .ws-table tbody td:first-child { position: sticky; left: 0; border-right: var(--rule) solid var(--color-rule-faint); }
@@ -4570,6 +4572,23 @@ body:has(.workspace-page) .design-topbar nav a {
 .findings-table .severity { gap: var(--space-2xs); }
 .findings-table .severity .sev-dot { width: .45rem; height: .45rem; background: currentColor; box-shadow: none; }
 .finding-summary { display: grid; gap: 2px; min-width: 0; }
+.finding-open {
+  appearance: none;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.finding-open:hover strong { color: var(--color-accent-strong); text-decoration: underline; text-underline-offset: 2px; }
+.finding-open:focus-visible { outline: var(--rule-focus) solid var(--color-focus); outline-offset: 2px; }
 .finding-summary strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5349,7 +5368,8 @@ body:has(.workspace-page) .design-topbar nav a {
    rather than just the glyphs. */
 .th-sort,
 .ledger-name,
-.verdict-explore { min-height: 1.5rem; }
+.verdict-explore,
+.ws-name-link { min-height: 1.5rem; }
 .th-sort { display: inline-flex; align-items: center; }
 /* The remaining under-24px controls the audit found, measured rather than
    guessed: 21px segmented filter buttons, 22px chips, 23px tool-name links, and
