@@ -210,7 +210,7 @@ function homeFetchMock(
       const wt = typeof workspacesPayload === 'object' && workspacesPayload && 'total' in (workspacesPayload as object)
         ? (workspacesPayload as { total: number }).total
         : 1;
-      let extra: { scannedWorkspaces?: number; partial?: number } | undefined;
+      let extra: { scannedWorkspaces?: number; partial?: number; lastAssessmentAt?: string } | undefined;
       if (typeof workspacesPayload === 'object' && workspacesPayload && 'items' in (workspacesPayload as object)) {
         const wp = workspacesPayload as { items: Workspace[]; statsFleet?: { scanned_workspaces: number; partial_assessments: number } };
         const items = wp.items;
@@ -224,9 +224,15 @@ function homeFetchMock(
           const c = w.last_completed_scan;
           return !!(c && (c.state === 'completed' || c.state === 'completed_with_warnings'));
         }).length;
+        const lastFinished = items
+          .map((workspace) => workspace.latest_scan?.finished_at ?? workspace.last_completed_scan?.finished_at)
+          .filter((value): value is string => Boolean(value))
+          .sort()
+          .at(-1);
         extra = {
           scannedWorkspaces: wp.statsFleet?.scanned_workspaces ?? graded,
           partial: wp.statsFleet?.partial_assessments ?? partial,
+          lastAssessmentAt: lastFinished,
         };
       }
       return Promise.resolve(json(statsEnvelope(s, wt, extra)));
@@ -415,6 +421,14 @@ describe('HomePage risk board — verdict', () => {
     expect(rail.textContent).toContain('Scanned');
     expect(rail.textContent).toContain('1/1'); // from the workspace list, not the stale summary shape
     expect(rail.textContent).toContain('Last scan');
+    expect(rail.textContent).toContain('1h ago');
+    expect(rail.textContent).not.toContain('1 hour ago');
+    const lastScanTile = [...rail.querySelectorAll<HTMLElement>('.stat-tile')].find((tile) => tile.textContent?.includes('Last scan'))!;
+    expect(lastScanTile.getAttribute('title')).toBeTruthy();
+    // The glanceable visual summaries stay in the mobile DOM; CSS moves them
+    // onto their own row instead of dropping the information at narrow widths.
+    expect(host.querySelector('.verdict-donut svg')).not.toBeNull();
+    expect(rail.querySelectorAll('.stat-tile-extra').length).toBeGreaterThan(0);
     expect(rail.textContent).toContain('Tools ready');
     expect(rail.textContent).toContain('2/2');
     // A count never appears twice: active scans live only in the header pill.

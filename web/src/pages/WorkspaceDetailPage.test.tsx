@@ -301,6 +301,20 @@ describe('WorkspaceDetailPage failed latest scan', () => {
   });
 });
 
+describe('WorkspaceDetailPage housekeeping menu', () => {
+  it('does not promise a dialog for the inline prune editor', async () => {
+    const host = await render(detailFetchMock({ scans: [scanRow()] }));
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label^="Actions for"]')!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true, cancelable: true }));
+    });
+    await act(async () => {});
+    const labels = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
+    expect(labels).toContain('Prune scan history');
+    expect(labels).not.toContain('Prune scan history…');
+  });
+});
+
 describe('WorkspaceDetailPage settings validation', () => {
   async function openSettings(host: HTMLElement) {
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label^="Actions for"]')!;

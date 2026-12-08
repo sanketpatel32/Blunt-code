@@ -129,8 +129,20 @@ describe('SearchPage', () => {
     // full-width table row each, so the count that matters is the number of
     // line links, not the number of <tr>s.
     expect(host.querySelectorAll('.search-occurrence-row')).toHaveLength(1);
-    const lines2 = [...host.querySelectorAll('.search-occurrence')];
+    const lines2 = [...host.querySelectorAll<HTMLElement>('.search-occurrence')];
     expect(lines2.map((el) => el.textContent)).toEqual(['Line 34', 'Line 37']);
+    // The compact pill is not the only place the path exists: keyboard focus
+    // opens a tooltip with the complete location, and activation opens quick
+    // look (the touch route) with the same location in readable text.
+    expect(lines2[0].getAttribute('aria-label')).toContain('.env');
+    await act(async () => {
+      lines2[0].focus();
+      await new Promise((resolve) => setTimeout(resolve, 260));
+    });
+    expect([...document.body.querySelectorAll('[role="tooltip"]')].some((tip) => tip.textContent?.includes('.env:34'))).toBe(true);
+    await act(async () => { lines2[0].click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(document.body.textContent).toContain('.env:34');
     // Toggling the chip ungroups back to flat per-occurrence rows.
     const toggle = [...host.querySelectorAll<HTMLButtonElement>('.toolbar-filters .chip')].find((b) => b.textContent === 'Group by rule + file')!;
     expect(toggle.getAttribute('aria-pressed')).toBe('true');

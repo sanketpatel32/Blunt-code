@@ -15,6 +15,7 @@ import type { FindingFilter } from './report/ReportView';
 import { QueryBuilder } from '../components/QueryBuilder';
 import { filterToQueryGroup, type QueryGroup } from '../lib/queryBuilder';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../components/ui/sheet';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { PageHeader } from '../components/PageHeader';
 import { ListFooter } from '../components/ListFooter';
 import { DataTableShell } from '../components/DataTableShell';
@@ -1039,18 +1040,30 @@ export function SearchPage({ go }: { go: (route: Route) => void }) {
                           <tr className="search-occurrence-row rtable-sub">
                             <td colSpan={visibleColCount}>
                               <span className="search-occurrence-line">
-                                {lines.map((finding) => (
-                                  <button
-                                    key={`${finding.scan_id}:${finding.id}`}
-                                    type="button"
-                                    className="search-occurrence"
-                                    aria-label={findingActionLabel(finding)}
-                                    title={stripMessagePrefix(finding)}
-                                    onClick={(event) => { event.stopPropagation(); setSelectedFinding(finding); }}
-                                  >
-                                    {finding.start_line ? `Line ${finding.start_line}` : findingLocationParts(finding).file}
-                                  </button>
-                                ))}
+                                <TooltipProvider delayDuration={200}>
+                                  {lines.map((finding) => (
+                                    <Tooltip key={`${finding.scan_id}:${finding.id}`}>
+                                      <TooltipTrigger asChild>
+                                        <button
+                                          type="button"
+                                          className="search-occurrence"
+                                          aria-label={findingActionLabel(finding)}
+                                          onClick={(event) => { event.stopPropagation(); setSelectedFinding(finding); }}
+                                        >
+                                          {finding.start_line ? `Line ${finding.start_line}` : findingLocationParts(finding).file}
+                                        </button>
+                                      </TooltipTrigger>
+                                      {/* The pill stays short ("Line 34"), so keyboard
+                                          and touch users need a deliberate route to the
+                                          complete location. Focus/hover reveal it here;
+                                          activating the pill opens quick look, where the
+                                          same location is part of the dialog text. */}
+                                      <TooltipContent side="top" collisionPadding={8} className="max-w-[min(32rem,calc(100vw-2rem))] whitespace-normal break-all leading-snug">
+                                        {findingLocation(finding)}
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  ))}
+                                </TooltipProvider>
                               </span>
                             </td>
                           </tr>

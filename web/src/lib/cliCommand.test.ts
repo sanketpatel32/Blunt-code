@@ -56,6 +56,11 @@ describe('validateCliCommandValue', () => {
     expect(validateCliCommandValue('C:\\', 'Target path')).toMatch(/cannot end in a backslash/);
   });
 
+  it('rejects UNC-style consecutive backslashes because portable quoting cannot preserve them', () => {
+    expect(validateCliCommandValue('\\\\server\\share', 'Target path')).toMatch(/consecutive backslashes/);
+    expect(validateCliCommandValue('C:\\\\?\\repo', 'Output file')).toMatch(/consecutive backslashes/);
+  });
+
   it('accepts quoted punctuation and ordinary paths', () => {
     expect(validateCliCommandValue("src; DROP TABLE scans; --", 'Target path')).toBeNull();
     expect(validateCliCommandValue('C:\\Users\\Devin Wilson\\project', 'Target path')).toBeNull();

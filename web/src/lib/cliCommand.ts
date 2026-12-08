@@ -19,8 +19,12 @@ export function validateCliCommandValue(value: string, label: string, { required
   if (UNSAFE_COMMAND_CHARS.test(trimmed)) {
     return `${label} cannot contain quotes, backticks, $, !, %, or line breaks; those characters are not portable across supported shells.`;
   }
-  if (trimmed.charAt(trimmed.length - 1) === String.fromCharCode(92)) {
+  const backslash = String.fromCharCode(92);
+  if (trimmed.charAt(trimmed.length - 1) === backslash) {
     return `${label} cannot end in a backslash; use a forward slash (for example, C:/) so the quoted command means the same path in bash.`;
+  }
+  if (trimmed.includes(backslash + backslash)) {
+    return `${label} cannot contain consecutive backslashes; there is no quoting form that preserves them in cmd, PowerShell, and bash.`;
   }
   return null;
 }
