@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { FileCode, FileJson, FileText, FileBraces, Braces, Palette, Database, Container, Settings2, ScrollText, Code2, FileSpreadsheet, Search, Plus, X, RotateCcw, Save, FolderCog } from 'lucide-react';
 import { api } from '../api';
 import type { PathOverride, TreeNode } from '../types';
@@ -273,16 +273,32 @@ function visibleLevelNodes(nodes: TreeNode[], state: TreeVisibility): TreeNode[]
   return out;
 }
 
-interface VisibleTreeNode { node: TreeNode; parentPath?: string; depth: number }
+interface VisibleTreeNode {
+  node: TreeNode;
+  parentPath?: string;
+  depth: number;
+  /** Index in depth-first visible order; this is also the vertical row slot. */
+  index: number;
+  parentIndex?: number;
+  /** Zero-based position among the visible siblings at this level. */
+  siblingIndex: number;
+  siblingCount: number;
+  /** Exclusive flattened index where this row's visible descendant span ends. */
+  subtreeEnd: number;
+}
 
 /** Depth-first order exactly as rendered; arrow keys move through this list. */
 function flattenVisibleTree(nodes: TreeNode[], state: TreeVisibility): VisibleTreeNode[] {
   const out: VisibleTreeNode[] = [];
-  const walk = (level: TreeNode[], parentPath: string | undefined, depth: number) => {
-    for (const node of visibleLevelNodes(level, state)) {
-      out.push({ node, parentPath, depth });
-      if (isTreeNodeOpen(node, state)) walk(state.children[node.path] ?? [], node.path, depth + 1);
-    }
+  const walk = (level: TreeNode[], parentPath: string | undefined, depth: number, parentIndex?: number) => {
+    const visible = visibleLevelNodes(level, state);
+    visible.forEach((node, siblingIndex) => {
+      const index = out.length;
+      const row: VisibleTreeNode = { node, parentPath, depth, index, parentIndex, siblingIndex, siblingCount: visible.length, subtreeEnd: index + 1 };
+      out.push(row);
+      if (isTreeNodeOpen(node, state)) walk(state.children[node.path] ?? [], node.path, depth + 1, index);
+      row.subtreeEnd = out.length;
+    });
   };
   walk(nodes, undefined, 1);
   return out;
@@ -290,6 +306,71 @@ function flattenVisibleTree(nodes: TreeNode[], state: TreeVisibility): VisibleTr
 
 function treeItemId(path: string) {
   return `tree-item-${encodeURIComponent(path)}`;
+}
+
+const TREE_ROW_HEIGHT_PX = 32;
+const TREE_OVERSCAN_ROWS = 8;
+
+function focusTreeItem(path: string): boolean {
+  const item = document.getElementById(treeItemId(path));
+  if (!item) return false;
+  item.focus();
+  item.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  return true;
+}
+
+/** Windowed slice of the flattened tree. The page itself is the scrollport:
+ *  rows are absolutely positioned in reserved height, so the long-standing
+ *  "no inner scrollbar" files layout stays intact while only the rows near
+ *  the viewport (plus the focused row and its ancestors) enter the DOM. */
+function useTreeWindow(rowCount: number, treeRef: { current: HTMLUListElement | null }) {
+  const viewportRows = useCallback(() => Math.ceil((window.innerHeight || 768) / TREE_ROW_HEIGHT_PX) + TREE_OVERSCAN_ROWS, []);
+  const [range, setRange] = useState(() => ({ start: 0, end: Math.min(rowCount, viewportRows()) }));
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      setRange((current) => {
+        if (!rowCount) return current.start === 0 && current.end === 0 ? current : { start: 0, end: 0 };
+        const totalHeight = rowCount * TREE_ROW_HEIGHT_PX;
+        const rect = treeRef.current?.getBoundingClientRect();
+        const treeTop = (rect?.top ?? 0) + window.scrollY;
+        const viewTop = window.scrollY;
+        const viewBottom = viewTop + (window.innerHeight || 768);
+        const visibleFrom = Math.max(viewTop, treeTop);
+        const visibleTo = Math.min(viewBottom, treeTop + totalHeight);
+        let start: number;
+        let end: number;
+        if (visibleFrom < visibleTo) {
+          start = Math.floor((visibleFrom - treeTop) / TREE_ROW_HEIGHT_PX) - TREE_OVERSCAN_ROWS;
+          end = Math.ceil((visibleTo - treeTop) / TREE_ROW_HEIGHT_PX) + TREE_OVERSCAN_ROWS;
+        } else if (viewBottom <= treeTop) {
+          // The tree is below the fold: keep its first viewport ready for Tab.
+          start = 0;
+          end = viewportRows();
+        } else {
+          // The tree is above the viewport; keep its tail warm for the reverse scroll.
+          end = rowCount;
+          start = rowCount - viewportRows();
+        }
+        start = Math.max(0, Math.min(start, rowCount - 1));
+        end = Math.max(start + 1, Math.min(end, rowCount));
+        return current.start === start && current.end === end ? current : { start, end };
+      });
+    };
+    const schedule = () => {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [rowCount, treeRef, viewportRows]);
+  return range;
 }
 
 function FileTree({ nodes, query, lang, workspaceId, overrides, onOverrides, collapseSignal = 0, onLoadedMeta, hasScans = false }: { nodes: TreeNode[]; query: string; lang?: string; workspaceId: string; overrides: PathOverride[]; onOverrides: (items: PathOverride[]) => void; collapseSignal?: number; onLoadedMeta?: (meta: { paths: number; langs: Record<string, number> }) => void; hasScans?: boolean }) {
@@ -342,15 +423,53 @@ function FileTree({ nodes, query, lang, workspaceId, overrides, onOverrides, col
     if (langFilter) return nodes.some((node) => languageVisible(node, langFilter, children));
     return nodes.length > 0;
   }, [needle, nodes, matches, ancestors, langFilter, children]);
-  const visibility: TreeVisibility = { children, expanded, needle, langFilter, matches, ancestors };
-  const visibleRows = useMemo(() => flattenVisibleTree(nodes, visibility), [nodes, children, expanded, needle, langFilter, matches, ancestors]);
+  const visibility = useMemo<TreeVisibility>(() => ({ children, expanded, needle, langFilter, matches, ancestors }), [children, expanded, needle, langFilter, matches, ancestors]);
+  const visibleRows = useMemo(() => flattenVisibleTree(nodes, visibility), [nodes, visibility]);
   // Roving tabindex: exactly one rendered treeitem is a Tab stop. If the active
   // row disappears behind a filter/collapse, the first visible row takes over.
-  const activePath = visibleRows.some((row) => row.node.path === focusedPath) ? focusedPath : (visibleRows[0]?.node.path ?? '');
+  const treeRef = useRef<HTMLUListElement | null>(null);
+  const focusedIndex = visibleRows.findIndex((row) => row.node.path === focusedPath);
+  const activeIndex = visibleRows.length ? (focusedIndex >= 0 ? focusedIndex : 0) : -1;
+  const activePath = activeIndex >= 0 ? visibleRows[activeIndex]!.node.path : '';
+  const pendingFocusPath = useRef('');
   const activate = useCallback((path: string) => {
     setFocusedPath(path);
-    document.getElementById(treeItemId(path))?.focus();
+    pendingFocusPath.current = focusTreeItem(path) ? '' : path;
   }, []);
+  // Keyboard movement can target a row outside the current window. That row is
+  // pinned into the next render below, then this layout effect completes the
+  // focus/scroll handoff once it exists.
+  useLayoutEffect(() => {
+    if (pendingFocusPath.current && focusTreeItem(pendingFocusPath.current)) pendingFocusPath.current = '';
+  });
+  const windowRange = useTreeWindow(visibleRows.length, treeRef);
+  const renderedRowIndexes = useMemo(() => {
+    if (!visibleRows.length) return [];
+    const start = Math.max(0, Math.min(windowRange.start, visibleRows.length - 1));
+    const end = Math.max(start + 1, Math.min(windowRange.end, visibleRows.length));
+    const base = new Set<number>();
+    for (let index = start; index < end; index += 1) base.add(index);
+    if (activeIndex >= 0) base.add(activeIndex);
+    const rendered = new Set<number>();
+    const addWithAncestors = (rowIndex: number) => {
+      let current: number | undefined = rowIndex;
+      while (current !== undefined && !rendered.has(current)) {
+        rendered.add(current);
+        current = visibleRows[current]?.parentIndex;
+      }
+    };
+    for (const rowIndex of base) addWithAncestors(rowIndex);
+    return [...rendered].sort((a, b) => a - b);
+  }, [activeIndex, visibleRows, windowRange]);
+  const renderRowsByParent = useMemo(() => {
+    const map = new Map<number | undefined, number[]>();
+    for (const rowIndex of renderedRowIndexes) {
+      const siblings = map.get(visibleRows[rowIndex]?.parentIndex) ?? [];
+      siblings.push(rowIndex);
+      map.set(visibleRows[rowIndex]?.parentIndex, siblings);
+    }
+    return map;
+  }, [renderedRowIndexes, visibleRows]);
   const keyDown = (event: ReactKeyboardEvent, node: TreeNode, parentPath?: string) => {
     const keys = ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End', 'Enter', ' '];
     if (!keys.includes(event.key)) return;
@@ -454,30 +573,36 @@ function FileTree({ nodes, query, lang, workspaceId, overrides, onOverrides, col
     {/* Empty-state copy must match why it's empty: "no matching paths" only
         applies when a search or language filter is actually on — otherwise it
         tells the user to undo something they never did. */}
-    {anyVisible ? <TreeLevel nodes={nodes} state={state} root /> : (needle || langFilter) ? <Empty title="No matching paths" icon={<MagnifierIcon />}>Try a shorter search or clear the language filter.</Empty> : <Empty title="No files discovered yet" icon={<MagnifierIcon />}>{hasScans ? 'The last scan selected no files — check the workspace path and exclusion rules.' : 'Run a scan to populate the file tree.'}</Empty>}
+    {anyVisible ? <TreeLevel rows={visibleRows} childrenByParent={renderRowsByParent} state={state} root listRef={treeRef} totalHeight={visibleRows.length * TREE_ROW_HEIGHT_PX} /> : (needle || langFilter) ? <Empty title="No matching paths" icon={<MagnifierIcon />}>Try a shorter search or clear the language filter.</Empty> : <Empty title="No files discovered yet" icon={<MagnifierIcon />}>{hasScans ? 'The last scan selected no files — check the workspace path and exclusion rules.' : 'Run a scan to populate the file tree.'}</Empty>}
   </>;
 }
 
-function TreeLevel({ nodes, state, root = false, parentPath, depth = 1 }: { nodes: TreeNode[]; state: TreeState; root?: boolean; parentPath?: string; depth?: number }) {
-  const visible = visibleLevelNodes(nodes, state);
-  return <ul className={root ? 'file-tree' : 'file-tree tree-children'} role={root ? 'tree' : 'group'} aria-label={root ? 'Workspace file tree' : undefined}>{visible.map((node) => {
+function TreeLevel({ rows, childrenByParent, state, root = false, parentIndex, listRef, totalHeight = 0 }: { rows: VisibleTreeNode[]; childrenByParent: Map<number | undefined, number[]>; state: TreeState; root?: boolean; parentIndex?: number; listRef?: { current: HTMLUListElement | null }; totalHeight?: number }) {
+  const rowIndexes = childrenByParent.get(parentIndex) ?? [];
+  return <ul ref={root ? listRef : undefined} style={{ height: totalHeight }} className={root ? 'file-tree' : 'tree-children'} role={root ? 'tree' : 'group'} aria-label={root ? 'Workspace file tree' : undefined}>{rowIndexes.map((rowIndex) => {
+    const row = rows[rowIndex]!;
+    const node = row.node;
     const open = isTreeNodeOpen(node, state);
     const nodeLang = node.type === 'file' ? resolveLanguage(node) : '';
     const included = nodeIncluded(node, state.overrides);
     const partial = isPartial(node, state);
+    const childIndexes = childrenByParent.get(row.index) ?? [];
     return <li
       key={node.path}
       id={treeItemId(node.path)}
-      className="tree-item"
+      className={row.siblingIndex === row.siblingCount - 1 ? 'tree-item tree-item-last' : 'tree-item'}
+      style={{ top: (row.index - (row.parentIndex ?? 0)) * TREE_ROW_HEIGHT_PX }}
       role="treeitem"
       aria-label={node.name}
       aria-checked={partial ? 'mixed' : included}
       aria-expanded={node.type === 'directory' ? open : undefined}
-      aria-level={depth}
+      aria-level={row.depth}
+      aria-posinset={row.siblingIndex + 1}
+      aria-setsize={row.siblingCount}
       tabIndex={state.activePath === node.path ? 0 : -1}
       onClick={(event) => { event.stopPropagation(); state.activate(node.path); }}
-      onKeyDown={(event) => state.keyDown(event, node, parentPath)}
-    ><div className="tree-row"><button type="button" tabIndex={-1} className="tree-toggle" aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`} aria-expanded={node.type === 'directory' ? open : undefined} disabled={node.type !== 'directory'} onClick={() => state.toggle(node)}>{state.loading.has(node.path) ? <span className="spinner" aria-hidden="true" /> : node.type === 'directory' ? (open ? '−' : '+') : '·'}</button><input type="checkbox" tabIndex={-1} checked={included} ref={(input) => { if (input) input.indeterminate = partial; }} onChange={() => toggleNode(node, state.overrides, state.onOverrides)} aria-label={`Include ${node.path}`} /><span className="flex items-center gap-1.5 min-w-0"><span aria-hidden="true">{nodeLang ? languageIcon(nodeLang) : null}</span><span className="tree-name"><HighlightedName name={node.name} needle={state.needle} />{nodeLang && <small className="tree-lang-badge">{LANG_LABELS[nodeLang] ?? nodeLang}</small>}</span>{state.needle && !node.name.toLowerCase().includes(state.needle) && <PathMatchHint path={node.path} needle={state.needle} />}</span>{node.excluded_reason && <small className="tree-excluded">Excluded: {excludedLabel(node.excluded_reason)}</small>}{state.failed.has(node.path) && <span className="tree-load-error">Could not load<button type="button" tabIndex={-1} className="text-button" onClick={() => state.retry(node)}>Retry</button></span>}</div>{open && <TreeLevel nodes={state.children[node.path] ?? []} state={state} parentPath={node.path} depth={depth + 1} />}</li>;
+      onKeyDown={(event) => state.keyDown(event, node, row.parentPath)}
+    ><div className="tree-row"><button type="button" tabIndex={-1} className="tree-toggle" aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`} aria-expanded={node.type === 'directory' ? open : undefined} disabled={node.type !== 'directory'} onClick={() => state.toggle(node)}>{state.loading.has(node.path) ? <span className="spinner" aria-hidden="true" /> : node.type === 'directory' ? (open ? '−' : '+') : '·'}</button><input type="checkbox" tabIndex={-1} checked={included} ref={(input) => { if (input) input.indeterminate = partial; }} onChange={() => toggleNode(node, state.overrides, state.onOverrides)} aria-label={`Include ${node.path}`} /><span className="flex items-center gap-1.5 min-w-0"><span aria-hidden="true">{nodeLang ? languageIcon(nodeLang) : null}</span><span className="tree-name" title={node.name}><span className="tree-name-text"><HighlightedName name={node.name} needle={state.needle} /></span>{nodeLang && <small className="tree-lang-badge">{LANG_LABELS[nodeLang] ?? nodeLang}</small>}</span>{state.needle && !node.name.toLowerCase().includes(state.needle) && <PathMatchHint path={node.path} needle={state.needle} />}</span>{node.excluded_reason && <small className="tree-excluded">Excluded: {excludedLabel(node.excluded_reason)}</small>}{state.failed.has(node.path) && <span className="tree-load-error">Could not load<button type="button" tabIndex={-1} className="text-button" onClick={() => state.retry(node)}>Retry</button></span>}</div>{childIndexes.length > 0 && <TreeLevel rows={rows} childrenByParent={childrenByParent} state={state} parentIndex={row.index} totalHeight={(row.subtreeEnd - row.index - 1) * TREE_ROW_HEIGHT_PX} />}</li>;
   })}</ul>;
 }
 
@@ -577,7 +702,7 @@ function rulePatternError(pattern: string): string | undefined {
   if (!value) return 'Enter a path pattern or remove this row.';
   if (value.length > 512) return 'Patterns are limited to 512 characters.';
   if (/^[a-zA-Z]:/.test(value)) return 'Use a workspace-relative pattern, not a drive path.';
-  if (value.split(/[\/]+/).some((part) => part === '..')) return 'Patterns cannot contain directory traversal (..).';
+  if (value.split(/[/]+/).some((part) => part === '..')) return 'Patterns cannot contain directory traversal (..).';
   for (let i = 0; i < value.length; i += 1) {
     if (value[i].charCodeAt(0) === 92) { i += 1; continue; }
     if (value[i] !== '[') continue;

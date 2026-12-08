@@ -69,12 +69,22 @@ async function flush() {
   for (let i = 0; i < 6; i += 1) await Promise.resolve();
 }
 
-beforeEach(() => { childResponses.clear(); vi.useFakeTimers(); });
+let scrollIntoViewMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  childResponses.clear();
+  vi.useFakeTimers();
+  scrollIntoViewMock = vi.fn();
+  // jsdom has no scrollIntoView; the tree uses it when keyboard focus crosses
+  // the virtualized window boundary. The mock makes that handoff observable.
+  Object.defineProperty(window.Element.prototype, 'scrollIntoView', { configurable: true, writable: true, value: scrollIntoViewMock });
+});
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
   document.body.replaceChildren();
   window.history.replaceState(null, '', '/'); // language-filter tests push ?lang= URLs around
+  Reflect.deleteProperty(window.Element.prototype, 'scrollIntoView');
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -126,7 +136,7 @@ describe('FilesPage tree search', () => {
     const marks = [...host.querySelectorAll('.tree-name mark')];
     expect(marks).toHaveLength(1);
     expect(marks[0]!.textContent).toBe('ain');
-    expect(marks[0]!.parentElement?.textContent).toBe('main.pyPython'); // name plus its resolved language badge
+    expect(marks[0]!.closest('.tree-name')?.textContent).toBe('main.pyPython'); // name plus its resolved language badge
   });
 
   it('echoes the path tail around a hit that lives outside the row name', async () => {
@@ -423,6 +433,67 @@ describe('FilesPage treeview accessibility', () => {
     await act(async () => { item(host, 'src').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })); });
     expect(item(host, 'src').getAttribute('aria-expanded')).toBe('false');
     expect(host.querySelectorAll('[role="group"]')).toHaveLength(0);
+  });
+
+  it('windows large expanded trees while preserving level, position, and group semantics', async () => {
+    enqueueChild('src', { items: Array.from({ length: 150 }, (_, i) => ({ path: `src/file-${String(i).padStart(4, '0')}.py`, name: `file-${String(i).padStart(4, '0')}.py`, type: 'file', included: true })) });
+    const host = await render();
+    await act(async () => { toggle(host, 'Expand src')!.click(); await flush(); });
+    expect(host.textContent).toContain('152 paths loaded'); // src + docs + 150 fetched files
+    const rendered = [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    expect(rendered.length).toBeGreaterThan(10);
+    expect(rendered.length).toBeLessThan(60); // bounded window, not all 151 visible rows
+
+    const src = item(host, 'src');
+    expect(src.getAttribute('aria-posinset')).toBe('1');
+    expect(src.getAttribute('aria-setsize')).toBe('2');
+    const firstFile = item(host, 'file-0000.py');
+    expect(firstFile.getAttribute('aria-level')).toBe('2');
+    expect(firstFile.getAttribute('aria-posinset')).toBe('1');
+    expect(firstFile.getAttribute('aria-setsize')).toBe('150');
+    expect(firstFile.closest('ul[role="group"]')).not.toBeNull();
+    expect(src.contains(firstFile)).toBe(true); // group hierarchy survives windowing
+  });
+
+  it('moves arrow-key focus across the rendered window boundary', async () => {
+    enqueueChild('src', { items: Array.from({ length: 120 }, (_, i) => ({ path: `src/file-${String(i).padStart(4, '0')}.py`, name: `file-${String(i).padStart(4, '0')}.py`, type: 'file', included: true })) });
+    const host = await render();
+    await act(async () => { toggle(host, 'Expand src')!.click(); await flush(); });
+    const rendered = [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    expect(rendered.length).toBeLessThan(60);
+    const last = rendered.at(-1)!;
+    const match = /^file-(\d{4})\.py$/.exec(last.getAttribute('aria-label') ?? '');
+    expect(match).not.toBeNull();
+    const nextName = `file-${String(Number(match![1]) + 1).padStart(4, '0')}.py`;
+    expect(host.querySelector(`[aria-label="${nextName}"]`)).toBeNull(); // outside the initial window
+
+    scrollIntoViewMock.mockClear();
+    await act(async () => { last.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
+    const next = item(host, nextName);
+    expect(document.activeElement).toBe(next);
+    expect(next.tabIndex).toBe(0);
+    expect(last.tabIndex).toBe(-1);
+    expect(scrollIntoViewMock).toHaveBeenCalled();
+    expect(host.querySelectorAll('[role="treeitem"]')).toHaveLength(rendered.length + 1); // one pinned row, not another full page
+
+    await act(async () => { next.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })); });
+    const end = item(host, 'docs'); // docs is the last depth-first row, after src's files
+    expect(document.activeElement).toBe(end);
+    expect(end.tabIndex).toBe(0);
+    await act(async () => { end.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(item(host, 'src'));
+  });
+
+  it('keeps a large search result set bounded to the rendered window', async () => {
+    enqueueChild('src', { items: Array.from({ length: 150 }, (_, i) => ({ path: `src/file-${String(i).padStart(4, '0')}.py`, name: `file-${String(i).padStart(4, '0')}.py`, type: 'file', included: true })) });
+    const host = await render();
+    await act(async () => { toggle(host, 'Expand src')!.click(); await flush(); });
+    const search = host.querySelector<HTMLInputElement>('[placeholder="src or package.json"]')!;
+    await type(search, 'file-');
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(host.textContent).toContain('150 matching paths');
+    expect(item(host, 'file-0000.py')).toBeInstanceOf(HTMLElement);
+    expect(host.querySelectorAll('[role="treeitem"]').length).toBeLessThan(60);
   });
 
   it('activates inclusion from the focused treeitem without tabbing through every checkbox', async () => {
