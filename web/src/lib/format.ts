@@ -54,6 +54,26 @@ export function relativeTime(value?: string | null, now = Date.now()): string {
   return shortDate.format(time);
 }
 
+/** Compact counterpart for a stat tile, where the long words used in prose
+ *  force a narrow value onto three lines. The tile keeps the precise date in
+ *  its title; this string is only the glanceable summary. */
+export function compactRelativeTime(value?: string | null, now = Date.now()): string {
+  if (!value) return 'Not analyzed yet';
+  const time = new Date(value).getTime();
+  if (Number.isNaN(time)) return 'Not analyzed yet';
+  const ago = now - time;
+  if (ago < 0) return shortDate.format(time);
+  if (ago < JUST_NOW_WINDOW_MS) return 'now';
+  const minutes = Math.floor(ago / MINUTE_MS);
+  if (minutes < 1) return '1m ago';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(ago / HOUR_MS);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(ago / DAY_MS);
+  if (days < 7) return `${days}d ago`;
+  return shortDate.format(time);
+}
+
 export function compactDuration(ms?: number): string {
   // `ms == null` also covers nulls from the API, which mean "unknown", not zero.
   if (ms == null || Number.isNaN(ms)) return '—';

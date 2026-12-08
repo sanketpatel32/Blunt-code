@@ -172,7 +172,8 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
     { label: 'View last report', icon: <FileText className="h-4 w-4" />, disabled: !latest, onSelect: () => { if (latest) go({ page: 'scan', id: latest.id }); } },
     ...(latest ? [{ label: 'Export Markdown', icon: <FileDown className="h-4 w-4" />, onSelect: () => { void openSigned(api.markdownUrl(latest.id)); } }] : []),
     { label: 'Workspace settings', icon: <Settings2 className="h-4 w-4" />, onSelect: openSettings },
-    { label: 'Prune scan history…', icon: <Eraser className="h-4 w-4" />, onSelect: () => setPruneOpen(true) },
+    // No ellipsis: this opens the inline editor below, not a separate dialog.
+    { label: 'Prune scan history', icon: <Eraser className="h-4 w-4" />, onSelect: () => setPruneOpen(true) },
     { label: 'Remove workspace', icon: <Trash2 className="h-4 w-4" />, tone: 'danger', onSelect: () => setDeleteOpen(true) },
   ];
   return <div className="page workspace-page">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SEVERITY_LABELS, analyzerName, compactDuration, date, elapsed, findingFixSuggestion, formatBytes, friendlyFindingTitle, humanizeAnalyzerError, relativeTime, ruleDocsUrl, scanStateDisplay, shortFindingLocation, shortPath } from './format';
+import { SEVERITY_LABELS, analyzerName, compactDuration, compactRelativeTime, date, elapsed, findingFixSuggestion, formatBytes, friendlyFindingTitle, humanizeAnalyzerError, relativeTime, ruleDocsUrl, scanStateDisplay, shortFindingLocation, shortPath } from './format';
 
 const NOW = new Date('2026-08-22T12:00:00Z').getTime();
 
@@ -51,6 +51,21 @@ describe('relativeTime', () => {
   it('falls back to an absolute short date for future clock skew', () => {
     const future = NOW + 5 * 60_000;
     expect(relativeTime(new Date(future).toISOString(), NOW)).toBe(mediumDate(future));
+  });
+});
+
+describe('compactRelativeTime', () => {
+  it('uses one unbroken token for minute, hour, and day summaries', () => {
+    expect(compactRelativeTime(ago(21 * 60_000), NOW)).toBe('21m ago');
+    expect(compactRelativeTime(ago(7 * 3_600_000), NOW)).toBe('7h ago');
+    expect(compactRelativeTime(ago(2 * 86_400_000), NOW)).toBe('2d ago');
+    expect(compactRelativeTime(ago(0), NOW)).toBe('now');
+  });
+
+  it('keeps absolute and missing fallbacks aligned with relativeTime', () => {
+    const weekAgo = NOW - 7 * 86_400_000;
+    expect(compactRelativeTime(ago(7 * 86_400_000), NOW)).toBe(mediumDate(weekAgo));
+    expect(compactRelativeTime(null, NOW)).toBe('Not analyzed yet');
   });
 });
 

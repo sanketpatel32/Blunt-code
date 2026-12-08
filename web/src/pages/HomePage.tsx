@@ -4,7 +4,7 @@ import type { RecentScanItem, Scan, Severity, Workspace } from '../types';
 import type { Route } from '../lib/router';
 import type { Notice } from '../lib/notice';
 import { message } from '../lib/notice';
-import { count, date, languageNames, relativeTime, scanStateDisplay } from '../lib/format';
+import { compactRelativeTime, count, date, languageNames, preciseDate, relativeTime, scanStateDisplay } from '../lib/format';
 import { useLoad } from '../hooks/useLoad';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { Empty, ErrorPanel, PrivacyNotice } from '../components/ui';
@@ -523,7 +523,7 @@ export function HomePage({ go, onAdd, notify }: { go: (r: Route) => void; onAdd:
               title={verdict ? `${verdict.scanned} of ${statsWorkspaceTotal} workspaces have a completed scan` : 'Overview unavailable'}
               extra={verdict && verdict.scanned > 0 ? <Ring value={verdict.scanned} max={statsWorkspaceTotal} size={36} stroke={4} label={`${verdict.scanned} of ${statsWorkspaceTotal} workspaces scanned`}><span /></Ring> : undefined}
             />
-            <StatTile icon={Clock3} value={verdict?.lastFinished ? relativeTime(verdict.lastFinished) : '—'} label="Last scan" />
+            <StatTile icon={Clock3} value={verdict?.lastFinished ? compactRelativeTime(verdict.lastFinished) : '—'} label="Last scan" title={verdict?.lastFinished ? preciseDate(verdict.lastFinished) : undefined} />
             <StatTile
               icon={Wrench}
               value={tools.error || tools.loading ? '—' : `${readyTools}/${totalTools}`}
