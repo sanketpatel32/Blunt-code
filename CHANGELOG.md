@@ -21,6 +21,17 @@ records differ for older versions:
 
 ## [Unreleased]
 
+## [0.53.1] - 2026-12-08
+
+### Changed
+- **Scan report re-architected for scale** — the report now loads a compact summary (aggregates, facets, counts) up front and pages finding rows sparsely into a virtualized table instead of downloading every finding twice (#206). On an 8,000-finding scan: initial report payload drops from 3.18 MB to ~1.3 KB summary plus ~40 KB first page, initial route transfer from 4.88 MB to ~44 KB, rendered DOM from tens of thousands of nodes to under a thousand, and search input-to-result from ~640 ms to ~270 ms — regardless of finding count.
+- **File tree windowing** — large workspace trees render a windowed slice with full WAI-ARIA treeview semantics preserved across window boundaries: 1,171 rendered rows collapse to ~22, tree DOM nodes drop 97.8%, expand+paint roughly 6× faster (#205).
+- **Compressed immutable static assets** — the embedded UI ships gzip-encoded with correct content negotiation and year-long immutable caching for hashed assets: initial shell transfer down ~73.5% (#202).
+
+### Fixed
+- **Accessibility shell** — route changes move focus to the destination view, the scan-report source pane receives focus on open and returns it to the originating row on close, interactive table rows are honest links/buttons instead of pseudo-interactive rows, charts no longer trap keyboard focus, and placeholder contrast meets WCAG 2.2 AA (#204).
+- **Adversarial-audit follow-ups** — the pentest form sends the trimmed URL it validated, consecutive-backslash paths are refused rather than emitting corrupt shell commands, mobile home tiles keep compact visual summaries, and full occurrence paths are reachable via keyboard tooltips (#203).
+
 ## [0.53.0] - 2026-12-07
 
 ### Added
