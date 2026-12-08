@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"embed"
 	"encoding/json"
@@ -10,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -17,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -351,6 +355,104 @@ const (
 	shellCacheControl = "no-cache"
 )
 
+type gzippedStaticFile struct {
+	body        []byte
+	contentType string
+}
+
+// gzipStaticFiles compresses the embedded text assets once when the UI server
+// is constructed. The uncompressed bytes remain the fallback identity
+// representation; the gzip copy is served only to clients that negotiate it.
+func gzipStaticFiles(content fs.FS) map[string]gzippedStaticFile {
+	compressed := make(map[string]gzippedStaticFile)
+	_ = fs.WalkDir(content, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !compressibleStaticFile(name) {
+			return nil
+		}
+		contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+		if contentType == "" {
+			return nil
+		}
+		raw, err := fs.ReadFile(content, name)
+		if err != nil {
+			return nil
+		}
+		var buf bytes.Buffer
+		writer, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		if err != nil {
+			return nil
+		}
+		if _, err := writer.Write(raw); err != nil {
+			_ = writer.Close()
+			return nil
+		}
+		if err := writer.Close(); err != nil {
+			return nil
+		}
+		if buf.Len() < len(raw) {
+			compressed[name] = gzippedStaticFile{body: buf.Bytes(), contentType: contentType}
+		}
+		return nil
+	})
+	return compressed
+}
+
+func compressibleStaticFile(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".html", ".js", ".css", ".svg", ".txt", ".json", ".webmanifest", ".map":
+		return true
+	}
+	return false
+}
+
+// acceptsGzip parses the subset of Accept-Encoding needed here: wildcard or
+// explicit gzip, with q=0 meaning refused. Invalid entries are ignored rather
+// than guessed.
+func acceptsGzip(header string) bool {
+	gzipSeen, gzipAccepted, wildcardAccepted := false, false, false
+	for _, item := range strings.Split(header, ",") {
+		parts := strings.Split(item, ";")
+		coding := strings.ToLower(strings.TrimSpace(parts[0]))
+		if coding == "" {
+			continue
+		}
+		quality := 1.0
+		valid := true
+		for _, parameter := range parts[1:] {
+			key, value, ok := strings.Cut(strings.TrimSpace(parameter), "=")
+			if !ok {
+				if strings.EqualFold(strings.TrimSpace(parameter), "q") {
+					valid = false
+					break
+				}
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(key), "q") {
+				continue
+			}
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil || parsed < 0 || parsed > 1 {
+				valid = false
+				break
+			}
+			quality = parsed
+		}
+		if !valid {
+			continue
+		}
+		switch coding {
+		case "gzip":
+			gzipSeen, gzipAccepted = true, quality > 0
+		case "*":
+			wildcardAccepted = quality > 0
+		}
+	}
+	if gzipSeen {
+		return gzipAccepted
+	}
+	return wildcardAccepted
+}
+
 func staticHandler() http.Handler {
 	content, err := fs.Sub(staticFiles, "static")
 	if err != nil {
@@ -360,6 +462,25 @@ func staticHandler() http.Handler {
 		})
 	}
 	files := http.FileServer(http.FS(content))
+	compressed := gzipStaticFiles(content)
+	serve := func(w http.ResponseWriter, r *http.Request, name string) {
+		gzipped, ok := compressed[name]
+		if ok {
+			w.Header().Add("Vary", "Accept-Encoding")
+			if acceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ",")) {
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Content-Type", gzipped.contentType)
+				// ServeContent deliberately skips Content-Length whenever the
+				// caller set Content-Encoding (to tolerate streaming gzip
+				// wrappers). These bytes are already fully compressed and
+				// seekable, so the length is exact; range responses overwrite it.
+				w.Header().Set("Content-Length", strconv.Itoa(len(gzipped.body)))
+				http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(gzipped.body))
+				return
+			}
+		}
+		files.ServeHTTP(w, r)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// StaticGuard already applied its baseline security headers; replace
 		// the CSP before anything is written (headers stay mutable until the
@@ -367,7 +488,7 @@ func staticHandler() http.Handler {
 		w.Header().Set("Content-Security-Policy", staticCSP)
 		if r.URL.Path == "/" {
 			w.Header().Set("Cache-Control", shellCacheControl)
-			files.ServeHTTP(w, r)
+			serve(w, r, "index.html")
 			return
 		}
 		name := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(r.URL.Path)), "/")
@@ -386,7 +507,7 @@ func staticHandler() http.Handler {
 			clone := r.Clone(r.Context())
 			clone.URL.Path = "/"
 			w.Header().Set("Cache-Control", shellCacheControl)
-			files.ServeHTTP(w, clone)
+			serve(w, clone, "index.html")
 			return
 		}
 		if strings.HasPrefix(name, "assets/") && !info.IsDir() {
@@ -394,7 +515,14 @@ func staticHandler() http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", shellCacheControl)
 		}
-		files.ServeHTTP(w, r)
+		if r.URL.Path == "/index.html" {
+			// FileServer canonicalizes /index.html to /. Keep that redirect;
+			// compressing the body here would turn the canonicalization into
+			// a duplicate second copy of the shell.
+			files.ServeHTTP(w, r)
+			return
+		}
+		serve(w, r, name)
 	})
 }
 

@@ -1,14 +1,20 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"bluntcode/internal/api"
 )
 
 // The embedded web bundle ships a real index.html; every assertion below
@@ -23,6 +29,28 @@ func requireIndexAsset(t *testing.T) {
 	if err != nil || len(data) == 0 {
 		t.Fatalf("embedded index.html missing or empty; run scripts/build.ps1 before testing")
 	}
+}
+
+func requireMainJSAsset(t *testing.T) (string, []byte) {
+	t.Helper()
+	content, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		t.Fatalf("static subtree: %v", err)
+	}
+	html, err := fs.ReadFile(content, "index.html")
+	if err != nil {
+		t.Fatalf("read index.html: %v", err)
+	}
+	match := regexp.MustCompile(`src="/(assets/[^"]+\.js)"`).FindSubmatch(html)
+	if match == nil {
+		t.Fatal("index.html does not reference a main JavaScript bundle")
+	}
+	name := string(match[1])
+	raw, err := fs.ReadFile(content, name)
+	if err != nil || len(raw) == 0 {
+		t.Fatalf("main JavaScript bundle %s missing or empty: %v", name, err)
+	}
+	return name, raw
 }
 
 func TestStaticHandlerServesAppShellAndFallsBackForClientRoutes(t *testing.T) {
@@ -88,7 +116,9 @@ func TestStaticHandlerMissingAssetsReturn404(t *testing.T) {
 
 func TestStaticHandlerCacheHeaders(t *testing.T) {
 	requireIndexAsset(t)
-	handler := staticHandler()
+	// Exercise the production wrapping: StaticGuard seeds API-safe no-store
+	// headers, and the static handler must replace them for cacheable assets.
+	handler := api.StaticGuard(staticHandler())
 	content, err := fs.Sub(staticFiles, "static")
 	if err != nil {
 		t.Fatalf("static subtree: %v", err)
@@ -122,6 +152,7 @@ func TestStaticHandlerCacheHeaders(t *testing.T) {
 	// /index.html canonicalizes to / with a redirect; that redirect must not
 	// be cached either.
 	request = httptest.NewRequest(http.MethodGet, "http://127.0.0.1/index.html", nil)
+	request.Header.Set("Accept-Encoding", "gzip")
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusMovedPermanently {
@@ -129,6 +160,163 @@ func TestStaticHandlerCacheHeaders(t *testing.T) {
 	}
 	if got := response.Header().Get("Cache-Control"); got != "no-cache" {
 		t.Fatalf("/index.html redirect must be no-cache, got Cache-Control %q", got)
+	}
+}
+
+func gunzipBody(t *testing.T, body []byte) []byte {
+	t.Helper()
+	reader, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	decoded, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("gzip decode: %v", err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatalf("gzip close: %v", err)
+	}
+	return decoded
+}
+
+func TestStaticHandlerContentEncodingNegotiation(t *testing.T) {
+	requireIndexAsset(t)
+	name, raw := requireMainJSAsset(t)
+	handler := staticHandler()
+	cases := []struct {
+		acceptEncoding string
+		wantGzip       bool
+	}{
+		{"br, gzip", true},
+		{"GZip", true},
+		{"*", true},
+		{"gzip;q=0.5", true},
+		{"", false},
+		{"br", false},
+		{"x-gzip", false},
+		{"gzip;q=0", false},
+		{"gzip;q", false},
+		{"gzip;q=banana", false},
+		{"gzip;q=0, *;q=1", false},
+	}
+	for _, tc := range cases {
+		request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/"+name, nil)
+		if tc.acceptEncoding != "" {
+			request.Header.Set("Accept-Encoding", tc.acceptEncoding)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("Accept-Encoding %q: status %d", tc.acceptEncoding, response.Code)
+		}
+		if got := response.Header().Get("Vary"); got != "Accept-Encoding" {
+			t.Fatalf("Accept-Encoding %q: Vary = %q, want Accept-Encoding", tc.acceptEncoding, got)
+		}
+		gotGzip := response.Header().Get("Content-Encoding") == "gzip"
+		if gotGzip != tc.wantGzip {
+			t.Fatalf("Accept-Encoding %q: gzip = %v, want %v", tc.acceptEncoding, gotGzip, tc.wantGzip)
+		}
+		if tc.wantGzip {
+			if response.Body.Len() >= len(raw) {
+				t.Fatalf("Accept-Encoding %q: gzip body = %d bytes, raw = %d", tc.acceptEncoding, response.Body.Len(), len(raw))
+			}
+		} else if response.Body.Len() != len(raw) {
+			t.Fatalf("Accept-Encoding %q: identity body = %d bytes, raw = %d", tc.acceptEncoding, response.Body.Len(), len(raw))
+		}
+	}
+
+	// Multiple header lines are one comma-separated header semantically.
+	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/"+name, nil)
+	request.Header.Add("Accept-Encoding", "br")
+	request.Header.Add("Accept-Encoding", "gzip")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if got := response.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("split Accept-Encoding headers: Content-Encoding = %q, want gzip", got)
+	}
+}
+
+func TestStaticHandlerGzipResponseIsOriginalAsset(t *testing.T) {
+	requireIndexAsset(t)
+	name, raw := requireMainJSAsset(t)
+	handler := staticHandler()
+	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/"+name, nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("gzip asset status = %d", response.Code)
+	}
+	if got := response.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", got)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("Cache-Control = %q, want immutable asset policy", got)
+	}
+	if contentType := response.Header().Get("Content-Type"); !strings.Contains(strings.ToLower(contentType), "javascript") {
+		t.Fatalf("Content-Type = %q, want JavaScript", contentType)
+	}
+	length, err := strconv.Atoi(response.Header().Get("Content-Length"))
+	if err != nil || length != response.Body.Len() {
+		t.Fatalf("Content-Length = %q, encoded body = %d bytes", response.Header().Get("Content-Length"), response.Body.Len())
+	}
+	if decoded := gunzipBody(t, response.Body.Bytes()); !bytes.Equal(decoded, raw) {
+		t.Fatalf("gzip body decoded to %d bytes, want original %d bytes", len(decoded), len(raw))
+	}
+}
+
+func TestStaticHandlerGzipRangeRequestsUseEncodedRepresentation(t *testing.T) {
+	requireIndexAsset(t)
+	name, _ := requireMainJSAsset(t)
+	handler := staticHandler()
+	fullRequest := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/"+name, nil)
+	fullRequest.Header.Set("Accept-Encoding", "gzip")
+	full := httptest.NewRecorder()
+	handler.ServeHTTP(full, fullRequest)
+	if full.Code != http.StatusOK || full.Body.Len() < 100 {
+		t.Fatalf("gzip fixture status/body = %d/%d", full.Code, full.Body.Len())
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/"+name, nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	request.Header.Set("Range", "bytes=0-99")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusPartialContent {
+		t.Fatalf("gzip range status = %d, want 206", response.Code)
+	}
+	wantRange := "bytes 0-99/" + strconv.Itoa(full.Body.Len())
+	if got := response.Header().Get("Content-Range"); got != wantRange {
+		t.Fatalf("Content-Range = %q, want %q", got, wantRange)
+	}
+	if got := response.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("gzip range Content-Encoding = %q", got)
+	}
+	if !bytes.Equal(response.Body.Bytes(), full.Body.Bytes()[:100]) {
+		t.Fatal("gzip range body is not the first 100 encoded bytes")
+	}
+}
+
+func TestStaticHandlerCompressesShellAndClientFallback(t *testing.T) {
+	requireIndexAsset(t)
+	handler := staticHandler()
+	for _, path := range []string{"/", "/workspaces", "/scans/foo"} {
+		request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
+		request.Header.Set("Accept-Encoding", "gzip")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s status = %d", path, response.Code)
+		}
+		if got := response.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("%s Content-Encoding = %q, want gzip", path, got)
+		}
+		if got := response.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Fatalf("%s Cache-Control = %q, want no-cache", path, got)
+		}
+		if decoded := gunzipBody(t, response.Body.Bytes()); !strings.Contains(string(decoded), `<div id="root">`) {
+			t.Fatalf("%s gzip body did not decode to the app shell", path)
+		}
 	}
 }
 

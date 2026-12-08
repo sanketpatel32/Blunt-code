@@ -104,15 +104,14 @@ describe('keyboard journey through the core flow', () => {
     expect(window.location.pathname).toBe('/workspaces');
     expect(host.textContent).toContain('Journey');
 
-    // 2) Open the workspace from the focused table row — the row IS the link
-    //    (the one visible per-row control is Scan; Open details lives in the
-    //    row's overflow menu).
-    const wsRow = host.querySelector<HTMLElement>('.table-dense tbody tr[role="link"]');
-    expect(wsRow).toBeInstanceOf(HTMLElement);
+    // 2) Open the workspace from its explicit details link; Scan and the row
+    //    overflow stay separate controls instead of nesting inside a row-link.
+    const wsOpen = host.querySelector<HTMLElement>('.table-dense tbody .ws-name-link');
+    expect(wsOpen).toBeInstanceOf(HTMLElement);
     await act(async () => {
-      wsRow!.focus();
-      expect(document.activeElement).toBe(wsRow);
-      wsRow!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      wsOpen!.focus();
+      expect(document.activeElement).toBe(wsOpen);
+      wsOpen!.click();
     });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(window.location.pathname).toBe('/workspaces/ws-1');
@@ -140,18 +139,20 @@ describe('keyboard journey through the core flow', () => {
     expect(host.querySelector('.scan-hero-reason')?.textContent).toContain('biome failed');
     expect(host.textContent).toContain('2 of 3 analyzers ran');
 
-    // 5) Inspect a finding by keyboard: the row is focusable, Enter docks the source pane.
-    const row = host.querySelector<HTMLTableRowElement>('.findings-table tbody tr')!;
-    expect(row).toBeInstanceOf(HTMLElement);
-    await act(async () => { row.focus(); expect(document.activeElement).toBe(row); key(row, 'ArrowDown'); key(row, 'Enter'); });
+    // 5) Inspect a finding by keyboard: the row's explicit Open control is
+    //    focusable, arrows walk those controls, and activation docks the pane.
+    const openFinding = host.querySelector<HTMLElement>('.findings-table tbody .finding-open')!;
+    expect(openFinding).toBeInstanceOf(HTMLElement);
+    await act(async () => { openFinding.focus(); expect(document.activeElement).toBe(openFinding); key(openFinding, 'ArrowDown'); openFinding.click(); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(host.querySelector('.analysis-split')?.getAttribute('data-pane')).toBe('open');
+    expect(document.activeElement).toBe(host.querySelector('.source-pane'));
     expect(host.textContent).toContain(`${EVAL}(userInput)`);
 
-    // 6) Escape closes the pane and hands focus back to the page, not to a dead node.
-    await act(async () => { key(window, 'Escape'); });
+    // 6) Escape closes the pane and hands focus back to the originating row action.
+    await act(async () => { key(window, 'Escape'); await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(host.querySelector('.analysis-split')?.getAttribute('data-pane')).toBe('closed');
-    expect(host.contains(document.activeElement) || document.activeElement === document.body).toBe(true);
+    expect(document.activeElement).toBe(openFinding);
     expect(document.querySelector('[role="dialog"]')).toBeNull(); // nothing modal left open
 
     // 7) Back out to the workspaces page via browser history; content returns, no trap.

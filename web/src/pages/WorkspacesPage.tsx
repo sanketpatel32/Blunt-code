@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { ApiError, api } from '../api';
 import type { Scan, Workspace } from '../types';
-import type { Route } from '../lib/router';
+import { href, type Route } from '../lib/router';
+import { navigateFromLink } from '../lib/navigation';
 import type { Notice } from '../lib/notice';
 import { message } from '../lib/notice';
 import { count, date, languageColor, languageNames, relativeTime, scanStateDisplay } from '../lib/format';
@@ -351,9 +352,9 @@ function WorkspaceRow({ workspace, go, onScan, onRemove }: { workspace: Workspac
   const score = graded ? riskScore(severityCountsOf(graded)) : null;
   const grade = score == null ? null : riskGrade(score);
   return (
-    <tr tabIndex={0} role="link" className={missing ? 'ws-row-missing' : undefined} aria-label={`Open ${workspace.name || workspace.root_path || 'workspace'}${missing ? ' (folder missing)' : ''}`} onClick={open} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); } }}>
+    <tr className={missing ? 'ws-row-missing' : undefined}>
       <td className="ws-cell-name">
-        <span className="ws-name">{workspace.name || 'Untitled workspace'}</span>
+        <a className="ws-name ws-name-link" href={href({ page: 'workspace', id: workspace.id })} aria-label={`Open ${workspace.name || workspace.root_path || 'workspace'}${missing ? ' (folder missing)' : ''}`} onClick={(event) => navigateFromLink(event, open)}>{workspace.name || 'Untitled workspace'}</a>
         <span className="ws-sub">
           <RootMissingBadge workspace={workspace} className="ws-missing" />
           {workspace.root_path && <span className="ws-path" title={workspace.root_path}>{workspace.root_path}</span>}

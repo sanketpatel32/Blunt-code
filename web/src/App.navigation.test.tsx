@@ -82,6 +82,9 @@ describe('navigation resilience', () => {
     expect(window.location.pathname).toBe('/about');
     expect(document.title).toBe('About · Blunt Code'); // per-page tab title, no ids
     expect(host.textContent).toContain('Local by default');
+    const main = host.querySelector('main#main-content');
+    expect(document.activeElement).toBe(main); // SPA navigation moves keyboard/AT users into the destination
+    expect(main?.getAttribute('aria-label')).toBe('About');
   });
 
   it('lists the open workspace’s own pages in the rail, so there is one nav on screen', async () => {

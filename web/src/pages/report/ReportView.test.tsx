@@ -635,16 +635,20 @@ describe('ReportView split pane', () => {
     });
   });
 
-  it('rows are keyboard-walkable: ArrowDown moves focus, Enter opens the pane', async () => {
+  it('rows expose explicit Open controls: ArrowDown moves focus, activation opens and focuses the pane', async () => {
     await twoFindings(async (host) => {
-      const first = rows(host)[0];
+      const openers = () => [...host.querySelectorAll<HTMLButtonElement>('.findings-table tbody .finding-open')];
+      expect(rows(host)[0].getAttribute('tabindex')).toBeNull();
+      expect(rows(host)[0].getAttribute('role')).toBeNull();
+      const first = openers()[0];
       first.focus();
       await press(first, 'ArrowDown');
-      expect(document.activeElement).toBe(rows(host)[1]);
+      expect(document.activeElement).toBe(openers()[1]);
 
-      await press(rows(host)[1], 'Enter');
+      await act(async () => { openers()[1].click(); });
       expect(host.querySelector('.analysis-split')!.getAttribute('data-pane')).toBe('open');
       expect(rows(host)[1].className).toContain('active');
+      expect(document.activeElement).toBe(host.querySelector('.source-pane'));
     });
   });
 
@@ -976,8 +980,8 @@ describe('ReportView finding cells', () => {
     await withFinding({ ...finding, title: '', message: 'Undefined name' }, async (host) => {
       const summary = host.querySelector('.findings-table tbody tr .finding-summary')!;
       expect(summary.querySelector('strong')!.textContent).toBe('Undefined name');
-      expect(rows(host)[0].getAttribute('aria-label')).toContain('high Undefined name in src/main.py');
-      expect(rows(host)[0].getAttribute('aria-label')).not.toContain('  ');
+      expect(rows(host)[0].querySelector('.finding-open')?.getAttribute('aria-label')).toContain('high Undefined name in src/main.py');
+      expect(rows(host)[0].querySelector('.finding-open')?.getAttribute('aria-label')).not.toContain('  ');
       expect(rows(host)[0].querySelector('button[aria-label="Actions for Undefined name"]')).not.toBeNull();
       expect(summary.querySelector('.finding-message')).toBeNull(); // the fallback is not echoed below itself
 
@@ -1007,9 +1011,9 @@ describe('ReportView finding cells', () => {
     });
   });
 
-  it('a finding row carries exactly one visible control — the overflow menu', async () => {
+  it('a finding row carries explicit open and overflow controls', async () => {
     await withFinding({ ...finding, fingerprint: 'f'.repeat(64) }, async (host) => {
-      expect(rows(host)[0].querySelectorAll('button')).toHaveLength(1); // the RowMenu trigger; no stray action buttons
+      expect(rows(host)[0].querySelectorAll('button')).toHaveLength(2); // the RowMenu trigger; no stray action buttons
       const items = await openRowMenu(host, 0);
       expect(items.map((item) => item.textContent)).toEqual(['Copy details', 'Suppress…']);
     });

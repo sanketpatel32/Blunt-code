@@ -446,6 +446,14 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     pendingSelectIndexRef.current = index;
     findings.ensureIndex(index);
   };
+  const closeSourcePane = () => {
+    const returnIndex = selectedIndex;
+    setSelectedKey(undefined);
+    window.setTimeout(() => {
+      const rowAction = returnIndex >= 0 ? document.querySelector<HTMLElement>(`.findings-table tbody tr[data-index="${returnIndex}"] .finding-open`) : null;
+      (rowAction ?? document.querySelector<HTMLElement>('.findings-table[role="region"]'))?.focus();
+    }, 0);
+  };
   const firstPageError = Object.entries(findings.pageErrors)[0];
   return <section className="report">
     {/* Loop 145 · the raw engine text is still there, on `title`, for anyone
@@ -504,7 +512,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
           {firstPageError ? <span className="load-more-status" role="alert">A row window failed to load. <button type="button" className="text-button" onClick={() => findings.retryPage(Number(firstPageError[0]))}>Retry</button></span> : loadingMore ? <span className="loading-more" role="status"><i className="spinner" aria-hidden="true" />Loading rows…</span> : findings.loadedCount < total ? <span className="load-more-status">Scroll to load more</span> : <span className="load-more-status">End of list</span>}
         </div>}
       </div>
-      {selected && <SourcePane scanId={scanId} scanKind={dataScan.kind} finding={selected} workspaceId={workspaceId} onClose={() => setSelectedKey(undefined)} onPrev={() => { if (selectedIndex > 0) selectRowIndex(selectedIndex - 1); }} onNext={() => { if (selectedIndex >= 0 && selectedIndex < total - 1) selectRowIndex(selectedIndex + 1); }} hasPrev={selectedIndex > 0} hasNext={selectedIndex >= 0 && selectedIndex < total - 1} onSuppress={setSuppressing} onRestore={restoreFinding} workspaceRoot={dataScan.diff_source === 'pr' ? undefined : data.workspace?.root_path} />}
+      {selected && <SourcePane scanId={scanId} scanKind={dataScan.kind} finding={selected} workspaceId={workspaceId} onClose={closeSourcePane} onPrev={() => { if (selectedIndex > 0) selectRowIndex(selectedIndex - 1); }} onNext={() => { if (selectedIndex >= 0 && selectedIndex < total - 1) selectRowIndex(selectedIndex + 1); }} hasPrev={selectedIndex > 0} hasNext={selectedIndex >= 0 && selectedIndex < total - 1} onSuppress={setSuppressing} onRestore={restoreFinding} workspaceRoot={dataScan.diff_source === 'pr' ? undefined : data.workspace?.root_path} />}
     </div>
     <footer className="report-foot">
       <span className="report-foot-count">{total} {total === 1 ? 'finding' : 'findings'}{footCoverage ? ` · ${coverageText(footCoverage)}` : ''}</span>
@@ -667,8 +675,9 @@ function useColWidthsReport() {
  * `totalCount` positions, renders only the viewport window, and asks the parent
  * to fetch the page behind any missing row it is about to display. Row positions
  * therefore stay stable across loaded/unloaded windows while DOM size remains
- * bounded. Rows remain semantic table rows, keyboard-walkable (ArrowUp/Down move
- * focus, Enter/Space select), selectable, and operable through the same RowMenu.
+ * bounded. Rows remain semantic table rows with explicit Open controls:
+ * ArrowUp/ArrowDown move focus between those controls, while Enter/Space activate
+ * them natively. Rows stay mouse-clickable and operable through the same RowMenu.
  */
 function FindingsTable({ rows, totalCount, ensureIndex, dense, sort, onSort, activeKey, onSelect, canSuppress, onSuppress, onBulkSuppress, selectionReset = 0, onRestore, suppressionReasons, notify }: { rows: Record<number, Finding>; totalCount: number; ensureIndex: (index: number) => void; dense: boolean; sort: SortState; onSort: (key: SortKey) => void; activeKey?: string; onSelect: (finding: Finding, index: number) => void; canSuppress: boolean; onSuppress: (finding: Finding) => void; /** Present when the parent supports bulk suppression: receives every selected, suppressible finding at once. */ onBulkSuppress?: (selected: Finding[]) => void; /** Bump to clear the checkbox selection (the parent does this after a bulk action lands). */ selectionReset?: number; onRestore: (finding: Finding) => void; suppressionReasons?: Map<string, string>; notify?: (n: Notice) => void }) {
   // bulk selection (checkbox per row, additive header). Selection applies to
@@ -724,28 +733,22 @@ function FindingsTable({ rows, totalCount, ensureIndex, dense, sort, onSort, act
     for (const virtualRow of virtualRows) ensureIndex(virtualRow.index);
   });
 
-  /** ArrowUp/ArrowDown move focus between row positions. If the target is outside
-   *  the rendered window, scroll it in first and focus it after the virtualizer
-   *  commits its replacement rows. */
+  /** ArrowUp/ArrowDown move focus between the Open controls for row positions.
+   *  If the target is outside the rendered window, scroll it in first and focus
+   *  its control after the virtualizer commits its replacement rows. Enter and
+   *  Space activate the focused button natively. */
   const focusRow = (index: number) => {
     rowVirtualizer.scrollToIndex(index, { align: 'auto' });
-    const current = scrollRef.current?.querySelector<HTMLTableRowElement>(`tbody tr[data-index="${index}"]`);
+    const current = scrollRef.current?.querySelector<HTMLButtonElement>(`tbody tr[data-index="${index}"] .finding-open`);
     if (current) {
       current.focus();
       return;
     }
     window.requestAnimationFrame(() => {
-      scrollRef.current?.querySelector<HTMLTableRowElement>(`tbody tr[data-index="${index}"]`)?.focus();
+      scrollRef.current?.querySelector<HTMLButtonElement>(`tbody tr[data-index="${index}"] .finding-open`)?.focus();
     });
   };
-  const onRowKeyDown = (event: ReactKeyboardEvent<HTMLTableRowElement>, index: number) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      const finding = rows[index];
-      if (!finding) return;
-      event.preventDefault();
-      onSelect(finding, index);
-      return;
-    }
+  const onRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     const next = event.key === 'ArrowDown' ? Math.min(index + 1, totalCount - 1) : Math.max(index - 1, 0);
@@ -807,7 +810,11 @@ function FindingsTable({ rows, totalCount, ensureIndex, dense, sort, onSort, act
         const index = virtualRow.index;
         const finding = rows[index];
         if (!finding) {
-          return <tr key={virtualRow.key} ref={rowVirtualizer.measureElement} data-index={index} className="finding-placeholder" aria-label={`Loading finding ${index + 1}`} tabIndex={0} onKeyDown={(e)=>onRowKeyDown(e, index)}><td colSpan={colCount}><span className="loading-more"><i className="spinner" aria-hidden="true" />Loading finding…</span></td></tr>;
+          return (
+            <tr key={virtualRow.key} ref={rowVirtualizer.measureElement} data-index={index} className="finding-placeholder" aria-label={`Loading finding ${index + 1}`} tabIndex={0}>
+              <td colSpan={colCount}><span className="loading-more"><i className="spinner" aria-hidden="true" />Loading finding…</span></td>
+            </tr>
+          );
         }
         const rowKey = findingKey(finding, index);
         const rowTitle = rowTitleFor(finding);
@@ -816,7 +823,24 @@ function FindingsTable({ rows, totalCount, ensureIndex, dense, sort, onSort, act
         const isSelected = selectedIds.has(rowKey);
         const isActive = activeKey === rowKey;
         const rowMenuItems = [{ label: 'Copy details', onSelect: () => { void copyFinding(finding); } }, ...(canSuppress && finding.fingerprint ? [suppressed ? { label: 'Restore', onSelect: () => onRestore(finding) } : { label: 'Suppress…', onSelect: () => onSuppress(finding) }] : [])];
-        return <tr key={virtualRow.key} ref={rowVirtualizer.measureElement} data-index={index} className={`${severityEdgeClass(finding.severity)}${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}`} aria-label={`${finding.severity} ${rowTitle}${finding.relative_path ? ` in ${finding.relative_path}` : ''} — open in the source pane`} tabIndex={0} onClick={()=>onSelect(finding, index)} onKeyDown={(e)=>onRowKeyDown(e, index)}><td className="sticky left-0 z-[1] bg-[var(--color-surface)] shadow-[var(--shadow-card)]" style={headerStyle('severity')} onClick={(e)=>e.stopPropagation()} onKeyDown={(e)=>e.stopPropagation()}><span className="flex items-center gap-2"><input type="checkbox" role="checkbox" aria-label={'Select row '+rowKey} checked={isSelected} onChange={(e)=>toggleRowSelect(rowKey,e.target.checked)} onClick={(e)=>e.stopPropagation()} /><span className={'severity '+finding.severity}><i className="sev-dot" aria-hidden="true" />{SEVERITY_LABELS[finding.severity] ?? finding.severity}</span></span></td><td className="finding-summary" style={headerStyle('finding')} title={finding.message ?? rowTitle}><strong>{rowTitle}</strong>{rowBody && <span className="finding-message">{rowBody}</span>}</td><td data-label="File" style={headerStyle('path')}><code className="finding-path" title={findingLocation(finding)}>{shortFindingLocation(finding)}</code></td><td data-label="Tool" style={headerStyle('analyzer')}><span className="tag">{analyzerName(finding.analyzer_id)}</span></td><td data-label="Status" style={headerStyle('status')} onClick={(e)=>e.stopPropagation()} onKeyDown={(e)=>e.stopPropagation()}><div className="finding-actions-cell">{finding.status ? <span className={'status-text'+(suppressed ? ' suppressed' : '')}>{finding.status}</span> : '—'}{suppressed && finding.fingerprint && suppressionReasons?.has(finding.fingerprint) && <span className="suppression-reason" title={`Suppressed: ${suppressionReasons.get(finding.fingerprint)}`}>{suppressionReasons.get(finding.fingerprint)}</span>}<span className="finding-row-actions"><RowMenu label={'Actions for '+rowTitle} items={rowMenuItems} /></span></div></td></tr>;
+        return (
+          <tr key={virtualRow.key} ref={rowVirtualizer.measureElement} data-index={index} className={`${severityEdgeClass(finding.severity)}${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}`} onClick={() => onSelect(finding, index)}>
+            <td className="sticky left-0 z-[1] bg-[var(--color-surface)] shadow-[var(--shadow-card)]" style={headerStyle('severity')} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+              <span className="flex items-center gap-2"><input type="checkbox" role="checkbox" aria-label={'Select row '+rowKey} checked={isSelected} onChange={(e) => toggleRowSelect(rowKey, e.target.checked)} onClick={(e) => e.stopPropagation()} /><span className={'severity '+finding.severity}><i className="sev-dot" aria-hidden="true" />{SEVERITY_LABELS[finding.severity] ?? finding.severity}</span></span>
+            </td>
+            <td className="finding-summary" style={headerStyle('finding')} title={finding.message ?? rowTitle}>
+              <button type="button" className="finding-open" aria-label={`${finding.severity} ${rowTitle}${finding.relative_path ? ` in ${finding.relative_path}` : ''} — open in the source pane`} aria-current={isActive ? 'true' : undefined} onClick={(e) => { e.stopPropagation(); onSelect(finding, index); }} onKeyDown={(e) => onRowKeyDown(e, index)}>
+                <strong>{rowTitle}</strong>
+              </button>
+              {rowBody && <span className="finding-message">{rowBody}</span>}
+            </td>
+            <td data-label="File" style={headerStyle('path')}><code className="finding-path" title={findingLocation(finding)}>{shortFindingLocation(finding)}</code></td>
+            <td data-label="Tool" style={headerStyle('analyzer')}><span className="tag">{analyzerName(finding.analyzer_id)}</span></td>
+            <td data-label="Status" style={headerStyle('status')} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+              <div className="finding-actions-cell">{finding.status ? <span className={'status-text'+(suppressed ? ' suppressed' : '')}>{finding.status}</span> : '—'}{suppressed && finding.fingerprint && suppressionReasons?.has(finding.fingerprint) && <span className="suppression-reason" title={`Suppressed: ${suppressionReasons.get(finding.fingerprint)}`}>{suppressionReasons.get(finding.fingerprint)}</span>}<span className="finding-row-actions"><RowMenu label={'Actions for '+rowTitle} items={rowMenuItems} /></span></div>
+            </td>
+          </tr>
+        );
       })}
       {paddingBottom > 0 && <tr className="virtual-spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: paddingBottom, padding: 0, border: 0 }} /></tr>}
     </tbody></table></div></div>;

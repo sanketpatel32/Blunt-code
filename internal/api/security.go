@@ -12,9 +12,9 @@ func securityMiddleware(next http.Handler) http.Handler {
 			fail(w, 421, "LOCAL_ONLY", "Blunt Code accepts loopback requests only.")
 			return
 		}
-		// Every response — including mux-generated 404/405 text bodies that
-		// bypass writeJSON — carries no-store, so the embedded UI never serves
-		// a stale API or asset response from cache.
+		// Responses start no-store so mux-generated 404/405 text bodies that
+		// bypass writeJSON cannot be cached. The embedded UI replaces this with
+		// its deliberate shell/asset cache policy before writing.
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
