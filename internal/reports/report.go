@@ -79,29 +79,40 @@ func Build(in Input) Model {
 	for _, f := range in.Findings {
 		counts[f.Severity]++
 	}
-	m := Model{Input: in, Counts: counts, Warnings: []string{}}
+	warnings, partial := AnalysisWarnings(in.Runs, in.Comparison.NotEvaluatedAnalyzerIDs, in.Provenance != nil && in.Provenance.DriftDetected)
+	m := Model{Input: in, Counts: counts, Warnings: warnings, Partial: partial}
+	m.Priority = priority(in.Findings)
+	m.Summary = summary(counts, m.Partial)
+	return m
+}
+
+// AnalysisWarnings derives the coverage warnings every report surface shares.
+// It intentionally needs only analyzer runs, comparison coverage, and drift —
+// never finding rows — so the interactive report summary can compute the same
+// warnings without decoding a scan's whole findings set.
+func AnalysisWarnings(runs []Run, notEvaluatedAnalyzerIDs []string, driftDetected bool) ([]string, bool) {
+	warnings := []string{}
+	partial := false
 	failed := map[string]bool{}
-	for _, r := range in.Runs {
+	for _, r := range runs {
 		if r.State != "completed" && r.State != "success" && r.State != "succeeded" {
-			m.Partial = true
+			partial = true
 			failed[r.AnalyzerID] = true
-			m.Warnings = append(m.Warnings, fmt.Sprintf("%s: %s", display(r), runErrorText(r)))
+			warnings = append(warnings, fmt.Sprintf("%s: %s", display(r), runErrorText(r)))
 		}
 	}
-	for _, id := range in.Comparison.NotEvaluatedAnalyzerIDs {
+	for _, id := range notEvaluatedAnalyzerIDs {
 		// A failed analyzer already has its own line above; repeating it as
 		// "could not be fully evaluated" doubled every missing tool.
 		if failed[id] {
 			continue
 		}
-		m.Warnings = append(m.Warnings, fmt.Sprintf("%s could not be fully evaluated in this scan (analyzer did not complete successfully, or some of its files were not part of the scan); its previous findings are not considered fixed.", id))
+		warnings = append(warnings, fmt.Sprintf("%s could not be fully evaluated in this scan (analyzer did not complete successfully, or some of its files were not part of the scan); its previous findings are not considered fixed.", id))
 	}
-	if in.Provenance != nil && in.Provenance.DriftDetected {
-		m.Warnings = append(m.Warnings, "Workspace content changed during the scan; results may mix two versions of the tree.")
+	if driftDetected {
+		warnings = append(warnings, "Workspace content changed during the scan; results may mix two versions of the tree.")
 	}
-	m.Priority = priority(in.Findings)
-	m.Summary = summary(counts, m.Partial)
-	return m
+	return warnings, partial
 }
 
 // runErrorText is the run's error without a leading "<id>: " or

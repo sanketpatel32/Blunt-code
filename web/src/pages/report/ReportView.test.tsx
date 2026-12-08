@@ -47,7 +47,7 @@ function findingsPage() {
 }
 
 const fetchMock = vi.fn((input: string, _init?: RequestInit) => {
-  if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, comparison: { new_count: 1, fixed_count: 0, persistent_count: 0 }, warnings: [], findings: [finding] }));
+  if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, comparison: { new_count: 1, fixed_count: 0, persistent_count: 0 }, warnings: [], severity_counts: { critical: 0, high: 2, medium: 1, low: 0, info: 0 }, status_counts: { new: 1, persistent: 0, suppressed: 0 }, facets: { category: { correctness: 1 }, analyzer: { ruff: 1 } }, suppressions: [] }));
   if (input.includes('/preview')) return Promise.resolve(json(previewBody));
   if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json(findingsPage()));
   return Promise.resolve(json({ items: [] }));
@@ -145,7 +145,7 @@ describe('ReportView toolbar filters', () => {
     expect(findingUrls()).toHaveLength(1);
 
     await type(search, 'ev');
-    await advance(150);
+    await advance(30);
     await type(search, 'eval');
     expect(findingUrls()).toHaveLength(1); // typing never triggers an extra request
 
@@ -201,7 +201,7 @@ describe('ReportView toolbar filters', () => {
       { ...finding, id: 'finding-suppressed', status: 'suppressed' },
     ];
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: rows }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: rows }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: rows, total: rows.length, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -214,7 +214,7 @@ describe('ReportView toolbar filters', () => {
 
   it('status chips prefer the server status_counts, which include suppressed findings the report payload omits', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ ...findingsPage(), status_counts: { new: 7, persistent: 3, suppressed: 4 } }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -227,7 +227,7 @@ describe('ReportView toolbar filters', () => {
 
   it('gives a failed tool with no findings no "0" chip; a clean tool keeps its 0', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan: { ...scan, analyzer_runs: [{ analyzer_id: 'ruff', status: 'succeeded' }, { analyzer_id: 'biome', status: 'failed', message: 'not installed' }, { analyzer_id: 'gitleaks-secrets', status: 'succeeded' }] }, warnings: [], findings: [finding] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan: { ...scan, analyzer_runs: [{ analyzer_id: 'ruff', status: 'succeeded' }, { analyzer_id: 'biome', status: 'failed', message: 'not installed' }, { analyzer_id: 'gitleaks-secrets', status: 'succeeded' }] }, warnings: [], findings: [finding] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [finding], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -239,7 +239,7 @@ describe('ReportView toolbar filters', () => {
 
   it('tool chips carry per-tool finding counts and toggle the analyzer filter', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan: { ...scan, analyzer_runs: [{ analyzer_id: 'ruff', status: 'succeeded', duration_ms: 1500 }, { analyzer_id: 'biome', status: 'succeeded', duration_ms: 40 }] }, warnings: [], findings: [finding, { ...finding, id: 'finding-2', analyzer_id: 'biome' }, { ...finding, id: 'finding-3', analyzer_id: 'biome' }] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan: { ...scan, analyzer_runs: [{ analyzer_id: 'ruff', status: 'succeeded', duration_ms: 1500 }, { analyzer_id: 'biome', status: 'succeeded', duration_ms: 40 }] }, warnings: [], findings: [finding, { ...finding, id: 'finding-2', analyzer_id: 'biome' }, { ...finding, id: 'finding-3', analyzer_id: 'biome' }] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [finding, { ...finding, id: 'finding-2', analyzer_id: 'biome' }, { ...finding, id: 'finding-3', analyzer_id: 'biome' }], total: 3, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -259,7 +259,7 @@ describe('ReportView toolbar filters', () => {
 
   it('the Type rail lists only categories present, busiest first, and filters by category', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding, { ...finding, id: 'f2', category: 'security' }, { ...finding, id: 'f3' }] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding, { ...finding, id: 'f2', category: 'security' }, { ...finding, id: 'f3' }] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [finding], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -382,13 +382,13 @@ describe('ReportView sorting', () => {
   });
 });
 
-describe('ReportView load-more pagination', () => {
+describe('ReportView virtualized window pagination', () => {
   const TOTAL = 250;
 
   /** Page-mode mock: answers whichever page/page_size the URL asks for, mirroring the server envelope. */
   function pageMock(body: (host: HTMLElement) => Promise<void>, overrides?: { has_next?: boolean; has_more?: boolean }) {
     return fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], facets: { category: { correctness: TOTAL }, analyzer: { ruff: TOTAL } }, suppressions: [] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) {
         const url = new URL(input, 'http://localhost');
@@ -403,66 +403,72 @@ describe('ReportView load-more pagination', () => {
     }, async () => { await body(await render()); });
   }
 
-  // Renders 100 real DOM rows, then 100 more, then 50. ~10s on an idle
-  // machine, but 20s+ when vitest starts right after the full Go test suite
-  // has saturated every core (verify.ps1 runs them back to back). When the
-  // 20s budget expired mid-render, the aborted cleanup leaked this test's
-  // 250-finding fetch mock into the NEXT test — one timeout read as two
-  // failures. 45s keeps the test honest without punishing loaded hardware.
-  it('fetches a 100-row window, then Show more appends the next window without duplicates', async () => {
+  function loadedStatus(host: HTMLElement) {
+    return host.querySelector('.load-more-status')!.textContent;
+  }
+
+  async function scrollToRow(host: HTMLElement, index: number) {
+    const scroller = host.querySelector<HTMLElement>('.findings-table')!;
+    await act(async () => {
+      scroller.scrollTop = index * 68;
+      scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    await settle();
+  }
+
+  it('fetches page one up front, renders only a bounded viewport window, and loads later pages on scroll', async () => {
     await pageMock(async (host) => {
       expect(findingUrls()[0]).toContain('page=1');
       expect(findingUrls()[0]).toContain('page_size=100');
-      expect(footStatus(host)).toBe('Showing 100 of 250');
+      expect(loadedStatus(host)).toBe('Loaded 100 of 250');
+      expect(rows(host).length).toBeGreaterThan(0);
+      expect(rows(host).length).toBeLessThan(40); // the point of virtualization: 100 cached rows do not become 100 DOM rows
 
-      await click([...host.querySelectorAll('button')].find((button) => button.textContent === 'Show more')!);
-      await settle();
+      await scrollToRow(host, 105);
       expect(findingUrls().at(-1)).toContain('page=2');
-      expect(rows(host)).toHaveLength(200);
-      expect(new Set(rows(host).map((row) => row.getAttribute('data-index'))).size).toBe(200); // no duplicate rows
-      expect(footStatus(host)).toBe('Showing 200 of 250');
+      expect(loadedStatus(host)).toBe('Loaded 200 of 250');
+      expect(rows(host).length).toBeLessThan(60);
+      expect(new Set(rows(host).map((row) => row.getAttribute('data-index'))).size).toBe(rows(host).length); // no duplicate positions
 
-      await click([...host.querySelectorAll('button')].find((button) => button.textContent === 'Show more')!);
-      await settle();
-      expect(rows(host)).toHaveLength(250);
+      await scrollToRow(host, 245);
+      expect(findingUrls().at(-1)).toContain('page=3');
+      expect(loadedStatus(host)).toBe('Loaded 250 of 250');
       expect(footStatus(host)).toBe('End of list');
       expect([...host.querySelectorAll('button')].some((button) => button.textContent === 'Show more')).toBe(false);
     });
   }, 45000);
 
-  it('treats the envelope has_next as authoritative over the legacy has_more flag', async () => {
+  it('uses the exact server total as the virtual row count even when legacy pagination flags disagree', async () => {
     await pageMock(async (host) => {
-      expect(footStatus(host)).toBe('End of list'); // page mode wins over the lingering has_more flag
-      expect([...host.querySelectorAll('button')].some((button) => button.textContent === 'Show more')).toBe(false);
+      expect(host.querySelectorAll('.findings-table tbody tr[data-index]').length).toBeGreaterThan(0);
+      expect(loadedStatus(host)).toBe('Loaded 100 of 250');
     }, { has_next: false, has_more: true });
   });
 
-  it('a filter change restarts the accumulated list on window one', async () => {
+  it('a filter change resets the sparse row cache and restarts on window one', async () => {
     await pageMock(async (host) => {
-      await click([...host.querySelectorAll('button')].find((button) => button.textContent === 'Show more')!);
-      await settle();
-      expect(rows(host)).toHaveLength(200);
+      await scrollToRow(host, 105);
+      expect(loadedStatus(host)).toBe('Loaded 200 of 250');
 
       await click(chipIn(host, 'Severity', 'High'));
       expect(findingUrls().at(-1)).toContain('severity=high');
       expect(findingUrls().at(-1)).toContain('page=1');
       await settle();
-      expect(rows(host)).toHaveLength(100); // replaced, not merged on top of the old windows
+      expect(loadedStatus(host)).toBe('Loaded 100 of 250');
     });
   });
 
-  it('searching after Show more restarts on window one instead of hiding matches in stale rows', async () => {
+  it('searching after scrolling restarts on window one instead of hiding matches in stale rows', async () => {
     await pageMock(async (host) => {
-      await click([...host.querySelectorAll('button')].find((button) => button.textContent === 'Show more')!);
-      await settle();
-      expect(rows(host)).toHaveLength(200);
+      await scrollToRow(host, 105);
+      expect(loadedStatus(host)).toBe('Loaded 200 of 250');
 
       await type(host.querySelector<HTMLInputElement>('[placeholder="Search message, rule, or file"]')!, 'eval');
       await advance(300);
       expect(findingUrls().at(-1)).toContain('q=eval');
-      expect(findingUrls().at(-1)).toContain('page=1'); // the search resets paging like every other filter
+      expect(findingUrls().at(-1)).toContain('page=1');
       await settle();
-      expect(rows(host)).toHaveLength(100); // replaced, not merged on top of the 200 stale rows
+      expect(loadedStatus(host)).toBe('Loaded 100 of 250');
     });
   }, 20000);
 
@@ -473,14 +479,12 @@ describe('ReportView load-more pagination', () => {
       expect(sizeButtons.find((button) => button.getAttribute('aria-pressed') === 'true')!.textContent).toBe('100');
       expect(window.location.search).not.toContain('page_size='); // the default stays out of shareable URLs
 
-      await click([...host.querySelectorAll('button')].find((button) => button.textContent === 'Show more')!);
-      await settle();
-
+      await scrollToRow(host, 105);
       await click(sizeButtons.find((button) => button.textContent === '50')!);
       const last = findingUrls().at(-1)!;
       expect(last).toContain('page_size=50');
       expect(last).toContain('page=1');
-      expect(window.location.search).toContain('page_size=50'); // shareable links reproduce the window
+      expect(window.location.search).toContain('page_size=50'); // shareable links reproduce the fetch window
     });
   });
 });
@@ -488,7 +492,7 @@ describe('ReportView load-more pagination', () => {
 describe('ReportView split pane', () => {
   function twoFindings(body: (host: HTMLElement) => Promise<void>) {
     return fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding, { ...finding, id: 'finding-2', title: 'Second finding', start_line: 9 }] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding, { ...finding, id: 'finding-2', title: 'Second finding', start_line: 9 }] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [finding, { ...finding, id: 'finding-2', title: 'Second finding', start_line: 9 }], total: 2, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
@@ -537,7 +541,7 @@ describe('ReportView split pane', () => {
   it('synthesizes the rule-docs link and a readable heading when the title just echoes the rule id', async () => {
     const sonar = { ...finding, id: 'finding-sonar', analyzer_id: 'sonarqube', rule_id: 'typescript:S3776', title: 'typescript:S3776', message: 'Cognitive Complexity of functions should not be too high. Refactor.' };
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [sonar] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [sonar] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [sonar], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
@@ -565,7 +569,7 @@ describe('ReportView split pane', () => {
       metadata: { fix_suggestion: 'yaml.safe_load(data)', category: 'security' },
     };
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [guided] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [guided] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [guided], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
@@ -588,7 +592,7 @@ describe('ReportView split pane', () => {
   it('omits the fix suggestion block for findings without one, including malformed metadata', async () => {
     const plain = { ...finding, id: 'finding-plain', remediation: 'Define the name before use.', metadata: { fix_suggestion: 42 } };
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [plain] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [plain] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [plain], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
@@ -605,7 +609,7 @@ describe('ReportView split pane', () => {
   it('never renders a javascript: documentation_url as a link, falling back to the safe semgrep search link', async () => {
     const evil = { ...finding, id: 'finding-evil', analyzer_id: 'semgrep', rule_id: 'python/lang/correctness', documentation_url: 'javascript:alert(1)' };
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [evil] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [evil] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [evil], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
@@ -667,7 +671,7 @@ describe('ReportView split pane', () => {
 
   it('preview errors map to friendly copy instead of a raw error panel', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding] }));
       if (input.includes('/preview')) return Promise.resolve(json({ error: { code: 'SOURCE_FILE_NOT_FOUND', message: 'gone' } }, 404));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json(findingsPage()));
       return Promise.resolve(json({ items: [] }));
@@ -697,7 +701,7 @@ describe('ReportView suppression actions', () => {
 
   it('suppresses from a row: opens the dialog, posts the fingerprint, and refreshes the findings', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [fingerprinted] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [fingerprinted] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [fingerprinted], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ fingerprint: FINGERPRINT, created_at: '2026-08-24T00:00:00Z' }, 201));
@@ -722,7 +726,7 @@ describe('ReportView suppression actions', () => {
 
   it('restores a suppressed finding via DELETE and refreshes the findings', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [suppressedItem] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [suppressedItem] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [suppressedItem], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(new Response(null, { status: 204 }));
     }, async () => {
@@ -748,9 +752,8 @@ describe('ReportView suppression actions', () => {
 
   it('shows the recorded suppression reason inline on the suppressed row (IMP-14)', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [suppressedItem] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], suppressions: [{ fingerprint: FINGERPRINT, reason: 'third-party generated code', created_at: '2026-08-24T00:00:00Z' }] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [suppressedItem], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
-      if (input.includes('/workspaces/ws-1/suppressions')) return Promise.resolve(json({ items: [{ fingerprint: FINGERPRINT, reason: 'third-party generated code', created_at: '2026-08-24T00:00:00Z' }] }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
       const host = await render();
@@ -764,7 +767,7 @@ describe('ReportView suppression actions', () => {
     const notify = vi.fn();
     const go = vi.fn();
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [fingerprinted] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [fingerprinted] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [fingerprinted], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ fingerprint: FINGERPRINT, created_at: '2026-09-15T00:00:00Z' }, 201));
     }, async () => {
@@ -790,7 +793,7 @@ describe('ReportView suppression actions', () => {
   it('without navigation the suppress toast points at the workspace Suppressions section instead', async () => {
     const notify = vi.fn();
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [fingerprinted] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [fingerprinted] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [fingerprinted], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ fingerprint: FINGERPRINT, created_at: '2026-09-15T00:00:00Z' }, 201));
     }, async () => {
@@ -814,7 +817,7 @@ describe('ReportView suppression actions', () => {
 describe('ReportView bulk actions', () => {
   it('select-all and per-row checkboxes drive a bulk toolbar with a live count', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding, { ...finding, id: 'finding-2' }] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding, { ...finding, id: 'finding-2' }] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [finding, { ...finding, id: 'finding-2' }], total: 2, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -840,7 +843,7 @@ describe('ReportView bulk suppression', () => {
     const first = { ...finding, fingerprint: FP1 };
     const second = { ...finding, id: 'finding-2', title: 'Second finding', fingerprint: FP2 };
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [first, second] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [first, second] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [first, second], total: 2, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ fingerprint: 'ok', created_at: '2026-09-11T00:00:00Z' }, 201));
@@ -913,7 +916,7 @@ describe('ReportView finding row copy', () => {
   it('copies a readable multi-line summary to the clipboard and confirms inline', async () => {
     const rich = { ...finding, rule_id: 'F821', start_column: 7, remediation: 'Define the name before use.', status: 'new' };
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [rich] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [rich] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [rich], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
@@ -937,7 +940,7 @@ describe('ReportView finding row copy', () => {
 describe('ReportView finding cells', () => {
   function withFinding(row: typeof finding & { rule_id?: string; fingerprint?: string }, body: (host: HTMLElement) => Promise<void>) {
     return fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [row] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [row] }));
       if (input.includes('/preview')) return Promise.resolve(json(previewBody));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [row], total: 1, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
@@ -1032,7 +1035,7 @@ describe('ReportView finding cells', () => {
 describe('ReportView states and guards', () => {
   it('renders the all-clear panel for a completed zero-finding scan', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan: { ...scan, total_findings: 0, high_count: 0, medium_count: 0 }, warnings: [], findings: [] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan: { ...scan, total_findings: 0, high_count: 0, medium_count: 0 }, warnings: [], findings: [] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [], total: 0, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -1044,7 +1047,7 @@ describe('ReportView states and guards', () => {
 
   it('keeps filter-empty messaging when filters exclude everything', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: [finding] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [], total: 0, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -1056,7 +1059,7 @@ describe('ReportView states and guards', () => {
 
   it('names the tool when one engine reported nothing', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan: { ...scan, analyzer_runs: [{ analyzer_id: 'biome', status: 'succeeded' }] }, warnings: [], findings: [] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan: { ...scan, analyzer_runs: [{ analyzer_id: 'biome', status: 'succeeded' }] }, warnings: [], findings: [] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: [], total: 0, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -1069,7 +1072,7 @@ describe('ReportView states and guards', () => {
 
   it('renders report warnings inline above the toolbar', async () => {
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: ['semgrep exited 1'], findings: [finding] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: ['semgrep exited 1'], findings: [finding] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json(findingsPage()));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
@@ -1086,7 +1089,7 @@ describe('ReportView states and guards', () => {
     });
   });
 
-  it('renders a full page of hostile rows (10k-char messages, huge paths) without blowing up', async () => {
+  it('renders hostile rows (10k-char messages, huge paths) through a bounded virtual window', async () => {
     const hostile = Array.from({ length: 100 }, (_, index) => ({
       ...finding,
       id: `hostile-${index}`,
@@ -1095,12 +1098,12 @@ describe('ReportView states and guards', () => {
       remediation: 'y'.repeat(5_000),
     }));
     await fetchMock.withImplementation((input: string) => {
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: hostile }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, warnings: [], findings: hostile }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json({ items: hostile, total: 100, limit: 100, offset: 0, has_more: false, has_next: false }));
       return Promise.resolve(json({ items: [] }));
     }, async () => {
       const host = await render();
-      expect(host.querySelectorAll('.findings-table tbody tr')).toHaveLength(100);
+      expect(host.querySelectorAll('.findings-table tbody tr[data-index]').length).toBeLessThan(30);
       expect(host.querySelector('.finding-message')?.textContent).toContain('tail 0');
     });
   });

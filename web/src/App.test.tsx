@@ -273,7 +273,7 @@ describe('Blunt Code home', () => {
     const finding = { id: 'finding-1', analyzer_id: 'biome', severity: 'high', category: 'correctness', title: 'Example finding', message: 'Undefined name', relative_path: 'src/main.py', start_line: 4 };
     const fetchMock = vi.fn((input: string) => {
       if (input.endsWith('/scans/scan-1')) return Promise.resolve(json(scan));
-      if (input.endsWith('/scans/scan-1/report')) return Promise.resolve(json({ scan, comparison: { new_count: 1, fixed_count: 0, persistent_count: 0 }, warnings: [], findings: [finding] }));
+      if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, comparison: { new_count: 1, fixed_count: 0, persistent_count: 0 }, warnings: [], findings: [finding] }));
       if (input.endsWith('/scans/scan-1/findings/finding-1/preview')) return Promise.resolve(json({ path: 'src/main.py', highlight_start_line: 4, highlight_end_line: 4, lines: [{ number: 3, text: 'before()' }, { number: 4, text: 'undefinedName()' }, { number: 5, text: 'after()' }] }));
       if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json(input.includes('analyzer=semgrep') ? { items: [], total: 0, limit: 25, offset: 0, has_more: false } : { items: [finding], total: 1, limit: 25, offset: 0, has_more: false }));
       if (input.endsWith('/events')) return Promise.resolve(new FakeEventStream().response);
@@ -294,7 +294,7 @@ describe('Blunt Code home', () => {
     const toolChips = [...host.querySelectorAll<HTMLButtonElement>('.analysis-toolbar fieldset[aria-label="Tool"] .chip')];
     expect(toolChips.map((chip) => chip.textContent)).toEqual(['Biome1', 'Semgrep0', 'SonarQube0']);
     expect([...host.querySelectorAll('button')].find((button) => button.textContent === 'Filters')).toBeUndefined();
-    expect(host.textContent).toContain('Showing 1 of 1');
+    expect(host.textContent).toContain('Loaded 1 of 1');
     expect(host.textContent).toContain('3 of 3 analyzers ran'); // the meta line carries the outcome
     await act(async () => { toolChips.find((chip) => chip.textContent === 'Semgrep0')!.click(); await Promise.resolve(); await Promise.resolve(); });
     expect(host.textContent).toContain('Semgrep reported no findings');
@@ -312,7 +312,7 @@ describe('Blunt Code home', () => {
     const scan = { id: 'scan-interrupted', workspace_id: 'ws-1', state: 'interrupted', started_at: '2026-08-12T00:00:00Z', finished_at: '2026-08-12T00:00:02Z', total_findings: 3, error_summary: 'Previous application process exited before scan completion.' };
     const fetchMock = vi.fn((input: string) => {
       if (input.endsWith('/scans/scan-interrupted')) return Promise.resolve(json(scan));
-      if (input.endsWith('/scans/scan-interrupted/report')) return Promise.resolve(json({ scan, comparison: {}, warnings: ['Analysis was interrupted.'], findings: [] }));
+      if (input.includes('/scans/scan-interrupted/report')) return Promise.resolve(json({ scan, comparison: {}, warnings: ['Analysis was interrupted.'], findings: [] }));
       if (input.includes('/scans/scan-interrupted/findings')) return Promise.resolve(json({ items: [], total: 0, limit: 25, offset: 0, has_more: false }));
       return Promise.resolve(json({ items: [] }));
     });
@@ -332,7 +332,7 @@ describe('Blunt Code home', () => {
     const scan = { id: 'scan-clean', workspace_id: 'ws-1', state: 'completed', started_at: '2026-08-12T00:00:00Z', finished_at: '2026-08-12T00:00:02Z', total_findings: 0, analyzer_runs: [{ analyzer_id: 'ruff', status: 'succeeded' }, { analyzer_id: 'semgrep', status: 'succeeded' }] };
     const fetchMock = vi.fn((input: string) => {
       if (input.endsWith('/scans/scan-clean')) return Promise.resolve(json(scan));
-      if (input.endsWith('/scans/scan-clean/report')) return Promise.resolve(json({ scan, comparison: { new_count: 0, fixed_count: 0, persistent_count: 0 }, warnings: [], findings: [] }));
+      if (input.includes('/scans/scan-clean/report')) return Promise.resolve(json({ scan, comparison: { new_count: 0, fixed_count: 0, persistent_count: 0 }, warnings: [], findings: [] }));
       if (input.includes('/scans/scan-clean/findings')) return Promise.resolve(json({ items: [], total: 0, limit: 25, offset: 0, has_more: false }));
       return Promise.resolve(json({ items: [] }));
     });
