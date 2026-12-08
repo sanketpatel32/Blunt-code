@@ -170,7 +170,7 @@ describe('hostile API fixtures', () => {
     const zeroScan = { id: 'scan-1', workspace_id: 'ws-1', state: 'completed', analyzer_runs: null, total_findings: 0, started_at: 'not-a-date', finished_at: 'not-a-date' };
     const fetchMock = routeMock([
       ['/api/v1/scans/scan-1', { scan, analyzer_runs: null }],
-      ['/api/v1/scans/scan-1/report', { scan: zeroScan, findings: null, warnings: null, comparison: null }],
+      [/^\/api\/v1\/scans\/scan-1\/report/, { scan: zeroScan, findings: null, warnings: null, comparison: null }],
       ['/api/v1/scans/scan-1/fixed', { fixed: null, total_fixed: 0, comparison_available: true, previous_scan_id: null }],
       [/\/scans\/scan-1\/findings/, { items: null, total: 0, limit: 25, offset: 0, has_more: false }],
     ]);
@@ -186,7 +186,7 @@ describe('hostile API fixtures', () => {
     const noFields = { id: 'f1', analyzer_id: 'biome', category: 'unknown' }; // no severity/rule/message/path
     const fetchMock = routeMock([
       ['/api/v1/scans/scan-1', scan],
-      ['/api/v1/scans/scan-1/report', { scan, findings: [noFields, { id: 'f2', analyzer_id: 'biome', severity: 'catastrophic', message: 'x', start_line: 0 }, { id: 'f3', analyzer_id: 'biome', severity: 'high', message: 'y', start_line: 9876543 }] }],
+      [/^\/api\/v1\/scans\/scan-1\/report/, { scan, findings: [noFields, { id: 'f2', analyzer_id: 'biome', severity: 'catastrophic', message: 'x', start_line: 0 }, { id: 'f3', analyzer_id: 'biome', severity: 'high', message: 'y', start_line: 9876543 }] }],
       [/\/scans\/scan-1\/findings/, { items: [noFields], total: 1, limit: 25, offset: 0, has_more: false }],
     ]);
     const host = await renderAt('/scans/scan-1', fetchMock);
@@ -199,7 +199,7 @@ describe('hostile API fixtures', () => {
     const scan = { id: 'scan-1', workspace_id: 'ws-1', state: 'completed', total_findings: 5, analyzer_runs: null, started_at: '2026-08-01T00:00:00Z' };
     const fetchMock = routeMock([
       ['/api/v1/scans/scan-1', scan],
-      ['/api/v1/scans/scan-1/report', { scan, findings: [], warnings: null, comparison: null }],
+      [/^\/api\/v1\/scans\/scan-1\/report/, { scan, findings: [], warnings: null, comparison: null }],
       [/\/scans\/scan-1\/findings/, { items: [] }],
     ]);
     const host = await renderAt('/scans/scan-1', fetchMock);
@@ -210,7 +210,7 @@ describe('hostile API fixtures', () => {
   it('ReportView survives a report payload with no scan at all', async () => {
     const fetchMock = routeMock([
       ['/api/v1/scans/scan-1', { id: 'scan-1', workspace_id: 'ws-1', state: 'completed', total_findings: 1, started_at: '2026-08-01T00:00:00Z' }],
-      ['/api/v1/scans/scan-1/report', {}],
+      [/^\/api\/v1\/scans\/scan-1\/report/, {}],
       [/\/scans\/scan-1\/findings/, { items: [], total: 0, limit: 25, offset: 0, has_more: false }],
     ]);
     const host = await renderAt('/scans/scan-1', fetchMock);

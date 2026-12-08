@@ -54,6 +54,40 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await requestWithStatus<T>(path, init)).data;
 }
 
+/** Apply caller cancellation to a shared read without cancelling the underlying
+ *  request other callers are still using. useLoad already ignores stale results;
+ *  this preserves AbortSignal semantics for direct API callers. */
+function withCancellation<T>(shared: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return shared;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    shared.then(
+      (value) => { if (!signal.aborted) resolve(value); },
+      (error) => { if (!signal.aborted) reject(error); },
+    ).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+/** In-flight scan-detail reads keyed by scan id. ScanPage, its workspace
+ *  context, and the report all ask for the same metadata during route startup;
+ *  one backend response can satisfy every simultaneous consumer. */
+const scanReads = new Map<string, Promise<Scan | null>>();
+
+/** Exact-match in-flight GET dedupe for report data. React StrictMode's dev
+ *  double-mount and sibling route components may request the same immutable
+ *  scan document in the same tick; one network response should serve both. */
+const exactReads = new Map<string, Promise<unknown>>();
+function dedupedRead<T>(key: string, load: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  let shared = exactReads.get(key) as Promise<T> | undefined;
+  if (!shared) {
+    shared = load().finally(() => exactReads.delete(key));
+    exactReads.set(key, shared);
+  }
+  return withCancellation(shared, signal);
+}
+
 /** List endpoints wrap their array in an envelope; a null body (or null envelope field) reads as "nothing yet". */
 function list<T>(value: T[] | { items?: T[]; workspaces?: T[]; scans?: T[]; findings?: T[]; tools?: T[] } | null | undefined): T[] {
   if (Array.isArray(value)) return value;
@@ -179,21 +213,37 @@ export const api = {
   stats: () => request<GlobalStats>('/stats'),
   /** `targetUrl` (pentest profile only) is the running app the dast-probe analyzer requests; omitted keeps the scan static-only. */
   startScan: (id: string, profile?: string, targetUrl?: string, opts?: { jobs?: number; incremental?: boolean }) => request<Scan>(`/workspaces/${encodeURIComponent(id)}/scans`, { method: 'POST', body: JSON.stringify({ ...(profile ? { profile } : {}), ...(targetUrl ? { target_url: targetUrl } : {}), ...(opts?.jobs ? { jobs: opts.jobs } : {}), ...(opts?.incremental ? { incremental: true } : {}) }) }),
-  scan: async (id: string, opts?: ReadOptions) => {
-    const response = await request<Scan | { scan: Scan; analyzer_runs?: Scan['analyzer_runs'] } | null>(`/scans/${encodeURIComponent(id)}`, opts);
-    return response && typeof response === 'object' && 'scan' in response ? { ...response.scan, analyzer_runs: response.analyzer_runs ?? [] } : response;
+  scan: (id: string, opts?: ReadOptions) => {
+    let shared = scanReads.get(id);
+    if (!shared) {
+      shared = (async () => {
+        // The underlying read intentionally has no per-caller signal: aborting
+        // one consumer must not cancel the response another consumer is awaiting.
+        const response = await request<Scan | { scan: Scan; analyzer_runs?: Scan['analyzer_runs'] } | null>(`/scans/${encodeURIComponent(id)}`);
+        return response && typeof response === 'object' && 'scan' in response ? { ...response.scan, analyzer_runs: response.analyzer_runs ?? [] } : response;
+      })().finally(() => scanReads.delete(id));
+      scanReads.set(id, shared);
+    }
+    return withCancellation(shared, opts?.signal);
   },
   cancelScan: (id: string) => request<Scan>(`/scans/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   /** Filtered/sorted/paged findings for a scan; empty values are dropped from the query (see FindingsQuery for the param contract). */
   findings: (id: string, params: FindingsQuery, opts?: ReadOptions) => {
     const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
-    return request<FindingPage>(`/scans/${encodeURIComponent(id)}/findings?${query}`, opts);
+    const path = `/scans/${encodeURIComponent(id)}/findings?${query}`;
+    return dedupedRead(`findings:${path}`, () => request<FindingPage>(path), opts?.signal);
   },
   findingPreview: (scanId: string, findingId: string, opts?: ReadOptions) => request<SourcePreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/preview`, opts),
   findingLocalAI: (scanId: string, findingId: string) => request<LocalAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/ai-remediation`, { method: 'POST' }),
   cloudAIPreview: (scanId: string, findingId: string) => request<CloudAIPreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/preview`, { method: 'POST' }),
   cloudAISend: (scanId: string, findingId: string, payloadSHA256: string, confirmationSHA256: string) => request<CloudAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/send`, { method: 'POST', body: JSON.stringify({ payload_sha256: payloadSHA256, confirmation_sha256: confirmationSHA256 }) }),
   report: (id: string, opts?: ReadOptions) => request<Report>(`/scans/${encodeURIComponent(id)}/report`, opts),
+  /** Compact interactive-report document: metadata, warnings, comparison, and
+   *  aggregates without the multi-megabyte embedded findings array. */
+  reportSummary: (id: string, opts?: ReadOptions) => {
+    const path = `/scans/${encodeURIComponent(id)}/report?view=summary`;
+    return dedupedRead(`report:${path}`, () => request<Report>(path), opts?.signal);
+  },
   diffSummary: (id: string, opts?: ReadOptions) => request<DiffSummary>(`/scans/${encodeURIComponent(id)}/diff-summary`, opts),
   /** Preview ({dry_run:true}) or post the PR summary comment; a post echoes the preview's body_sha256. */
   prComment: (id: string, input: { dry_run?: boolean; body_sha256?: string; confirm_new?: boolean }) => request<PRCommentResult>(`/scans/${encodeURIComponent(id)}/pr-comment`, { method: 'POST', body: JSON.stringify(input) }),

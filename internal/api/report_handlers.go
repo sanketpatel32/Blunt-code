@@ -2,6 +2,7 @@ package api
 
 import (
 	"bluntcode/internal/core"
+	"bluntcode/internal/database"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
 	"context"
@@ -122,6 +123,94 @@ func finishedAtValue(value *time.Time) time.Time {
 	return *value
 }
 
+// reportSummaryModel assembles the compact interactive-report contract. It
+// deliberately reads scan metadata, analyzer-run/metric rows, fingerprint
+// identities, aggregate counts, and suppression records — never full finding
+// rows — so opening /report does not serialize the entire findings table just
+// to render its summary rails. Row data belongs to the paged findings API.
+func (s *Server) reportSummaryModel(ctx context.Context, scan core.Scan, work core.Workspace) (map[string]any, error) {
+	metrics, err := s.db.Metrics(ctx, scan.ID)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.db.AnalyzerRuns(ctx, scan.ID)
+	if err != nil {
+		return nil, err
+	}
+	suppressed, err := s.db.SuppressedFingerprints(ctx, work.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	comparison := scans.Comparison{}
+	if scan.Kind != core.ScanKindDiff {
+		// Compare needs fingerprint/analyzer/path identity only. Loading every
+		// full row here would recreate exactly the multi-megabyte report payload
+		// this contract exists to avoid.
+		current, currentErr := s.db.FindingIdentities(ctx, scan.ID)
+		if currentErr != nil {
+			return nil, currentErr
+		}
+		current = scans.FilterSuppressedForScan(current, suppressed, scan.Kind)
+		var selectedPaths []string
+		if scan.Snapshot != nil {
+			selectedPaths = scan.Snapshot.SelectedFiles
+		}
+		if previousID, previousErr := s.db.PreviousCompletedScanID(ctx, scan.WorkspaceID, scan.ID); previousErr == nil {
+			previous, previousFindingsErr := s.db.FindingIdentities(ctx, previousID)
+			if previousFindingsErr != nil {
+				return nil, previousFindingsErr
+			}
+			succeeded, succeededErr := s.db.SuccessfulAnalyzerIDs(ctx, scan.ID)
+			if succeededErr != nil {
+				return nil, succeededErr
+			}
+			comparison = scans.Compare(current, scans.FilterSuppressed(previous, suppressed), scans.NewComparisonCoverage(succeeded, selectedPaths))
+		} else if !errors.Is(previousErr, sql.ErrNoRows) {
+			return nil, previousErr
+		}
+	}
+
+	// The unfiltered per-scan aggregates mirror the toolbar's scan-wide chips.
+	// Interactive filtering then refreshes the same fields from page one of the
+	// findings endpoint, where they describe the filtered population.
+	filter := database.FindingFilter{}
+	statusCounts, err := s.db.FindingStatusCounts(ctx, scan, filter)
+	if err != nil {
+		return nil, err
+	}
+	facets, err := s.db.FindingFacets(ctx, scan, filter)
+	if err != nil {
+		return nil, err
+	}
+	suppressions, err := s.db.Suppressions(ctx, work.ID)
+	if err != nil {
+		return nil, err
+	}
+	warnings, _ := reports.AnalysisWarnings(runs, comparison.NotEvaluatedAnalyzerIDs, scan.Snapshot != nil && scan.Snapshot.DriftDetected)
+	return map[string]any{
+		"scan":      scan,
+		"workspace": work,
+		"metrics":   metrics,
+		"warnings":  warnings,
+		"comparison": map[string]int{
+			"new_count":        len(comparison.New),
+			"fixed_count":      len(comparison.Fixed),
+			"persistent_count": len(comparison.Persistent),
+		},
+		"severity_counts": map[string]int{
+			"critical": scan.CriticalCount,
+			"high":     scan.HighCount,
+			"medium":   scan.MediumCount,
+			"low":      scan.LowCount,
+			"info":     scan.InfoCount,
+		},
+		"status_counts": statusCounts,
+		"facets":        facets,
+		"suppressions":  suppressions,
+	}, nil
+}
+
 func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
 	if !validID(id) {
@@ -140,6 +229,23 @@ func (s *Server) report(w http.ResponseWriter, r *http.Request) {
 	work, err := s.db.Workspace(r.Context(), scan.WorkspaceID)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not load report.")
+		return
+	}
+	view := r.URL.Query().Get("view")
+	switch view {
+	case "", "full":
+		// The original contract stays byte-for-byte available for exports and
+		// older clients: every finding embedded in one JSON document.
+	case "summary":
+		summary, err := s.reportSummaryModel(r.Context(), scan, work)
+		if err != nil {
+			fail(w, 500, "DATABASE_ERROR", "Could not load report summary.")
+			return
+		}
+		writeJSON(w, 200, summary)
+		return
+	default:
+		fail(w, 400, "INVALID_REPORT_QUERY", "view must be summary or full.")
 		return
 	}
 	model, err := s.reportModel(r.Context(), scan, work)

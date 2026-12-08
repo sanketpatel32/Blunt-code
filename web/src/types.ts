@@ -480,10 +480,17 @@ export interface AnalyzerStatus {
 export interface Report {
   scan: Scan;
   workspace?: Workspace;
+  /** Present only in the legacy/full report document. The interactive UI asks for view=summary and pages rows through /findings instead. */
   findings?: Finding[];
   metrics?: Array<{ label: string; value_text?: string; value_number?: number; unit?: string }>;
   warnings?: string[];
   comparison?: { new_count?: number; fixed_count?: number; persistent_count?: number };
+  /** Compact summary aggregates (view=summary): scan-wide counts plus unfiltered status/tool/type facets. */
+  severity_counts?: Partial<Record<Severity, number>>;
+  status_counts?: FindingPage['status_counts'];
+  facets?: FindingPage['facets'];
+  /** Workspace dismissal records, included in the summary so row reasons do not wait on a second waterfall request. */
+  suppressions?: Suppression[];
 }
 
 export interface PentestFindingItem {

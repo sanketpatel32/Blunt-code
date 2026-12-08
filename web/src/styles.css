@@ -2235,6 +2235,35 @@ fieldset.chip-group, fieldset.chip-rail { border: 0; padding: 0; }
 /* The fixed Severity/File/Tool/Status widths sum to ~46rem; 48rem left the
    Finding column 16-40px. 64rem guarantees it ~18rem; narrower screens scroll. */
 .findings-table table { min-width: 64rem; }
+/* The virtualized findings list needs one consistent scroll element. Capping
+   that element (rather than scrolling the whole document through thousands of
+   row positions) lets the header stick inside the table viewport and keeps the
+   docked source pane stable. Row data is virtualized, so the tall spacer never
+   becomes DOM cost. */
+.findings-table.table-wrap {
+  max-height: min(72dvh, calc(100dvh - var(--nav-h) - 8rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.findings-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+}
+.findings-table thead th:first-child { z-index: 5; }
+.findings-table .virtual-spacer td {
+  padding: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+.findings-table tbody tr.finding-placeholder {
+  content-visibility: visible;
+  color: var(--color-ink-faint);
+}
+.findings-table tbody tr.finding-placeholder td {
+  vertical-align: middle;
+}
 .table-wrap tbody tr.row-critical > td:first-child { box-shadow: var(--shadow-inset-critical); }
 .table-wrap tbody tr.row-high > td:first-child { box-shadow: var(--shadow-inset-high); }
 .table-wrap tbody tr.row-medium > td:first-child { box-shadow: var(--shadow-inset-medium); }

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
@@ -123,11 +124,30 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		// non-status filters, so the status chips count suppressed findings
 		// (which the report payload leaves out) without extra requests.
 		if filter.Page <= 1 {
-			if counts, err := s.db.FindingStatusCounts(r.Context(), scan, filter); err == nil {
+			// The two aggregate reads are independent scans of the same filtered
+			// population. Run them together: on the stress shape they otherwise
+			// dominate first-page text-search latency.
+			var counts map[string]int
+			var facets database.FindingFacets
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				if value, err := s.db.FindingStatusCounts(r.Context(), scan, filter); err == nil {
+					counts = value
+				}
+			}()
+			go func() {
+				defer wg.Done()
+				if value, err := s.db.FindingFacets(r.Context(), scan, filter); err == nil {
+					facets = value
+				}
+			}()
+			wg.Wait()
+			if counts != nil {
 				body["status_counts"] = counts
 			}
-			// ...and per-category / per-analyzer totals for the report charts.
-			if facets, err := s.db.FindingFacets(r.Context(), scan, filter); err == nil {
+			if facets.Category != nil || facets.Analyzer != nil {
 				body["facets"] = facets
 			}
 		}

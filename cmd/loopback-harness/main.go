@@ -72,6 +72,7 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println("loopback harness on http://" + listener.Addr().String() + "/")
+	fmt.Println("loopback harness sign-in token:", server.Token())
 	log.Fatal(http.Serve(listener, root))
 }
 

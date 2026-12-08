@@ -1,3 +1,4 @@
+import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../../components/ui/dialog';
 import { coverageFromRuns, coverageText } from '../../lib/risk';
 import * as React from 'react';
@@ -21,6 +22,7 @@ import { SuppressFindingDialog } from '../../components/dialogs';
 import { downloadJiraCsv } from '../../components/JiraExport';
 import { toCsv } from '../../lib/csv';
 import { SourcePane } from './SourcePane';
+import { usePagedFindings } from './usePagedFindings';
 
 /**
  * One flat filter record for the findings list. `severity`/`status` are comma lists
@@ -35,8 +37,8 @@ const STATUS_OPTIONS = ['new', 'persistent', 'suppressed'] as const;
 /** Chip labels for the status filter; the filter value stays the raw API status. */
 const STATUS_LABELS: Record<(typeof STATUS_OPTIONS)[number], string> = { new: 'New', persistent: 'Still present', suppressed: 'Suppressed' };
 
-/** Text filters wait for typing to pause before hitting the API; empty values flush instantly. */
-const TEXT_FILTER_DELAY_MS = 300;
+/** Text filters wait briefly for typing to pause; stale requests are aborted as the sparse cache key changes. */
+const TEXT_FILTER_DELAY_MS = 50;
 
 /** Server-side fetch window for load-more: each "Show more" pulls one window of this size (API cap 200). */
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
@@ -183,7 +185,7 @@ function rowTitleFor(finding: Finding): string {
 }
 
 export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged, diffClass }: { scanId: string; notify?: (n: Notice) => void; runs?: AnalyzerRun[]; /** Navigation callback from the hosting page; present, the suppress toast gains a "View suppressions" jump to the workspace. */ go?: (r: Route) => void; /** Called after a suppress/restore changed the scan's persisted counts, so the host can refresh its header and grade. */ onCountsChanged?: () => void; /** Diff scans: show one tier only. The scan-wide severity, status, tool and type counts do not describe a tier, so chips count from the tier's own facets (severity chips go uncounted) and the status rail is hidden. */ diffClass?: DiffClass }) {
-  const report = useLoad((signal) => api.report(scanId, { signal }), [scanId]);
+  const report = useLoad((signal) => api.reportSummary(scanId, { signal }), [scanId]);
   // Read the shareable URL state exactly once per mount so all three slices
   // stay mutually consistent even if the address changes mid-render.
   const [initialUrlState] = useState(readUrlState);
@@ -197,7 +199,6 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     return next;
   });
   const [filters, setFilters] = useState<FindingFilter>(initialUrlState.filters);
-  const [pages, setPages] = useState(initialUrlState.page);
   const [pageSize, setPageSize] = useState(initialUrlState.pageSize);
   const [sort, setSort] = useState<SortState>(initialUrlState.sort);
   const [selectedKey, setSelectedKey] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('finding') ?? undefined);
@@ -217,81 +218,54 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
   }, [selectedKey]);
   const debouncedQ = useDebouncedValue(filters.q, filters.q ? TEXT_FILTER_DELAY_MS : 0);
-  // Keep the URL in sync for shareable report links (filters/sort/pages/page size).
-  // The text filter uses its debounced value so typing does not spam history;
-  // replaceState keeps back/forward linear. A no-op when nothing changed.
+  // Keep the URL in sync for shareable report links (filters/sort/page size).
+  // The sparse virtual list has no shareable page number: windows load from the
+  // viewport, so URLs describe the query rather than an accidental scroll depth.
   useEffect(() => {
     const urlFilters: FindingFilter = { ...filters, q: debouncedQ };
-    const query = new URLSearchParams(buildUrlSearch(urlFilters, sort, pages, pageSize));
+    const query = new URLSearchParams(buildUrlSearch(urlFilters, sort, 1, pageSize));
     if (selectedKey) query.set('finding', selectedKey);
     const qs = query.toString();
     const current = window.location.search.replace(/^\?/, '');
     if (qs === current) return;
     const nextUrl = qs ? `${window.location.pathname}?${qs}${window.location.hash}` : `${window.location.pathname}${window.location.hash}`;
     window.history.replaceState(null, '', nextUrl);
-  }, [filters, debouncedQ, sort, pages, pageSize, selectedKey]);
-  // Restore filters/sort/pages when the user navigates back/forward.
+  }, [filters, debouncedQ, sort, pageSize, selectedKey]);
+  // Restore filters/sort when the user navigates back/forward.
   useEffect(() => {
     const onPopState = () => {
       const next = readUrlState();
       setFilters(next.filters);
       setSort(next.sort);
-      setPages(next.page);
       setPageSize(next.pageSize);
       setSelectedKey(new URLSearchParams(window.location.search).get('finding') ?? undefined);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
-  const params = useMemo(() => ({ ...filters, q: debouncedQ, page: String(pages), page_size: String(pageSize), sort: sort.key, order: sort.dir, ...(diffClass ? { diff_class: diffClass } : {}) }), [filters, debouncedQ, pages, pageSize, sort, diffClass]);
-  /** CSV export query: the on-screen filters + sort minus paging, built exactly like the findings request so the file mirrors the list. */
-  const csvParams = useMemo(() => Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'page' && key !== 'page_size')), [params]);
-  const findings = useLoad((signal) => api.findings(scanId, params, { signal }), [scanId, ...Object.values(params)]);
-  /** Rows accumulate across "Show more" windows instead of paginating away. Page 1 always
-   *  replaces (every filter/sort change resets there); later windows merge by key so a
-   *  refresh never duplicates a row and status flips land where the user can see them. */
-  const [items, setItems] = useState<Finding[]>([]);
-  const [envelope, setEnvelope] = useState<FindingPage>();
-  /** Status chip counts come from the findings endpoint's first page
-   *  (status_counts): the report payload leaves suppressed findings out, so
-   *  counting it would always show Suppressed 0. Older servers omit the field
-   *  and the chips fall back to the report payload. */
-  const [statusCounts, setStatusCounts] = useState<FindingPage['status_counts']>();
-  /** Per-tool and per-type totals for the whole filtered set (first page only), kept across "Show more". */
-  const [facets, setFacets] = useState<FindingPage['facets']>();
+  const params = useMemo(() => ({ ...filters, q: debouncedQ, sort: sort.key, order: sort.dir, ...(diffClass ? { diff_class: diffClass } : {}) }), [filters, debouncedQ, sort, diffClass]);
+  /** CSV export query: exactly the on-screen filters + sort, with no paging. */
+  const csvParams = params;
+  const findings = usePagedFindings(scanId, params, pageSize);
+  const loadedFindings = useMemo(() => Object.entries(findings.rows).map(([index, finding]) => [Number(index), finding] as const).sort((a, b) => a[0] - b[0]).map(([, finding]) => finding), [findings.rows]);
+  /** Pane next/prev can cross into a window virtualization has not needed yet;
+   *  remember the target position and select it as soon as its page arrives. */
+  const pendingSelectIndexRef = useRef<number | undefined>(undefined);
   useEffect(() => {
-    const data = findings.data;
-    if (!data) return;
-    setEnvelope(data);
-    if (data.status_counts) setStatusCounts(data.status_counts);
-    if (data.facets) setFacets(data.facets);
-    setItems((prev) => {
-      if (pages === 1) return data.items ?? [];
-      const merged = new Map(prev.map((finding, index) => [findingKey(finding, index), finding]));
-      for (const finding of data.items ?? []) merged.set(findingKey(finding), finding);
-      return [...merged.values()];
-    });
-    // The scroll anchor should follow the pane selection, not the merge.
-  }, [findings.data, pages]);
-  /** Refetch every loaded window (used after suppress/restore so statuses flip in place, not just on the last page). */
-  const reloadAllPages = async () => {
-    const collected: Finding[] = [];
-    let last: FindingPage | undefined;
-    for (let page = 1; page <= pages; page += 1) {
-      try {
-        last = await api.findings(scanId, { ...params, page: String(page) });
-        if (page === 1 && last.status_counts) setStatusCounts(last.status_counts);
-        collected.push(...(last.items ?? []));
-      } catch { /* a failed refresh keeps the rows already on screen */ }
-    }
-    if (last) setEnvelope(last);
-    if (collected.length || pages === 1) setItems(collected);
-  };
-  const updateFilters = (next: FindingFilter) => { setFilters(next); setPages(1); };
-  /** Toggles the active column's direction; switching columns applies that column's default direction. Either way the list restarts from the first window. */
-  const changeSort = (key: SortKey) => { setSort((current) => (current.key === key ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: SORT_DEFAULT_DIR[key] })); setPages(1); };
-  /** Switching the window size restarts on page one; the new window rarely contains the old rows. */
-  const changePageSize = (next: number) => { setPageSize(next); setPages(1); };
+    const index = pendingSelectIndexRef.current;
+    if (index === undefined) return;
+    const finding = findings.rows[index];
+    if (!finding) return;
+    pendingSelectIndexRef.current = undefined;
+    setSelectedKey(findingKey(finding, index));
+  }, [findings.rows]);
+  /** Refetch every loaded window (used after suppress/restore so statuses flip in place, not just in one viewport window). */
+  const reloadAllPages = findings.reloadLoadedPages;
+  const updateFilters = (next: FindingFilter) => { setFilters(next); };
+  /** Toggles the active column's direction; switching columns applies that column's default direction. Either way the sparse cache restarts from page one. */
+  const changeSort = (key: SortKey) => { setSort((current) => (current.key === key ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: SORT_DEFAULT_DIR[key] })); };
+  /** Switching the fetch window size restarts the sparse cache; the new windows rarely line up with the old rows. */
+  const changePageSize = (next: number) => { setPageSize(next); };
   const removeFilter = (key: keyof FindingFilter) => updateFilters({ ...filters, [key]: '' });
   /** Severity chips are multi-select: the filter value is the comma list the server accepts. */
   const toggleSeverity = (severity: string) => {
@@ -303,11 +277,10 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   const toggleCategory = (category: string) => updateFilters({ ...filters, category: filters.category === category ? '' : category });
   const toggleStatus = (status: string) => updateFilters({ ...filters, status: filters.status === status ? '' : status });
   // Suppression reasons (IMP-14): a row that says only "suppressed" hides why.
-  // The workspace's suppression list supplies the recorded reason per
-  // fingerprint; bumping the version refetches it after suppress/restore.
-  const [suppressionVersion, setSuppressionVersion] = useState(0);
-  const reportWorkspaceId = report.data?.scan?.workspace_id ?? '';
-  const suppressions = useLoad((signal) => (reportWorkspaceId ? api.suppressions(reportWorkspaceId, { signal }) : Promise.resolve([])), [reportWorkspaceId, suppressionVersion]);
+  // Suppression records ride in the compact report summary, so suppression
+  // reasons are available with the first paint instead of waiting for a
+  // report → workspace-id → suppressions waterfall. A mutation reloads the
+  // summary because the server recounts the scan in the same write.
   /** After a suppression change the server has already recounted the scan:
    *  refresh the severity chips (report), the status chips, and the host's
    *  header/grade without a loading flash. */
@@ -333,7 +306,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   const canManageSuppressions = Boolean(workspaceId);
   /** Recorded suppression reason per finding fingerprint — the "why" behind every suppressed row. */
   const suppressionReasons = new Map<string, string>();
-  for (const suppression of suppressions.data ?? []) {
+  for (const suppression of data.suppressions ?? []) {
     if (suppression.reason) suppressionReasons.set(suppression.fingerprint, suppression.reason);
   }
   /** Where a landed suppression can be reviewed. With navigation the success
@@ -347,7 +320,6 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     if (!finding.fingerprint || !workspaceId) return;
     try {
       await api.removeSuppression(workspaceId, finding.fingerprint);
-      setSuppressionVersion((version) => version + 1);
       notify?.({ kind: 'success', text: 'Finding restored. It counts toward this scan’s totals and grade again.' });
       countsChanged();
       await reloadAllPages();
@@ -363,7 +335,6 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     setSuppressing(undefined);
     if (queue.length <= 1) {
       setSuppressQueue([]);
-      setSuppressionVersion((version) => version + 1);
       notify?.({ kind: 'success', text: `Finding suppressed${reason ? ` (${reason})` : ''}. Counts and grade are updated, and it stays out of future scans, reports, and the CI gate.${suppressionHint}`, action: suppressionAction });
       countsChanged();
       await reloadAllPages();
@@ -384,7 +355,6 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     setSuppressStatus('');
     setSuppressQueue([]);
     setSelectionEpoch((epoch) => epoch + 1);
-    setSuppressionVersion((version) => version + 1);
     notify?.({ kind: failed ? 'error' : 'success', text: failed ? `Suppressed ${done} of ${queue.length} findings — ${failed} failed; retry the rest.` : `Suppressed ${done} findings${reason ? ` (${reason})` : ''}. Counts and grade are updated, and they stay out of future scans, reports, and the CI gate.${suppressionHint}`, action: failed ? undefined : suppressionAction });
     countsChanged();
     await reloadAllPages();
@@ -397,21 +367,30 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   };
   const activeFilterCount = Object.values(filters).filter(Boolean).length;
   const clearFilters = () => updateFilters({ severity: '', category: '', analyzer: '', rule: '', path: '', status: '', q: '' });
-  const counts = severityCounts(dataScan);
+  const counts = { ...severityCounts(dataScan), ...(data.severity_counts ?? {}) };
+  const statusCounts = findings.statusCounts ?? data.status_counts;
+  const facets = findings.facets ?? data.facets;
   const selectedSeverities = filters.severity ? filters.severity.split(',').filter(Boolean) : [];
-  /** Tool chips carry each engine's finding count (from the report payload, which holds every finding). The report's scan object omits analyzer_runs, so the hosting ScanPage passes its /scans/{id} runs down; engines that ran clean stay visible with a 0 count; failed engines with nothing to filter are left to the incomplete-analysis notice. */
+  /** Tool chips count from server facets. The compact report carries unfiltered
+   *  scan facets; page one of a filtered findings query carries the filtered
+   *  population. Only a legacy full-report fallback counts embedded rows. */
   const runs = runsProp ?? dataScan.analyzer_runs ?? [];
   const runById = new Map<string, AnalyzerRun | undefined>(runs.map((run) => [run.analyzer_id, run] as const));
   const countByAnalyzer = new Map<string, number>();
   const countByStatus = new Map<string, number>();
-  if (diffClass) {
-    // A tier's chips come from its own facets; a tool with no row in this tier gets no chip.
-    runById.clear();
-    for (const [analyzer, n] of Object.entries(facets?.analyzer ?? {})) { countByAnalyzer.set(analyzer, n); runById.set(analyzer, runs.find((run) => run.analyzer_id === analyzer)); }
+  if (facets) {
+    if (diffClass) runById.clear();
+    for (const [analyzer, n] of Object.entries(facets.analyzer ?? {})) {
+      countByAnalyzer.set(analyzer, n);
+      if (diffClass) runById.set(analyzer, runs.find((run) => run.analyzer_id === analyzer));
+      else if (!runById.has(analyzer)) runById.set(analyzer, undefined);
+    }
   } else for (const finding of data.findings ?? []) {
     countByAnalyzer.set(finding.analyzer_id, (countByAnalyzer.get(finding.analyzer_id) ?? 0) + 1);
-    if (finding.status) countByStatus.set(finding.status, (countByStatus.get(finding.status) ?? 0) + 1);
     if (!runById.has(finding.analyzer_id)) runById.set(finding.analyzer_id, undefined);
+  }
+  if (!statusCounts) for (const finding of data.findings ?? []) {
+    if (finding.status) countByStatus.set(finding.status, (countByStatus.get(finding.status) ?? 0) + 1);
   }
   // A tool that failed and reported nothing gets no chip: "Ruff 0" read as
   // "ran clean". The incomplete-analysis notice above already names it.
@@ -419,7 +398,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   /** The foot prints the same "X of Y analyzers ran" as the scan header, from the run rows. */
   const footCoverage = coverageFromRuns(runs);
   /** Type rail: the categories actually present in this scan, most findings first. */
-  const categories = (diffClass ? Object.entries(facets?.category ?? {}) : [...(data.findings ?? []).reduce((map, finding) => { if (finding.category) map.set(finding.category, (map.get(finding.category) ?? 0) + 1); return map; }, new Map<string, number>())]).sort((a, b) => b[1] - a[1]);
+  const categories = (facets ? Object.entries(facets.category ?? {}) : [...(data.findings ?? []).reduce((map, finding) => { if (finding.category) map.set(finding.category, (map.get(finding.category) ?? 0) + 1); return map; }, new Map<string, number>())]).sort((a, b) => b[1] - a[1]);
   /* The tool rail collapses past its leaders.
    *
    * THE FILTER WALL. This toolbar rendered 22 chips in 3 rows above the table —
@@ -452,15 +431,21 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   /** A completed scan with zero findings and no active filters earns the celebratory panel; anything else keeps the filter-empty messaging. */
   const allClear = !diffClass && !activeFilterCount && dataScan.state === 'completed' && (dataScan.total_findings ?? 0) === 0;
   const tierEmpty = Boolean(diffClass) && !activeFilterCount;
-  const total = envelope?.total ?? items.length;
-  const hasNext = envelope?.has_next ?? envelope?.has_more ?? false;
-  /** An empty window above page one means the link landed past the end of the
-   *  list (data shrank, or a stale page param slipped through) — a listing
-   *  problem, not a filter problem, so it gets its own recovery action. */
-  const overRange = items.length === 0 && pages > 1 && total > 0;
-  const loadingMore = findings.loading && items.length > 0;
-  const selectedIndex = selectedKey ? items.findIndex((finding, index) => findingKey(finding, index) === selectedKey) : -1;
-  const selected = selectedIndex >= 0 ? items[selectedIndex] : report.data?.findings?.find((finding) => findingKey(finding) === selectedKey);
+  const total = findings.total;
+  const loadingMore = findings.loading && findings.loadedCount > 0;
+  const selectedEntry = selectedKey ? Object.entries(findings.rows).find(([index, finding]) => findingKey(finding, Number(index)) === selectedKey) : undefined;
+  const selectedIndex = selectedEntry ? Number(selectedEntry[0]) : -1;
+  const selected = selectedEntry?.[1];
+  const selectRowIndex = (index: number) => {
+    const finding = findings.rows[index];
+    if (finding) {
+      pendingSelectIndexRef.current = undefined;
+      setSelectedKey(findingKey(finding, index));
+      return;
+    }
+    pendingSelectIndexRef.current = index;
+    findings.ensureIndex(index);
+  };
   const closeSourcePane = () => {
     const returnIndex = selectedIndex;
     setSelectedKey(undefined);
@@ -469,6 +454,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
       (rowAction ?? document.querySelector<HTMLElement>('.findings-table[role="region"]'))?.focus();
     }, 0);
   };
+  const firstPageError = Object.entries(findings.pageErrors)[0];
   return <section className="report">
     {/* Loop 145 · the raw engine text is still there, on `title`, for anyone
         debugging it. What is on screen is the part a reader can act on. */}
@@ -518,19 +504,19 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
       <div className="findings-col" data-scoped={selected ? 'true' : undefined}>
         {suppressQueue.length > 1 && <p role="status" aria-live="polite">{suppressStatus || `Bulk suppression: the reason you enter applies to all ${suppressQueue.length} selected findings.`}</p>}
         <div className={`finding-list analysis-list${dense ? ' finding-dense' : ''}`}>
-          {findings.loading && !items.length ? <SkeletonTable rows={5} cols={5} className="findings-table" /> : findings.error && !items.length ? <ErrorPanel error={findings.error} retry={findings.reload} /> : items.length ? <FindingsTable findings={items} sort={sort} onSort={changeSort} activeKey={selectedKey} onSelect={(finding, index) => setSelectedKey(findingKey(finding, index))} canSuppress={canManageSuppressions} onSuppress={setSuppressing} onBulkSuppress={queueBulkSuppress} selectionReset={selectionEpoch} onRestore={restoreFinding} suppressionReasons={suppressionReasons} notify={notify ?? noopNotify} /> : overRange ? <Empty title="This page is past the end of the list" icon={<MagnifierIcon />} action={<button type="button" className="button secondary" onClick={() => setPages(1)}>Back to first page</button>}>Nothing lives on this page; the report has {total} findings in total. Head back to the first page to read the list from the top.</Empty> : allClear ? <Empty title="All clear — no findings" tone="positive" icon={<CheckShieldIcon />}>Every analyzer finished and found nothing to flag. Nice work.</Empty> : tierEmpty ? <Empty title={`No ${diffClass === 'not_evaluated' ? 'unevaluated' : diffClass} findings`} icon={<CheckShieldIcon />}>{DIFF_TIER_EMPTY[diffClass!]}</Empty> : <Empty title={noFindingsTitle} icon={<MagnifierIcon />}>{noFindingsCopy}</Empty>}
+          {findings.initialLoading && !loadedFindings.length ? <SkeletonTable rows={5} cols={5} className="findings-table" /> : findings.initialError && !loadedFindings.length ? <ErrorPanel error={findings.initialError} retry={() => findings.retryPage(1)} /> : total > 0 ? <FindingsTable rows={findings.rows} totalCount={total} ensureIndex={findings.ensureIndex} dense={dense} sort={sort} onSort={changeSort} activeKey={selectedKey} onSelect={(_finding, index) => selectRowIndex(index)} canSuppress={canManageSuppressions} onSuppress={setSuppressing} onBulkSuppress={queueBulkSuppress} selectionReset={selectionEpoch} onRestore={restoreFinding} suppressionReasons={suppressionReasons} notify={notify ?? noopNotify} /> : allClear ? <Empty title="All clear — no findings" tone="positive" icon={<CheckShieldIcon />}>Every analyzer finished and found nothing to flag. Nice work.</Empty> : tierEmpty ? <Empty title={`No ${diffClass === 'not_evaluated' ? 'unevaluated' : diffClass} findings`} icon={<CheckShieldIcon />}>{DIFF_TIER_EMPTY[diffClass!]}</Empty> : <Empty title={noFindingsTitle} icon={<MagnifierIcon />}>{noFindingsCopy}</Empty>}
         </div>
-        {(items.length > 0 || loadingMore) && <div className="load-more">
-          <span className="load-more-status">Showing {items.length} of {total}</span>
+        {(total > 0 || loadingMore) && <div className="load-more">
+          <span className="load-more-status">Loaded {findings.loadedCount} of {total}</span>
           <fieldset className="segmented page-size" aria-label="Rows per fetch">{PAGE_SIZE_OPTIONS.map((size) => <button key={size} type="button" aria-pressed={pageSize === size} onClick={() => { if (size !== pageSize) changePageSize(size); }}>{size}</button>)}</fieldset>
-          {loadingMore ? <span className="loading-more" role="status"><i className="spinner" aria-hidden="true" />Loading more…</span> : hasNext ? <button type="button" className="button secondary" onClick={() => setPages((current) => current + 1)}>Show more</button> : <span className="load-more-status">End of list</span>}
+          {firstPageError ? <span className="load-more-status" role="alert">A row window failed to load. <button type="button" className="text-button" onClick={() => findings.retryPage(Number(firstPageError[0]))}>Retry</button></span> : loadingMore ? <span className="loading-more" role="status"><i className="spinner" aria-hidden="true" />Loading rows…</span> : findings.loadedCount < total ? <span className="load-more-status">Scroll to load more</span> : <span className="load-more-status">End of list</span>}
         </div>}
       </div>
-      {selected && <SourcePane scanId={scanId} scanKind={dataScan.kind} finding={selected} workspaceId={workspaceId} onClose={closeSourcePane} onPrev={() => { if (selectedIndex > 0) setSelectedKey(findingKey(items[selectedIndex - 1]!, selectedIndex - 1)); }} onNext={() => { if (selectedIndex >= 0 && selectedIndex < items.length - 1) setSelectedKey(findingKey(items[selectedIndex + 1]!, selectedIndex + 1)); }} hasPrev={selectedIndex > 0} hasNext={selectedIndex >= 0 && selectedIndex < items.length - 1} onSuppress={setSuppressing} onRestore={restoreFinding} workspaceRoot={dataScan.diff_source === 'pr' ? undefined : data.workspace?.root_path} />}
+      {selected && <SourcePane scanId={scanId} scanKind={dataScan.kind} finding={selected} workspaceId={workspaceId} onClose={closeSourcePane} onPrev={() => { if (selectedIndex > 0) selectRowIndex(selectedIndex - 1); }} onNext={() => { if (selectedIndex >= 0 && selectedIndex < total - 1) selectRowIndex(selectedIndex + 1); }} hasPrev={selectedIndex > 0} hasNext={selectedIndex >= 0 && selectedIndex < total - 1} onSuppress={setSuppressing} onRestore={restoreFinding} workspaceRoot={dataScan.diff_source === 'pr' ? undefined : data.workspace?.root_path} />}
     </div>
     <footer className="report-foot">
       <span className="report-foot-count">{total} {total === 1 ? 'finding' : 'findings'}{footCoverage ? ` · ${coverageText(footCoverage)}` : ''}</span>
-      <ExportMenu scanId={scanId} csvParams={csvParams} findings={items} />
+      <ExportMenu scanId={scanId} csvParams={csvParams} findings={loadedFindings} />
     </footer>
     {suppressing && <SuppressFindingDialog workspaceId={workspaceId} finding={suppressing} onClose={() => { setSuppressing(undefined); setSuppressQueue([]); }} onSuppressed={(reason) => { void suppressQueued(reason); }} notify={notify ?? noopNotify} />}
   </section>;
@@ -684,61 +670,107 @@ function useColWidthsReport() {
 }
 
 /**
- * Findings table for the split layout: clicking a row selects it — the docked source
- * pane shows its code, remediation, and actions while this list keeps scrolling.
- * Rows are keyboard-walkable (ArrowUp/ArrowDown move focus, Enter/Space select).
- * Bulk selection stays on the rows; copy and suppress/restore live in each row's
- * RowMenu overflow so a row carries exactly one visible control. Columns stay resizable.
+ * Virtualized findings table for the split layout. `rows` is sparse and keyed by
+ * absolute position in the server-filtered result set; the virtualizer owns all
+ * `totalCount` positions, renders only the viewport window, and asks the parent
+ * to fetch the page behind any missing row it is about to display. Row positions
+ * therefore stay stable across loaded/unloaded windows while DOM size remains
+ * bounded. Rows remain semantic table rows with explicit Open controls:
+ * ArrowUp/ArrowDown move focus between those controls, while Enter/Space activate
+ * them natively. Rows stay mouse-clickable and operable through the same RowMenu.
  */
-function FindingsTable({ findings, sort, onSort, activeKey, onSelect, canSuppress, onSuppress, onBulkSuppress, selectionReset = 0, onRestore, suppressionReasons, notify }: { findings: Finding[]; sort: SortState; onSort: (key: SortKey) => void; activeKey?: string; onSelect: (finding: Finding, index: number) => void; canSuppress: boolean; onSuppress: (finding: Finding) => void; /** Present when the parent supports bulk suppression: receives every selected, suppressible finding at once. */ onBulkSuppress?: (selected: Finding[]) => void; /** Bump to clear the checkbox selection (the parent does this after a bulk action lands). */ selectionReset?: number; onRestore: (finding: Finding) => void; suppressionReasons?: Map<string, string>; notify?: (n: Notice) => void }) {
-  // bulk selection (checkbox per row, additive header)
+function FindingsTable({ rows, totalCount, ensureIndex, dense, sort, onSort, activeKey, onSelect, canSuppress, onSuppress, onBulkSuppress, selectionReset = 0, onRestore, suppressionReasons, notify }: { rows: Record<number, Finding>; totalCount: number; ensureIndex: (index: number) => void; dense: boolean; sort: SortState; onSort: (key: SortKey) => void; activeKey?: string; onSelect: (finding: Finding, index: number) => void; canSuppress: boolean; onSuppress: (finding: Finding) => void; /** Present when the parent supports bulk suppression: receives every selected, suppressible finding at once. */ onBulkSuppress?: (selected: Finding[]) => void; /** Bump to clear the checkbox selection (the parent does this after a bulk action lands). */ selectionReset?: number; onRestore: (finding: Finding) => void; suppressionReasons?: Map<string, string>; notify?: (n: Notice) => void }) {
+  // bulk selection (checkbox per row, additive header). Selection applies to
+  // the loaded sparse windows; unloaded rows are never claimed or exported.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  // The parent bumps selectionReset after a bulk action (e.g. suppression) so
-  // the checkboxes don't keep pointing at rows whose status just flipped.
   useEffect(() => { if (selectionReset > 0) setSelectedIds(new Set()); }, [selectionReset]);
   /** Clipboard write with a toast confirm — the row menu closes on select, so the
    *  old inline check-mark swap has nothing to attach to. */
   const copyFinding = async (finding: Finding) => {
     if (await copyToClipboard(findingSummaryText(finding))) notify?.({ kind: 'success', text: 'Finding details copied to the clipboard.' });
   };
-  const allIds = findings.map((finding, index) => findingKey(finding, index));
-  const allSelected = allIds.length > 0 && allIds.every((id) => selectedIds.has(id));
-  const someSelected = allIds.some((id) => selectedIds.has(id)) && !allSelected;
-  const selectedCount = selectedIds.size;
+  const loadedEntries = useMemo(() => Object.entries(rows).map(([index, finding]) => [Number(index), finding] as const).sort((a, b) => a[0] - b[0]), [rows]);
+  const loadedIds = loadedEntries.map(([index, finding]) => findingKey(finding, index));
+  const loadedSelectedEntries = loadedEntries.filter(([index, finding]) => selectedIds.has(findingKey(finding, index)));
+  const allSelected = loadedIds.length > 0 && loadedIds.every((id) => selectedIds.has(id));
+  const someSelected = loadedIds.some((id) => selectedIds.has(id)) && !allSelected;
+  const selectedCount = loadedSelectedEntries.length;
   const selectAllRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (selectAllRef.current) selectAllRef.current.indeterminate = !!someSelected; }, [someSelected]);
   const toggleSelectAll = (checked: boolean) => {
-    if (checked) setSelectedIds(new Set(allIds)); else setSelectedIds(new Set());
+    if (checked) setSelectedIds(new Set(loadedIds)); else setSelectedIds(new Set());
   };
   const toggleRowSelect = (id: string, checked: boolean) => {
     const next = new Set(selectedIds);
     if (checked) next.add(id); else next.delete(id);
     setSelectedIds(next);
   };
-  /** ArrowUp/ArrowDown move between the rows' explicit Open controls; Enter
-   *  and Space activate those buttons natively. */
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const estimatedRowSize = dense ? 42 : 68;
+  const rowVirtualizer = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
+    count: totalCount,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => estimatedRowSize,
+    overscan: 8,
+    getItemKey: (index) => index,
+    // jsdom and early layout both measure zero; the estimate is the floor while
+    // real taller card-layout rows (small screens) still grow the scrollbar.
+    measureElement: (element) => Math.max(element.getBoundingClientRect().height, estimatedRowSize),
+    // The container's intrinsic height depends on the virtual rows themselves,
+    // so a zero measurement (jsdom always; first real layout occasionally) must
+    // not deadlock windowing. Treat it as a small viewport until rows/layout
+    // produce a real height.
+    observeElementRect: (instance, cb) => observeElementRect(instance, (rect) => cb(rect.height === 0 ? { width: Math.max(rect.width, 1024), height: 600 } : rect)),
+    initialRect: { width: 1024, height: 600 },
+  });
+  useEffect(() => { rowVirtualizer.measure(); }, [dense, rowVirtualizer]);
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  // Fetch windows only because the viewport needs them. The parent hook dedupes
+  // requests, so running after every render is cheap and also covers virtualizer
+  // range changes that happen without a state transition in this component.
+  useEffect(() => {
+    for (const virtualRow of virtualRows) ensureIndex(virtualRow.index);
+  });
+
+  /** ArrowUp/ArrowDown move focus between the Open controls for row positions.
+   *  If the target is outside the rendered window, scroll it in first and focus
+   *  its control after the virtualizer commits its replacement rows. Enter and
+   *  Space activate the focused button natively. */
+  const focusRow = (index: number) => {
+    rowVirtualizer.scrollToIndex(index, { align: 'auto' });
+    const current = scrollRef.current?.querySelector<HTMLButtonElement>(`tbody tr[data-index="${index}"] .finding-open`);
+    if (current) {
+      current.focus();
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      scrollRef.current?.querySelector<HTMLButtonElement>(`tbody tr[data-index="${index}"] .finding-open`)?.focus();
+    });
+  };
   const onRowKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const next = event.key === 'ArrowDown' ? Math.min(index + 1, findings.length - 1) : Math.max(index - 1, 0);
-    event.currentTarget.closest('tbody')?.querySelectorAll<HTMLButtonElement>('.finding-open')[next]?.focus();
+    const next = event.key === 'ArrowDown' ? Math.min(index + 1, totalCount - 1) : Math.max(index - 1, 0);
+    ensureIndex(next);
+    focusRow(next);
   };
   const handleBulkCopy = async () => {
-    const sel = findings.filter((finding, index) => selectedIds.has(findingKey(finding, index)));
+    const sel = loadedSelectedEntries.map(([, finding]) => finding);
     const text = sel.map(findingSummaryText).join('\n\n');
     if (text) await copyToClipboard(text);
   };
   const handleBulkExport = () => {
-    const sel = findings.filter((finding, index) => selectedIds.has(findingKey(finding, index)));
+    const sel = loadedSelectedEntries.map(([, finding]) => finding);
     if (!sel.length) return;
     const header = ['severity','rule_id','message','path','analyzer_id'];
-    const rows = sel.map((f) => [f.severity, f.rule_id ?? '', f.message ?? '', f.relative_path ?? '', f.analyzer_id]);
-    const blob = new Blob([toCsv(header, rows)], { type: 'text/csv' });
+    const csvRows = sel.map((f) => [f.severity, f.rule_id ?? '', f.message ?? '', f.relative_path ?? '', f.analyzer_id]);
+    const blob = new Blob([toCsv(header, csvRows)], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = 'findings-selected.csv'; a.click(); URL.revokeObjectURL(url);
   };
   const handleBulkSuppress = () => {
-    const sel = findings.filter((finding, index) => selectedIds.has(findingKey(finding, index)) && finding.fingerprint && canSuppress);
+    const sel = loadedSelectedEntries.map(([, finding]) => finding).filter((finding) => finding.fingerprint && canSuppress);
     if (!sel.length) return;
     // Hand the whole selection to the parent so ONE reason dialog covers every
     // finding; calling onSuppress in a loop only ever kept the last row.
@@ -760,15 +792,58 @@ function FindingsTable({ findings, sort, onSort, activeKey, onSelect, canSuppres
   const resizeHandle = (id: string) => (
     <span role="separator" aria-orientation="vertical" aria-label={'Resize '+id+' column'} aria-valuenow={Math.round(widths[id]??160)} aria-valuemin={90} aria-valuemax={600} onPointerDown={(e)=>onResizeStart(e,id,widths[id]??160)} className="column-resize-handle" tabIndex={0} onKeyDown={(e)=>{ if(e.key==='ArrowLeft') setWidth(id,(widths[id]??160)-16); if(e.key==='ArrowRight') setWidth(id,(widths[id]??160)+16); }} />
   );
+
+  const paddingTop = virtualRows.length ? virtualRows[0]!.start : 0;
+  const paddingBottom = virtualRows.length ? rowVirtualizer.getTotalSize() - virtualRows[virtualRows.length - 1]!.end : 0;
+  const colCount = 5;
   return <div className="space-y-2">
     {selectedCount>0 && <div role="toolbar" aria-label="Bulk actions" className="flex flex-wrap items-center gap-2 rounded-[var(--radius-button)] border border-[var(--color-rule)] bg-[var(--color-surface-muted)] px-3 py-2 shadow-[var(--shadow-card)]"><span className="inline-flex items-center rounded-[var(--radius-button)] bg-[var(--color-accent)] px-2 py-0.5 text-xs font-semibold text-[var(--color-accent-ink)]" aria-live="polite">{selectedCount} selected</span><button type="button" onClick={handleBulkSuppress} className="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-rule)] bg-[var(--color-surface)] px-3 text-xs font-semibold shadow-[var(--shadow-card)]">Suppress selected</button><button type="button" onClick={handleBulkExport} className="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-rule)] bg-[var(--color-surface)] px-3 text-xs font-semibold shadow-[var(--shadow-card)]">Export selected CSV</button><button type="button" onClick={handleBulkCopy} className="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--color-rule)] bg-[var(--color-surface)] px-3 text-xs font-semibold shadow-[var(--shadow-card)]">Copy</button></div>}
-    <div className="findings-table table-wrap" role="region" aria-label="Findings table" tabIndex={0}><table className="rtable"><caption className="sr-only">Findings matching the current filters</caption><thead><tr>
+    <div ref={scrollRef} className="findings-table table-wrap" role="region" aria-label="Findings table" tabIndex={0}><table className="rtable"><caption className="sr-only">Findings matching the current filters</caption><thead><tr>
       <th scope="col" className="relative sticky left-0 z-[2] bg-[var(--color-surface-muted)] shadow-[var(--shadow-card)]" style={headerStyle('severity')} aria-sort={sort.key==='severity'?(sort.dir==='asc'?'ascending':'descending'):'none'}><div className="flex items-center gap-2"><input ref={selectAllRef} type="checkbox" role="checkbox" aria-label="Select all" checked={!!allSelected} onChange={(e)=>toggleSelectAll(e.target.checked)} /><button type="button" className={'th-sort'+(sort.key==='severity'?' active':'')} onClick={()=>onSort('severity')}>Severity<span className="sort-arrow" aria-hidden="true">{sort.key==='severity'?(sort.dir==='asc'?'▲':'▼'):''}</span>{sort.key==='severity' && <span className="sr-only"> (sorted {sort.dir==='asc'?'ascending' : 'descending'})</span>}</button></div>{resizeHandle('severity')}</th>
       <th scope="col" className="relative" style={headerStyle('finding')}>Finding{resizeHandle('finding')}</th>
       <th scope="col" className="relative" style={headerStyle('path')} aria-sort={sort.key==='path'?(sort.dir==='asc'?'ascending':'descending'):'none'}><button type="button" className={'th-sort'+(sort.key==='path'?' active':'')} onClick={()=>onSort('path')}>File<span className="sort-arrow" aria-hidden="true">{sort.key==='path'?(sort.dir==='asc'?'▲':'▼'):''}</span>{sort.key==='path' && <span className="sr-only"> (sorted {sort.dir==='asc'?'ascending':'descending'})</span>}</button>{resizeHandle('path')}</th>
       <th scope="col" className="relative" style={headerStyle('analyzer')} aria-sort={sort.key==='analyzer'?(sort.dir==='asc'?'ascending':'descending'):'none'}><button type="button" className={'th-sort'+(sort.key==='analyzer'?' active':'')} onClick={()=>onSort('analyzer')}>Tool<span className="sort-arrow" aria-hidden="true">{sort.key==='analyzer'?(sort.dir==='asc'?'▲':'▼'):''}</span>{sort.key==='analyzer' && <span className="sr-only"> (sorted {sort.dir==='asc'?'ascending':'descending'})</span>}</button>{resizeHandle('analyzer')}</th>
       <th scope="col" className="relative" style={headerStyle('status')} aria-sort={sort.key==='status'?(sort.dir==='asc'?'ascending':'descending'):'none'}><button type="button" className={'th-sort'+(sort.key==='status'?' active':'')} onClick={()=>onSort('status')}>Status<span className="sort-arrow" aria-hidden="true">{sort.key==='status'?(sort.dir==='asc'?'▲':'▼'):''}</span>{sort.key==='status' && <span className="sr-only"> (sorted {sort.dir==='asc'?'ascending':'descending'})</span>}</button>{resizeHandle('status')}</th>
-    </tr></thead><tbody>{findings.map((finding, index) => { const rowKey = findingKey(finding, index); const rowTitle = rowTitleFor(finding); const rowBody = rowMessage(finding); const suppressed = finding.status === 'suppressed'; const isSelected = selectedIds.has(rowKey); const isActive = activeKey === rowKey; const rowMenuItems = [{ label: 'Copy details', onSelect: () => { void copyFinding(finding); } }, ...(canSuppress && finding.fingerprint ? [suppressed ? { label: 'Restore', onSelect: () => onRestore(finding) } : { label: 'Suppress…', onSelect: () => onSuppress(finding) }] : [])]; return <tr key={rowKey} data-index={index} className={`${severityEdgeClass(finding.severity)}${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}`} onClick={()=>onSelect(finding, index)}><td className="sticky left-0 z-[1] bg-[var(--color-surface)] shadow-[var(--shadow-card)]" style={headerStyle('severity')} onClick={(e)=>e.stopPropagation()} onKeyDown={(e)=>e.stopPropagation()}><span className="flex items-center gap-2"><input type="checkbox" role="checkbox" aria-label={'Select row '+rowKey} checked={isSelected} onChange={(e)=>toggleRowSelect(rowKey,e.target.checked)} onClick={(e)=>e.stopPropagation()} /><span className={'severity '+finding.severity}><i className="sev-dot" aria-hidden="true" />{SEVERITY_LABELS[finding.severity] ?? finding.severity}</span></span></td><td className="finding-summary" style={headerStyle('finding')} title={finding.message ?? rowTitle}><button type="button" className="finding-open" aria-label={`${finding.severity} ${rowTitle}${finding.relative_path ? ` in ${finding.relative_path}` : ''} — open in the source pane`} aria-current={isActive ? 'true' : undefined} onClick={(e)=>{e.stopPropagation(); onSelect(finding, index);}} onKeyDown={(e)=>onRowKeyDown(e, index)}><strong>{rowTitle}</strong></button>{rowBody && <span className="finding-message">{rowBody}</span>}</td><td data-label="File" style={headerStyle('path')}><code className="finding-path" title={findingLocation(finding)}>{shortFindingLocation(finding)}</code></td><td data-label="Tool" style={headerStyle('analyzer')}><span className="tag">{analyzerName(finding.analyzer_id)}</span></td><td data-label="Status" style={headerStyle('status')} onClick={(e)=>e.stopPropagation()} onKeyDown={(e)=>e.stopPropagation()}><div className="finding-actions-cell">{finding.status ? <span className={'status-text'+(suppressed ? ' suppressed' : '')}>{finding.status}</span> : '—'}{suppressed && finding.fingerprint && suppressionReasons?.has(finding.fingerprint) && <span className="suppression-reason" title={`Suppressed: ${suppressionReasons.get(finding.fingerprint)}`}>{suppressionReasons.get(finding.fingerprint)}</span>}<span className="finding-row-actions"><RowMenu label={'Actions for '+rowTitle} items={rowMenuItems} /></span></div></td></tr>; })}</tbody></table></div></div>;
+    </tr></thead><tbody>
+      {paddingTop > 0 && <tr className="virtual-spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: paddingTop, padding: 0, border: 0 }} /></tr>}
+      {virtualRows.map((virtualRow) => {
+        const index = virtualRow.index;
+        const finding = rows[index];
+        if (!finding) {
+          return (
+            <tr key={virtualRow.key} ref={rowVirtualizer.measureElement} data-index={index} className="finding-placeholder" aria-label={`Loading finding ${index + 1}`} tabIndex={0}>
+              <td colSpan={colCount}><span className="loading-more"><i className="spinner" aria-hidden="true" />Loading finding…</span></td>
+            </tr>
+          );
+        }
+        const rowKey = findingKey(finding, index);
+        const rowTitle = rowTitleFor(finding);
+        const rowBody = rowMessage(finding);
+        const suppressed = finding.status === 'suppressed';
+        const isSelected = selectedIds.has(rowKey);
+        const isActive = activeKey === rowKey;
+        const rowMenuItems = [{ label: 'Copy details', onSelect: () => { void copyFinding(finding); } }, ...(canSuppress && finding.fingerprint ? [suppressed ? { label: 'Restore', onSelect: () => onRestore(finding) } : { label: 'Suppress…', onSelect: () => onSuppress(finding) }] : [])];
+        return (
+          <tr key={virtualRow.key} ref={rowVirtualizer.measureElement} data-index={index} className={`${severityEdgeClass(finding.severity)}${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}`} onClick={() => onSelect(finding, index)}>
+            <td className="sticky left-0 z-[1] bg-[var(--color-surface)] shadow-[var(--shadow-card)]" style={headerStyle('severity')} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+              <span className="flex items-center gap-2"><input type="checkbox" role="checkbox" aria-label={'Select row '+rowKey} checked={isSelected} onChange={(e) => toggleRowSelect(rowKey, e.target.checked)} onClick={(e) => e.stopPropagation()} /><span className={'severity '+finding.severity}><i className="sev-dot" aria-hidden="true" />{SEVERITY_LABELS[finding.severity] ?? finding.severity}</span></span>
+            </td>
+            <td className="finding-summary" style={headerStyle('finding')} title={finding.message ?? rowTitle}>
+              <button type="button" className="finding-open" aria-label={`${finding.severity} ${rowTitle}${finding.relative_path ? ` in ${finding.relative_path}` : ''} — open in the source pane`} aria-current={isActive ? 'true' : undefined} onClick={(e) => { e.stopPropagation(); onSelect(finding, index); }} onKeyDown={(e) => onRowKeyDown(e, index)}>
+                <strong>{rowTitle}</strong>
+              </button>
+              {rowBody && <span className="finding-message">{rowBody}</span>}
+            </td>
+            <td data-label="File" style={headerStyle('path')}><code className="finding-path" title={findingLocation(finding)}>{shortFindingLocation(finding)}</code></td>
+            <td data-label="Tool" style={headerStyle('analyzer')}><span className="tag">{analyzerName(finding.analyzer_id)}</span></td>
+            <td data-label="Status" style={headerStyle('status')} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+              <div className="finding-actions-cell">{finding.status ? <span className={'status-text'+(suppressed ? ' suppressed' : '')}>{finding.status}</span> : '—'}{suppressed && finding.fingerprint && suppressionReasons?.has(finding.fingerprint) && <span className="suppression-reason" title={`Suppressed: ${suppressionReasons.get(finding.fingerprint)}`}>{suppressionReasons.get(finding.fingerprint)}</span>}<span className="finding-row-actions"><RowMenu label={'Actions for '+rowTitle} items={rowMenuItems} /></span></div>
+            </td>
+          </tr>
+        );
+      })}
+      {paddingBottom > 0 && <tr className="virtual-spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: paddingBottom, padding: 0, border: 0 }} /></tr>}
+    </tbody></table></div></div>;
 }
 
 /** The incomplete-analysis banner. Every "tool is not installed" warning,
