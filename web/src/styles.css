@@ -2066,13 +2066,17 @@ fieldset.chip-group, fieldset.chip-rail { border: 0; padding: 0; }
 /* Focus is an outline, never a border change (39a): the border stays put and
    the ring draws inside it. */
 .search input:focus, .filters input:focus, .filters select:focus, .rule input:focus, .rule select:focus, dialog input:focus, dialog textarea:focus, dialog select:focus { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.file-tree { margin: 0; padding: 0; list-style: none; }
-/* Large workspaces can mount well over a thousand rows. Keep the DOM stable
-   (so keyboard focus never disappears) but let the browser skip layout/paint
-   for offscreen rows instead of animating every row into existence. */
-.tree-item { content-visibility: auto; contain-intrinsic-size: auto 1.875rem; }
-.file-tree > li { border-bottom: var(--rule) solid var(--color-rule-faint); }
-.file-tree > li:last-child { border-bottom: 0; }
+.file-tree { margin: 0; padding: 0; list-style: none; position: relative; }
+/* Large workspaces can expose well over a thousand visible rows. FilesPage
+   windows those rows against the page viewport and reserves their height on
+   the root list; only nearby rows, the focused row, and row ancestors enter
+   the DOM. The fixed pitch is what makes that window cheap and keeps keyboard
+   order identical to visual order. */
+.tree-item { position: absolute; left: 0; right: 0; height: 2rem; }
+.file-tree li { border-bottom: var(--rule) solid var(--color-rule-faint); }
+/* Windowing renders a slice rather than every sibling, so the logical last
+   row is not necessarily the DOM `:last-child` of its group. */
+.file-tree li.tree-item-last { border-bottom: 0; }
 .tree-row { display: flex; align-items: center; gap: var(--space-sm); min-height: 2.75rem; padding: var(--space-2xs) var(--space-sm); border-radius: var(--radius-md); font-size: var(--text-sm); transition: background var(--dur-fast) var(--ease-out); }
 
 /* ── Tree density ───────────────────────────────────────────────────
@@ -2091,7 +2095,7 @@ fieldset.chip-group, fieldset.chip-rail { border: 0; padding: 0; }
    comes from removing the scroll, not from making rows unclickable. */
 .tree-panel { min-height: 22rem; }
 .tree-scroll { max-height: none; overflow-y: visible; }
-.tree-panel .tree-row { min-height: 1.875rem; }
+.tree-panel .tree-row { height: 100%; min-height: 0; }
 .tree-panel .tree-toggle { width: 1.5rem; height: 1.5rem; }
 .tree-panel .tree-row input[type='checkbox'] { width: 1rem; height: 1rem; }
 /* The two panels were a 1.2/0.8 split chosen for a layout that no longer
@@ -2120,8 +2124,11 @@ fieldset.chip-group, fieldset.chip-rail { border: 0; padding: 0; }
 .tree-bulkbar-count { color: var(--color-ink-soft); font-size: var(--text-xs); }
 .tree-bulkbar-actions { display: flex; align-items: center; gap: var(--space-2xs); flex-wrap: wrap; }
 .tree-bulkbar-btn { min-height: 2rem; padding: 0 var(--space-sm); font-size: var(--text-xs); }
-.tree-name { min-width: 6rem; display: inline-flex; align-items: center; gap: var(--space-xs); font-weight: 550; letter-spacing: -.005em; }
-.tree-lang-badge { display: inline-flex; align-items: center; padding: var(--space-3xs) var(--space-xs); border-radius: var(--radius-xs); background: var(--color-surface-muted); color: var(--color-ink-faint); font: 500 var(--text-2xs) var(--font-body); }
+.tree-name { min-width: 0; display: inline-flex; align-items: center; gap: var(--space-xs); font-weight: 550; letter-spacing: -.005em; }
+/* Virtualized rows have a fixed pitch, so long names must ellipsize rather
+   than wrap into the next slot. */
+.tree-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-lang-badge { display: inline-flex; flex: none; align-items: center; padding: var(--space-3xs) var(--space-xs); border-radius: var(--radius-xs); background: var(--color-surface-muted); color: var(--color-ink-faint); font: 500 var(--text-2xs) var(--font-body); }
 /* Was a filled amber pill on every excluded row. In a real tree most rows ARE
    excluded — .git, .mimosa, .scannerwork, node_modules — so a column of
    identical warning-toned badges was the loudest thing in the panel while
@@ -2131,7 +2138,12 @@ fieldset.chip-group, fieldset.chip-rail { border: 0; padding: 0; }
 /* danger-text is the existing theme-aware foreground with enough contrast on
    the translucent warm highlight (the accent-strong pairing measured 4.48:1). */
 .tree-hit { padding: 0 var(--space-2xs); border-radius: var(--radius-pill); background: var(--color-accent-soft); color: var(--color-danger-text); font-weight: 600; }
-.tree-children { margin-left: var(--space-md); border-left: 1px solid var(--color-rule-faint); padding-left: var(--space-md); margin-top: var(--space-3xs); overflow: hidden; }
+/* Groups carry the ARIA hierarchy and the vertical guide rail. Their height
+   is the logical descendant span, but rows inside them still position into
+   flattened slots; each nested level keeps the old 25px visual indent
+   (margin + border + padding from the pre-windowing nested lists). */
+.tree-children { margin: 0 0 0 var(--space-md); padding: 0 0 0 var(--space-md); border-left: var(--rule) solid var(--color-rule-faint); list-style: none; overflow: visible; }
+.tree-children .tree-item { left: calc(var(--space-md) + var(--space-md) + var(--rule)); }
 /* drafted static: the tree opens without a height animation (10a) */
 .rule-editor-head { display: flex; align-items: flex-start; justify-content: space-between; }
 .rule-editor-head h2 { margin: var(--space-3xs) 0 0; font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; }
