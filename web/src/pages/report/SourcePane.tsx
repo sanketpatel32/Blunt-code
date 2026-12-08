@@ -87,6 +87,16 @@ export function SourcePane({
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [editorLaunchRequested, setEditorLaunchRequested] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const paneRef = useRef<HTMLElement>(null);
+  // Opening the detail pane is a workflow shift, not a background update: move
+  // focus to the named pane so its controls are the next Tab stops. When the
+  // selection changes from inside the pane (Prev/Next), focus stays put.
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane || pane.contains(document.activeElement)) return;
+    const active = document.activeElement instanceof Element ? document.activeElement : null;
+    if (!active || active === document.body || active.closest('.findings-table')) pane.focus();
+  }, [finding.id]);
   useEffect(() => { setCommentsOpen(false); setEditorLaunchRequested(false); setCopyFailed(false); }, [finding.id]);
   useEffect(() => {
     aiRequestSeq.current += 1;
@@ -216,7 +226,7 @@ export function SourcePane({
   return <>
   {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: phone-only (CSS) dimmer behind the full-height sheet; tapping it closes the sheet, keyboard users close with Esc or the × button. */}
   <div className="source-pane-backdrop" aria-hidden="true" onClick={onClose} />
-  <aside className="source-pane pane-fade" aria-label={`Source for ${title}`}>
+  <aside ref={paneRef} className="source-pane pane-fade" aria-label={`Source for ${title}`} tabIndex={-1}>
     <div className="source-pane-head">
       <button type="button" className="icon-button" onClick={onPrev} disabled={!hasPrev} aria-label="Previous finding" title="Previous finding (↑ in the list)">↑</button>
       <button type="button" className="icon-button" onClick={onNext} disabled={!hasNext} aria-label="Next finding" title="Next finding (↓ in the list)">↓</button>

@@ -285,7 +285,7 @@ describe('WorkspacesPage missing workspace folder (#62)', () => {
     expect(badge?.textContent).toBe('Folder missing');
     expect(badge?.getAttribute('title')).toContain('C:\\temp\\gone no longer exists');
     expect(gone.className).toContain('ws-row-missing');
-    expect(gone.getAttribute('aria-label')).toContain('folder missing');
+    expect(gone.querySelector('.ws-name-link')?.getAttribute('aria-label')).toContain('folder missing');
     const scan = [...gone.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Scan')!;
     expect(scan.disabled).toBe(true);
     expect(scan.title).toContain('Restore the folder or remove this workspace');

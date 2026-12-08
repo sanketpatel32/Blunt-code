@@ -83,6 +83,7 @@ export function App() {
   const [seqArmed, setSeqArmed] = useState(false);
   const seqTimer = useRef(0);
   const updateChecked = useRef(false);
+  const mainRef = useRef<HTMLElement>(null);
   const { toasts, notify, dismiss } = useToasts();
   const { theme, toggleTheme } = useTheme();
   const go = useCallback((next: Route) => { window.history.pushState({}, '', href(next)); setRoute(next); }, []);
@@ -143,6 +144,17 @@ export function App() {
   useEffect(() => { const handler = () => setRoute(parseRoute()); window.addEventListener('popstate', handler); return () => window.removeEventListener('popstate', handler); }, []);
   // Name the tab after the page; ids never appear (see PAGE_TITLES).
   useEffect(() => { document.title = `${PAGE_TITLES[route.page]} · Blunt Code`; }, [route.page]);
+  // Client-side navigation resets neither scroll nor focus by itself. Move
+  // keyboard/screen-reader users into the destination landmark when the page
+  // or record id changes; query-only filter rewrites are not navigation. A
+  // still-open modal owns focus, so navigation underneath it does not steal it.
+  const routeFocusKey = `${route.page}:${'id' in route ? route.id ?? '' : ''}`;
+  const initialRouteFocusKey = useRef(routeFocusKey);
+  useEffect(() => {
+    if (initialRouteFocusKey.current === routeFocusKey) return;
+    if (document.querySelector('dialog[open], [role="dialog"][data-state="open"]')) return;
+    mainRef.current?.focus();
+  }, [routeFocusKey]);
   const disarmSequence = useCallback(() => { if (seqTimer.current) { window.clearTimeout(seqTimer.current); seqTimer.current = 0; } setSeqArmed(false); }, []);
   const armSequence = useCallback(() => { if (seqTimer.current) window.clearTimeout(seqTimer.current); seqTimer.current = window.setTimeout(() => { seqTimer.current = 0; setSeqArmed(false); }, SEQUENCE_ARM_MS); setSeqArmed(true); }, []);
   useEffect(() => () => { if (seqTimer.current) window.clearTimeout(seqTimer.current); }, []);
@@ -237,7 +249,7 @@ export function App() {
       <AppShell workspace={workspaceContext.data} route={route} onNavigate={go} onAdd={() => setAddOpen(true)} onClose={() => setCloseOpen(true)} theme={theme} onToggleTheme={toggleTheme} onShowShortcuts={() => setShortcutsOpen(true)} seqArmed={seqArmed} />
       <div className="app-content">
         <DesignTopbar workspace={workspaceContext.data} route={route} go={go} />
-    <main className="main" id="main-content" tabIndex={-1}>
+    <main ref={mainRef} className="main" id="main-content" tabIndex={-1} aria-label={PAGE_TITLES[route.page]}>
       <ErrorBoundary resetKey={href(route)}>
         {/* Keyed by page + id (never the query string), so filter changes
             that rewrite ?severity= never remount or re-animate the page. */}

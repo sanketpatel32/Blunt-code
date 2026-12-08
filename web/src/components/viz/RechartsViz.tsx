@@ -49,7 +49,7 @@ export function TrendArea({ data, height = 180, stacked = true }: { data: TrendD
   return (
     <div className="viz-chart" role="img" aria-label={label} style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+        <AreaChart accessibilityLayer={false} data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <defs>
             <linearGradient id="viz-total" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.28} />
@@ -80,7 +80,7 @@ export function SeverityDonut({ counts, size = 148, onSelect }: { counts: Partia
   return (
     <div className="viz-donut" role="img" aria-label={label} style={{ width: size, height: size }}>
       <ResponsiveContainer width="100%" height="100%">
-        <PieChart>
+        <PieChart accessibilityLayer={false}>
           <Tooltip {...tooltipStyle} cursor={false} />
           <Pie data={rows.length ? rows : [{ sev: 'none', value: 1 }]} dataKey="value" nameKey="sev" innerRadius="66%" outerRadius="100%" paddingAngle={rows.length > 1 ? 2 : 0} stroke="none" isAnimationActive={!reduced} animationDuration={700} onClick={(d) => onSelect && rows.length && onSelect((d as unknown as { sev: Severity }).sev)}>
             {(rows.length ? rows : [{ sev: 'none' as const, value: 1 }]).map((r) => (
@@ -103,7 +103,7 @@ export function GradeGauge({ score, grade, size = 132 }: { score: number; grade:
   return (
     <div className="viz-gauge" role="img" aria-label={`Risk grade ${grade}, score ${Math.round(score)}`} style={{ width: size, height: size }}>
       <ResponsiveContainer width="100%" height="100%">
-        <RadialBarChart data={[{ v: Math.max(pct, 2) }]} innerRadius="78%" outerRadius="100%" startAngle={220} endAngle={-40} barSize={10}>
+        <RadialBarChart accessibilityLayer={false} data={[{ v: Math.max(pct, 2) }]} innerRadius="78%" outerRadius="100%" startAngle={220} endAngle={-40} barSize={10}>
           <PolarAngleAxis type="number" domain={[0, 100]} tick={false} axisLine={false} />
           <RadialBar dataKey="v" cornerRadius={8} background={{ fill: 'var(--color-rule-faint)' }} fill={GRADE_TONE[grade] ?? 'var(--color-rule)'} isAnimationActive={!reduced} animationDuration={800} />
         </RadialBarChart>
@@ -122,7 +122,7 @@ export function CategoryBars({ items, height, onSelect, tone = 'var(--color-acce
   return (
     <div className="viz-chart" role="img" aria-label={label} style={{ height: h }}>
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={rows} layout="vertical" margin={{ top: 0, right: 28, bottom: 0, left: 0 }} barCategoryGap={6}>
+        <BarChart accessibilityLayer={false} data={rows} layout="vertical" margin={{ top: 0, right: 28, bottom: 0, left: 0 }} barCategoryGap={6}>
           <XAxis type="number" hide allowDecimals={false} />
           <YAxis type="category" dataKey="name" width={96} tick={{ fontSize: 12, fill: 'var(--color-ink-soft)' }} axisLine={false} tickLine={false} />
           <Tooltip {...tooltipStyle} cursor={{ fill: 'var(--color-surface-muted)' }} />
