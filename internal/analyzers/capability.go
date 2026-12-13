@@ -89,7 +89,7 @@ type Capability struct {
 	Category    string        `json:"category"`
 	Execution   ExecutionKind `json:"execution"`
 	// Profiles lists every scan tier that includes this analyzer, in the
-	// canonical order quick, standard, deep, pentest.
+	// canonical order local, quick, standard, deep, pentest.
 	Profiles   []string    `json:"profiles"`
 	InputKinds []InputKind `json:"input_kinds"`
 	// ManagedTool is the tools-manifest id of the pinned artifacts this adapter
@@ -185,14 +185,14 @@ var capabilityTable = map[string]Capability{
 	},
 	"pentest": {
 		ID: "pentest", DisplayName: "Pentest & Vulnerability Suite", Category: "security",
-		Execution: ExecutionInProcess, Profiles: []string{ProfileStandard, ProfileDeep, ProfilePentest},
+		Execution: ExecutionInProcess, Profiles: []string{ProfileLocal, ProfileStandard, ProfileDeep, ProfilePentest},
 		InputKinds: []InputKind{InputSource},
 		Network:    NetworkNone, TimeoutClass: TimeoutFast,
 		Description: "Static pass for exploitable patterns (injection sinks, weak crypto, debug endpoints). Dynamic probing is the separate dast-probe analyzer.",
 	},
 	"secrets": {
 		ID: "secrets", DisplayName: "Secrets Detector", Category: "secrets",
-		Execution: ExecutionInProcess, Profiles: []string{ProfileStandard, ProfileDeep, ProfilePentest},
+		Execution: ExecutionInProcess, Profiles: []string{ProfileLocal, ProfileStandard, ProfileDeep, ProfilePentest},
 		InputKinds: []InputKind{InputSource},
 		Network:    NetworkNone, KeepArtifactFindings: true, TimeoutClass: TimeoutFast,
 		Description: "Built-in credential detector over the selected files (40+ languages) with entropy floors and placeholder rejection.",
@@ -239,9 +239,8 @@ func Capabilities() []Capability {
 
 // ProfileAllows reports whether a scan tier includes an analyzer. It is the
 // single source for profile gating; the empty profile behaves like standard.
-// Unknown ids keep the historical default (everything except quick, where only
-// the two language linters run) so test fixtures and future adapters are not
-// silently disabled.
+// Local and quick have explicit allowlists. Other tiers retain the historical
+// default for unregistered adapters.
 func ProfileAllows(profile, analyzerID string) bool {
 	if profile == "" {
 		profile = ProfileStandard
@@ -254,7 +253,7 @@ func ProfileAllows(profile, analyzerID string) bool {
 		}
 		return false
 	}
-	return profile != ProfileQuick || analyzerID == "ruff" || analyzerID == "biome"
+	return profile != ProfileLocal && profile != ProfileQuick
 }
 
 // InstallableTool reports whether a missing analyzer may be installed mid-scan

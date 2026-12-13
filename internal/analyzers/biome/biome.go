@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -154,6 +155,7 @@ func (a *Adapter) Normalize(_ context.Context, r analyzers.AnalyzerResult) ([]an
 		return nil, nil, fmt.Errorf("parse biome JSON: %w", err)
 	}
 	out := make([]analyzers.Finding, 0, len(raw.Diagnostics))
+	var source sourceIndex
 	for _, d := range raw.Diagnostics {
 		rule := d.Category
 		title := rule
@@ -192,8 +194,8 @@ func (a *Adapter) Normalize(_ context.Context, r analyzers.AnalyzerResult) ([]an
 				f.EndLine, f.EndColumn = d.Location.End.Line, d.Location.End.Column
 			}
 		} else if d.Location.Span != nil {
-			f.StartLine, f.StartColumn = sourcePosition(sourcePath, d.Location.Span.Start)
-			f.EndLine, f.EndColumn = sourcePosition(sourcePath, d.Location.Span.End)
+			f.StartLine, f.StartColumn = source.position(sourcePath, d.Location.Span.Start)
+			f.EndLine, f.EndColumn = source.position(sourcePath, d.Location.Span.End)
 		}
 		f.SetFingerprint()
 		out = append(out, f)
@@ -201,26 +203,34 @@ func (a *Adapter) Normalize(_ context.Context, r analyzers.AnalyzerResult) ([]an
 	return out, nil, nil
 }
 
-// sourcePosition translates Biome's UTF-8 byte offset into a 1-based source
-// position. If source is unavailable, normalization still returns the finding.
-func sourcePosition(path string, offset int) (line, column int) {
-	info, err := os.Stat(path)
-	if err != nil || info.Size() > 2<<20 {
-		return 0, 0
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || offset < 0 || offset > len(data) {
-		return 0, 0
-	}
-	line, column = 1, 1
-	for _, b := range data[:offset] {
-		if b == '\n' {
-			line, column = line+1, 1
-			continue
+// Biome groups diagnostics by file. Index the last file only, so repeated
+// spans cost one read and memory stays bounded regardless of repository size.
+type sourceIndex struct {
+	path   string
+	size   int
+	starts []int
+}
+
+func (s *sourceIndex) position(path string, offset int) (line, column int) {
+	if s.path != path {
+		*s = sourceIndex{path: path}
+		data, ok := readBounded(path)
+		if !ok {
+			return 0, 0
 		}
-		column++
+		s.size = len(data)
+		s.starts = []int{0}
+		for i, b := range data {
+			if b == '\n' {
+				s.starts = append(s.starts, i+1)
+			}
+		}
 	}
-	return line, column
+	if len(s.starts) == 0 || offset < 0 || offset > s.size {
+		return 0, 0
+	}
+	line = sort.SearchInts(s.starts, offset+1)
+	return line, offset - s.starts[line-1] + 1
 }
 
 // mapSeverity projects biome's diagnostic level onto the normalized scale.

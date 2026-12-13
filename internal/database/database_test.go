@@ -1532,3 +1532,33 @@ func TestWorkspaceTrustRepoAnalyzerConfigRoundTripsAndDefaultsOff(t *testing.T) 
 		t.Fatalf("revoked = %#v, %v", updated, err)
 	}
 }
+
+func TestLocalCheckComparisonUsesSameCoverage(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	work, err := db.CreateWorkspace(ctx, core.Workspace{Name: "Check", RootPath: "C:/check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := map[string]string{}
+	for _, profile := range []string{"standard", "local", "standard", "local"} {
+		scan, err := db.CreateScan(ctx, core.Scan{WorkspaceID: work.ID, Profile: profile, State: "running"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := previous[profile]; want != "" {
+			got, err := db.PreviousCompletedScanID(ctx, work.ID, scan.ID)
+			if err != nil || got != want {
+				t.Fatalf("%s previous = %q, %v; want %q", profile, got, err, want)
+			}
+		}
+		if err := db.CompleteScan(ctx, scan.ID, "completed", ""); err != nil {
+			t.Fatal(err)
+		}
+		previous[profile] = scan.ID
+	}
+}

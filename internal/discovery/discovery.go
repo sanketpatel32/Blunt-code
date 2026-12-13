@@ -26,7 +26,9 @@ import (
 // 2: terraform extensions, license basenames, dependency inputs, skip
 //
 //	reasons, and the generated-content smart-skip layer.
-const PolicyVersion = 2
+//
+// 3: additional source languages and extensions.
+const PolicyVersion = 3
 
 // DefaultExcluded reports whether a path is excluded from scanning without
 // any user configuration: artifact directories (node_modules, dist, target,
@@ -49,15 +51,30 @@ func DefaultExcluded(path string, directory bool) bool {
 // omission exactly as before — an extension that is not a key here makes the
 // file a non-candidate.
 //
-// internal/analyzers keeps a mirrored copy of this table (plus the basename
-// rules below) so its file filtering agrees with discovery; the analyzers
-// tests assert the two stay in sync.
+// The analyzer router uses Language and ExtensionLanguages directly.
 var extensionLanguages = map[string]string{
 	// Original trio; names are exact and stable.
 	".py": "python", ".pyi": "python",
 	".ts": "typescript", ".tsx": "typescript", ".mts": "typescript", ".cts": "typescript",
 	".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
 	// Code.
+	".dart": "dart",
+	".ex":   "elixir", ".exs": "elixir",
+	".hs": "haskell", ".lhs": "haskell",
+	".clj": "clojure", ".cljs": "clojure", ".cljc": "clojure",
+	".erl": "erlang", ".hrl": "erlang",
+	".fs": "fsharp", ".fsx": "fsharp", ".fsi": "fsharp",
+	".lua": "lua",
+	".zig": "zig",
+	".ml":  "ocaml", ".mli": "ocaml",
+	".pl": "perl", ".pm": "perl",
+	".r":      "r",
+	".jl":     "julia",
+	".astro":  "astro",
+	".sol":    "solidity",
+	".groovy": "groovy",
+	".gradle": "groovy",
+	".cxx":    "cpp", ".hxx": "cpp",
 	".go": "go", ".java": "java",
 	".kt": "kotlin", ".kts": "kotlin",
 	".cs": "csharp",
@@ -255,6 +272,10 @@ func DiscoverWithOptions(ctx context.Context, root string, userExcludes []string
 		if !entry.Type().IsRegular() {
 			return nil
 		}
+		lang := Language(rel)
+		if lang == "" {
+			return nil
+		}
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			return nil
@@ -262,10 +283,6 @@ func DiscoverWithOptions(ctx context.Context, root string, userExcludes []string
 		within, _ := workspace.IsWithin(root, resolved)
 		if !within {
 			skip(SkipOutsideRoot)
-			return nil
-		}
-		lang := Language(rel)
-		if lang == "" {
 			return nil
 		}
 		info, err := entry.Info()

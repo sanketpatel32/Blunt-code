@@ -113,6 +113,7 @@ type Scan struct {
 // separate from mutable workspace settings so historical reports remain
 // reproducible and understandable.
 type ScanSnapshot struct {
+	Frameworks         []string          `json:"frameworks,omitempty"`
 	WorkspaceID        string            `json:"workspace_id"`
 	WorkspaceRoot      string            `json:"workspace_root"`
 	WorkspaceName      string            `json:"workspace_name"`

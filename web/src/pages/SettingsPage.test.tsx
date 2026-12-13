@@ -112,7 +112,7 @@ describe('SettingsPage toggles', () => {
   it('renders switches with checked state and saves the flipped value', async () => {
     const fetchMock = settingsMock();
     const { host } = await renderPage(fetchMock);
-    const browserSwitch = host.querySelector('button[role="switch"][aria-label="Open browser automatically"]')!;
+    const browserSwitch = host.querySelector('button[role="switch"][aria-label="Open desktop window automatically"]')!;
     expect(browserSwitch.getAttribute('aria-checked')).toBe('true');
     expect(host.textContent).toContain('Offline mode');
     await act(async () => { (browserSwitch as HTMLButtonElement).click(); });
@@ -138,7 +138,7 @@ describe('SettingsPage toggles', () => {
     const { host } = await renderPage(mock);
     const offline = host.querySelector('button[role="switch"][aria-label="Offline mode"]')!;
     expect(offline.getAttribute('aria-checked')).toBe('true');
-    const browser = host.querySelector('button[role="switch"][aria-label="Open browser automatically"]')!;
+    const browser = host.querySelector('button[role="switch"][aria-label="Open desktop window automatically"]')!;
     expect(browser.getAttribute('aria-checked')).toBe('false');
   });
 });

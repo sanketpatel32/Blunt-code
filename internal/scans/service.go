@@ -334,6 +334,7 @@ func (s *Service) snapshotWithPolicy(ctx context.Context, work core.Workspace, p
 		git = gitSnapshot(ctx, work.RootPath)
 	}
 	return &core.ScanSnapshot{
+		Frameworks:              discovery.Frameworks(ctx, work.RootPath, files),
 		WorkspaceID:             work.ID,
 		WorkspaceRoot:           work.RootPath,
 		WorkspaceName:           work.Name,
@@ -365,14 +366,22 @@ func (s *Service) snapshotWithPolicy(ctx context.Context, work core.Workspace, p
 func gitSnapshot(ctx context.Context, root string) core.ScanGitSnapshot {
 	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	inside, err := gitOutput(checkCtx, root, "rev-parse", "--is-inside-work-tree")
-	if err != nil || inside != "true" {
+	// One Git process gives a consistent branch, commit and dirty state.
+	status, err := gitOutput(checkCtx, root, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind")
+	if err != nil {
 		return core.ScanGitSnapshot{}
 	}
-	branch, _ := gitOutput(checkCtx, root, "branch", "--show-current")
-	commit, _ := gitOutput(checkCtx, root, "rev-parse", "HEAD")
-	status, _ := gitOutput(checkCtx, root, "status", "--porcelain")
-	return core.ScanGitSnapshot{Repository: true, Branch: branch, Commit: commit, Dirty: status != ""}
+	snapshot := core.ScanGitSnapshot{Repository: true}
+	for _, line := range strings.Split(status, "\n") {
+		if oid, ok := strings.CutPrefix(line, "# branch.oid "); ok && oid != "(initial)" {
+			snapshot.Commit = oid
+		} else if head, ok := strings.CutPrefix(line, "# branch.head "); ok && head != "(detached)" {
+			snapshot.Branch = head
+		} else if line != "" && !strings.HasPrefix(line, "# ") {
+			snapshot.Dirty = true
+		}
+	}
+	return snapshot
 }
 
 func gitOutput(ctx context.Context, root string, args ...string) (string, error) {

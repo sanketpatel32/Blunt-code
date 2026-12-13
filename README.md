@@ -6,13 +6,13 @@
 
 <p align="center">
   <strong>Your code has problems. Blunt Code names them.</strong><br/>
-  Local-first code quality & security scanning for Windows — no cloud, no account, no telemetry.
+  Local-first code quality & security scanning for Windows — no account or cloud connection required.
 </p>
 
 <p align="center">
   <a href="https://github.com/sanketpatel32/Blunt-code/releases"><img src="https://img.shields.io/github/v/release/sanketpatel32/Blunt-code?label=version&color=1a1a1a" alt="release" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0a66ff" alt="platform" />
-  <img src="https://img.shields.io/badge/privacy-100%25%20local-0a6522" alt="privacy" />
+  <img src="https://img.shields.io/badge/privacy-local%20by%20default-0a6522" alt="privacy" />
   <img src="https://img.shields.io/badge/license-MIT-8a8a8a" alt="license" />
   <img src="https://img.shields.io/badge/UI-shadcn%20%2B%20Tailwind-111827" alt="ui" />
 </p>
@@ -115,10 +115,10 @@ git clone https://github.com/sanketpatel32/Blunt-code.git; cd Blunt-code
 
 ## ⚡ Quick start
 
-1. **Launch** from Start Menu or `bluntcode.exe` → opens `http://127.0.0.1:<port>` automatically
+1. **Launch** from Start Menu or `bluntcode.exe` → opens your projects in a Windows desktop window using the system WebView2 runtime. Use `--no-browser` for server-only mode.
 2. **Add workspace** → pick a project folder
 3. **Files & paths** (optional) → exclude `dist/`, `vendor/`, or add `.bluntcodeignore` to commit excludes
-4. **Run scan** → first run downloads tools, next runs instant; progress bar `finished/total` + live analyzer pills
+4. **Check project** runs built-in secret and static security checks without tool downloads. Choose **Advanced scan** for linting and deeper analysis. Review any downloads before starting.
 5. **Inspect** → click a finding → source preview with highlight, **Copy location/fingerprint**
 6. **Export** → Markdown / HTML / SARIF / CSV (filters honoured) / JSON — or `Scan history → Prune history --keep 20`
 
@@ -276,7 +276,7 @@ bluntcode agent scan "C:\my-app" --profile quick --fail-on high+  # forces --jso
 | **License Scanner** (built-in) | LICENSE/COPYING + package.json/pyproject/Cargo/composer | Copyleft (AGPL high, GPL medium), file-vs-manifest conflicts, undeclared workspaces |
 | **Pentest Suite** (built-in) | All file types | Static OWASP Top 10 pattern pass (injection sinks, weak crypto, debug endpoints); dynamic probing runs in pentest scans given `--target <url>` (`dast-probe`) or via `bluntcode pentest probe` |
 
-**Profiles** · Quick `Ruff+Biome` · Standard `+Gitleaks+Semgrep+SonarQube+Pentest` · Deep `+OSV+Trivy+Checkov+Ruff extended` · Pentest `Deep + live DAST probe of --target <url>` (static-only without a target)
+**Profiles** · Local `bluntcode scan . --profile local` (built-in security and secrets only) · Quick `Ruff+Biome` · Standard `+Gitleaks+Semgrep+SonarQube+Pentest` · Deep `+OSV+Trivy+Checkov+Ruff extended` · Pentest `Deep + live DAST probe of --target <url>` (static-only without a target)
 
 Ignore at source: `// bluntcode:ignore` or `// bluntcode:ignore secrets.aws-access-key-id reason: test key` · or suppress by fingerprint with reason (500 chars) · or `.bluntcodeignore` patterns (`dir/**`, `**/name`, basename, `#` comments, 1000/64 KiB cap).
 
@@ -286,10 +286,10 @@ Ignore at source: `// bluntcode:ignore` or `// bluntcode:ignore secrets.aws-acce
 
 ```text
 ┌─────────────┐    ┌────────────────────┐    ┌──────────────┐
-│  your disk  │◀──▶│ bluntcode.exe      │◀──▶│ your browser │
+│  your disk  │◀──▶│ bluntcode.exe      │◀──▶│ app window   │
 └─────────────┘    │ loopback 127.0.0.1 │    └──────────────┘
                    └─────────┬──────────┘
-                             ✕  cloud · telemetry · accounts — never
+                             Optional cloud AI and pull request integrations
 ```
 
 ```

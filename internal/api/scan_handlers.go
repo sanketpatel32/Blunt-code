@@ -176,8 +176,8 @@ func (s *Server) startScan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "INVALID_JSON", "Invalid scan request.")
 		return
 	}
-	if input.Profile != "" && input.Profile != "quick" && input.Profile != "standard" && input.Profile != "deep" && input.Profile != "pentest" {
-		fail(w, 400, "INVALID_PROFILE", "profile must be quick, standard, deep, or pentest.")
+	if input.Profile != "" && input.Profile != "local" && input.Profile != "quick" && input.Profile != "standard" && input.Profile != "deep" && input.Profile != "pentest" {
+		fail(w, 400, "INVALID_PROFILE", "profile must be local, quick, standard, deep, or pentest.")
 		return
 	}
 	targetURL, err := scans.NormalizeScanTarget(input.Profile, strings.TrimSpace(input.TargetURL))
@@ -312,8 +312,8 @@ func (s *Server) startDiffScan(w http.ResponseWriter, r *http.Request) {
 		}
 		indexContent = decoded
 	}
-	if input.Profile != "" && input.Profile != "quick" && input.Profile != "standard" && input.Profile != "deep" && input.Profile != "pentest" {
-		fail(w, 400, "INVALID_PROFILE", "profile must be quick, standard, deep, or pentest.")
+	if input.Profile != "" && input.Profile != "local" && input.Profile != "quick" && input.Profile != "standard" && input.Profile != "deep" && input.Profile != "pentest" {
+		fail(w, 400, "INVALID_PROFILE", "profile must be local, quick, standard, deep, or pentest.")
 		return
 	}
 	gate := scans.GateConfig{MaxFindings: input.MaxFindings}
@@ -714,9 +714,9 @@ func (s *Server) scanPlan(w http.ResponseWriter, r *http.Request) {
 		profile = "standard"
 	}
 	switch profile {
-	case "quick", "standard", "deep", "pentest":
+	case "local", "quick", "standard", "deep", "pentest":
 	default:
-		fail(w, 400, "INVALID_PROFILE", "Choose quick, standard, deep, or pentest.")
+		fail(w, 400, "INVALID_PROFILE", "Choose local, quick, standard, deep, or pentest.")
 		return
 	}
 	if s.failRootUnavailable(w, work) {

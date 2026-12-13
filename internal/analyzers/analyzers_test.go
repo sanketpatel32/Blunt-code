@@ -10,25 +10,11 @@ import (
 	"bluntcode/internal/testutil/testpath"
 )
 
-// TestLanguageClassificationMirrorsDiscovery guards the deliberate
-// duplication between this package's languageExtensions/languageOfPath and
-// discovery's classifier: both must map the same extensions to the same
-// language names — and apply the same .env*/Dockerfile basename rules — or
-// per-adapter file filtering would disagree with how files were discovered.
-// discovery does not import this package, so importing it here cannot cycle.
 func TestLanguageClassificationMirrorsDiscovery(t *testing.T) {
-	discoveryExts := discovery.ExtensionLanguages()
-	if len(discoveryExts) <= 10 {
-		t.Fatal("discovery extension table unexpectedly small; the mirror assumption is wrong")
-	}
-	for ext, want := range discoveryExts {
-		if got := languageExtensions[ext]; got != Language(want) {
-			t.Errorf("extension %s: analyzers classifies %q, discovery %q", ext, got, want)
-		}
-	}
-	for ext := range languageExtensions {
-		if _, ok := discoveryExts[ext]; !ok {
-			t.Errorf("extension %s: analyzers classifies it but discovery does not", ext)
+	for ext, want := range discovery.ExtensionLanguages() {
+		path := "src/example" + ext
+		if got := FilesForLanguages([]string{path}, Language(want)); len(got) != 1 {
+			t.Errorf("%s was not routed to %s", path, want)
 		}
 	}
 	for _, path := range []string{".env", ".env.local", "Dockerfile", "ci/Dockerfile.prod", "photo.png", "Makefile", "main.tf", "vars.tfvars", "policy.hcl", "LICENSE", "LICENSE.md", "COPYING.LESSER", "NOTICE", "LICENSE-MIT", "license-checker.config.json"} {
@@ -38,7 +24,7 @@ func TestLanguageClassificationMirrorsDiscovery(t *testing.T) {
 	}
 	// AllLanguages must cover every language discovery can produce.
 	all := AllLanguages()
-	for ext, lang := range discoveryExts {
+	for ext, lang := range discovery.ExtensionLanguages() {
 		if !HasLanguage(all, Language(lang)) {
 			t.Errorf("AllLanguages is missing %s (extension %s)", lang, ext)
 		}

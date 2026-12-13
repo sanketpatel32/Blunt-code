@@ -39,7 +39,7 @@ const COMMANDS: CLICommand[] = [
       'Runs an automated, headless quality and security scan on any folder. Exits 0 when clean and 1 when the gate trips; see Standard Exit Codes for the rest.',
     badge: 'Core / CI Gate',
     flags: [
-      { flag: '--profile', type: 'string', desc: 'Profile: quick, standard, deep, or pentest', def: 'standard' },
+      { flag: '--profile', type: 'string', desc: 'Profile: local, quick, standard, deep, or pentest', def: 'standard' },
       { flag: '--target', type: 'string', desc: 'Pentest profile only: URL of the running app the DAST probe requests (loopback only in offline mode)' },
       { flag: '--fail-on', type: 'severity+', desc: 'Exit 1 if findings remain at or above severity (e.g. high+, critical, medium+)' },
       { flag: '--max-findings', type: 'int', desc: 'Exit 1 if total findings exceed N' },
@@ -69,7 +69,7 @@ const COMMANDS: CLICommand[] = [
     badge: 'Management',
     subcommands: [
       { name: 'list', desc: 'List all registered workspaces with scan metrics', syntax: 'bluntcode workspace list [--json]' },
-      { name: 'add', desc: 'Register a new workspace directory', syntax: 'bluntcode workspace add <path> [--name <name>] [--profile quick|standard|deep|pentest] [--json]' },
+      { name: 'add', desc: 'Register a new workspace directory', syntax: 'bluntcode workspace add <path> [--name <name>] [--profile local|quick|standard|deep|pentest] [--json]' },
       { name: 'show', desc: 'Display workspace metadata, last scan, and tags', syntax: 'bluntcode workspace show <id|path> [--json]' },
       { name: 'tree', desc: 'View file structure, sizes, and excluded paths', syntax: 'bluntcode workspace tree <id|path> [--path <subpath>] [--json]' },
       { name: 'tags', desc: 'View or set workspace tags', syntax: 'bluntcode workspace tags <id|path> [--set "tag1,tag2"] [--json]' },
@@ -78,7 +78,7 @@ const COMMANDS: CLICommand[] = [
     flags: [
       { flag: '--json', type: 'bool', desc: 'Output structured JSON payload' },
       { flag: '--name', type: 'string', desc: 'Custom display name for workspace' },
-      { flag: '--profile', type: 'string', desc: 'Default scan profile (quick, standard, deep, pentest)' },
+      { flag: '--profile', type: 'string', desc: 'Default scan profile (local, quick, standard, deep, pentest)' },
       { flag: '--set', type: 'string', desc: 'Comma-separated tags to assign' },
       { flag: '--path', type: 'string', desc: 'Subpath within workspace for tree inspection' },
     ],

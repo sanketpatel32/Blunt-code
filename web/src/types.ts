@@ -165,6 +165,7 @@ export interface Scan {
 
 /** What discovery selected and why (see core.ScanSnapshot): candidate vs selected file counts, skip reasons, exclusions, and the analyzers the scan enabled. */
 export interface ScanSnapshot {
+  frameworks?: string[];
   candidate_file_count?: number;
   selected_file_count?: number;
   languages?: Record<string, number>;
@@ -522,6 +523,7 @@ export interface PentestProbeResult {
 
 /** Backend discovery and routing before a scan starts. */
 export type ScanPlan = {
+  frameworks?: string[];
   profile: string; candidate_files: number; selected_files: number;
   dependency_inputs: string[]; exclusions: string[]; skip_counts: Record<string, number>;
   analyzers: Array<AnalyzerStatus & { planned: boolean; reason: string }>;

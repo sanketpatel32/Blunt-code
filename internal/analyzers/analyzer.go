@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"bluntcode/internal/discovery"
 	"bluntcode/internal/workspace"
 )
 
@@ -257,6 +258,7 @@ type ToolEnvironment struct {
 // Scan tiers shared by orchestration and adapters. An empty profile string is
 // treated as standard everywhere.
 const (
+	ProfileLocal    = "local"
 	ProfileQuick    = "quick"
 	ProfileStandard = "standard"
 	ProfileDeep     = "deep"
@@ -268,10 +270,10 @@ const (
 // ProfileAllows keeps its historical empty-means-standard rule.
 func ParseProfile(profile string) (string, error) {
 	switch profile {
-	case ProfileQuick, ProfileStandard, ProfileDeep, ProfilePentest:
+	case ProfileLocal, ProfileQuick, ProfileStandard, ProfileDeep, ProfilePentest:
 		return profile, nil
 	default:
-		return "", fmt.Errorf("profile must be quick, standard, deep, or pentest")
+		return "", fmt.Errorf("profile must be local, quick, standard, deep, or pentest")
 	}
 }
 
@@ -412,73 +414,10 @@ func HasLanguage(have []Language, wanted ...Language) bool {
 	return false
 }
 
-// languageExtensions mirrors the discovery classifier's extension map (see
-// discovery.ExtensionLanguages). It is duplicated here so the analyzers
-// package stays importable without discovery; both must classify the same
-// extensions — and apply the same .env*/Dockerfile basename rules — or
-// per-language file filtering would disagree with how files were discovered.
-var languageExtensions = map[string]Language{
-	".py": LanguagePython, ".pyi": LanguagePython,
-	".ts": LanguageTypeScript, ".tsx": LanguageTypeScript, ".mts": LanguageTypeScript, ".cts": LanguageTypeScript,
-	".js": LanguageJavaScript, ".jsx": LanguageJavaScript, ".mjs": LanguageJavaScript, ".cjs": LanguageJavaScript,
-	".go": LanguageGo, ".java": LanguageJava,
-	".kt": LanguageKotlin, ".kts": LanguageKotlin,
-	".cs": LanguageCSharp,
-	".c":  LanguageC, ".h": LanguageC,
-	".cpp": LanguageCPP, ".hpp": LanguageCPP, ".cc": LanguageCPP,
-	".rb": LanguageRuby, ".php": LanguagePHP, ".rs": LanguageRust, ".swift": LanguageSwift, ".scala": LanguageScala,
-	".m": LanguageObjectiveC, ".mm": LanguageObjectiveC,
-	".vue": LanguageVue, ".svelte": LanguageSvelte,
-	".tf": LanguageTerraform, ".tfvars": LanguageTerraform, ".hcl": LanguageTerraform,
-	".css": LanguageCSS, ".scss": LanguageSCSS, ".less": LanguageLess,
-	".html": LanguageHTML, ".htm": LanguageHTML,
-	".json": LanguageJSON, ".jsonc": LanguageJSON,
-	".yaml": LanguageYAML, ".yml": LanguageYAML,
-	".toml": LanguageTOML, ".xml": LanguageXML, ".sql": LanguageSQL, ".graphql": LanguageGraphQL,
-	".sh": LanguageShell, ".bash": LanguageShell, ".zsh": LanguageShell,
-	".ps1": LanguagePowerShell, ".bat": LanguageBatch, ".cmd": LanguageBatch,
-	".md": LanguageMarkdown, ".markdown": LanguageMarkdown, ".txt": LanguageText,
-	".ini": LanguageINI, ".cfg": LanguageINI, ".conf": LanguageINI, ".properties": LanguageProperties,
-	".env": LanguageEnv,
-	".pem": LanguageCertificate, ".key": LanguageCertificate, ".pub": LanguageCertificate,
-}
+// Route exactly the files and language names that discovery classified.
+func languageOfPath(file string) Language { return Language(discovery.Language(file)) }
 
-// languageOfPath classifies a single path with the same extension-first,
-// basename-fallback rules discovery uses, so FilesForLanguages agrees with
-// the walk that produced the file list.
-func languageOfPath(file string) Language {
-	if lang, ok := languageExtensions[strings.ToLower(filepath.Ext(file))]; ok {
-		return lang
-	}
-	switch base := strings.ToLower(filepath.Base(file)); {
-	case base == "dockerfile" || strings.HasPrefix(base, "dockerfile."):
-		return LanguageDockerfile
-	case base == ".env" || strings.HasPrefix(base, ".env."):
-		return LanguageEnv
-	case IsLicenseBaseName(base):
-		return LanguageText
-	}
-	return ""
-}
-
-// IsLicenseBaseName mirrors discovery.IsLicenseFileName (extension-less
-// LICENSE/COPYING/NOTICE artifacts classify as text) so FilesForLanguages
-// agrees with the walk that found the file. The license adapter reuses it to
-// pick license-like files out of its routed selection, whatever their
-// extension (LICENSE.md is markdown, COPYING is text).
-func IsLicenseBaseName(lowerBase string) bool {
-	for _, prefix := range []string{"license", "licence", "copying", "notice"} {
-		if lowerBase == prefix {
-			return true
-		}
-		for _, sep := range []string{".", "-", "_"} {
-			if strings.HasPrefix(lowerBase, prefix+sep) {
-				return true
-			}
-		}
-	}
-	return false
-}
+func IsLicenseBaseName(lowerBase string) bool { return discovery.IsLicenseFileName(lowerBase) }
 
 // AllLanguages returns every language the shared classifier can produce,
 // sorted for deterministic ordering. Adapters that want the broadest
@@ -486,8 +425,8 @@ func IsLicenseBaseName(lowerBase string) bool {
 // enumerating languages and drifting as discovery learns new ones.
 func AllLanguages() []Language {
 	set := map[Language]struct{}{LanguageDockerfile: {}, LanguageEnv: {}}
-	for _, lang := range languageExtensions {
-		set[lang] = struct{}{}
+	for _, lang := range discovery.ExtensionLanguages() {
+		set[Language(lang)] = struct{}{}
 	}
 	out := make([]Language, 0, len(set))
 	for lang := range set {

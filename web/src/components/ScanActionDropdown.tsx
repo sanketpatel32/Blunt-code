@@ -20,6 +20,7 @@ export interface ScanActionDropdownProps {
   /** Shown in the confirmation dialog so the user knows exactly what is about to run; optional because not every caller has the display name. */
   workspaceName?: string;
   defaultProfile?: string;
+  projectCheck?: boolean;
   size?: 'default' | 'sm' | 'lg' | 'icon';
   variant?: 'default' | 'primary' | 'outline' | 'secondary' | 'ghost';
   go: (r: Route) => void;
@@ -35,6 +36,7 @@ export function ScanActionDropdown({
   workspaceId,
   workspaceName,
   defaultProfile = 'standard',
+  projectCheck = false,
   size = 'sm',
   variant = 'default',
   go,
@@ -77,6 +79,12 @@ export function ScanActionDropdown({
     }
   }
 
+  if (projectCheck) return (
+    <Button size={size} disabled={disabled || running} title={disabledReason} onClick={() => void triggerScan('local')}>
+      <ShieldCheck aria-hidden="true" />{running ? 'Starting...' : 'Check project'}
+    </Button>
+  );
+
   return (
     <div
       className={`inline-flex items-stretch rounded-[var(--radius-button)] ${className}`}
@@ -117,12 +125,13 @@ export function ScanActionDropdown({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
-          <DropdownMenuLabel>Scan profiles</DropdownMenuLabel>
+          <DropdownMenuLabel>More checks</DropdownMenuLabel>
+          <DropdownMenuItem onClick={() => setPendingProfile('local')}>Local security check</DropdownMenuItem>
           <DropdownMenuItem onClick={() => setPendingProfile('standard')} className="gap-2 cursor-pointer">
             <Play className="h-4 w-4 text-[var(--color-accent-strong)]" />
             <div className="flex flex-col">
               <span className="font-medium">Standard scan</span>
-              <span className="text-xs text-[var(--color-ink-faint)]">Recommended: full analyzers, a few minutes</span>
+              <span className="text-xs text-[var(--color-ink-faint)]">Lint and security · may download tools</span>
             </div>
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setPendingProfile('quick')} className="gap-2 cursor-pointer">

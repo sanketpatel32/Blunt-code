@@ -62,12 +62,6 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
   const workspace = useLoad((signal) => api.workspace(id, { signal }), [id]);
   const scans = useLoad((signal) => api.scans(id, { signal }), [id]);
   const risk = useLoad((signal) => api.risk(id, { signal }), [id]);
-  const trendSeries = useLoad((signal) => api.trends(id, undefined, { signal }), [id]);
-  // Pre-flight data (IMP-14): what the selected profile will run, whether the
-  // engines are installed, and which exclusions will shape the selection.
-  const analyzers = useLoad(api.analyzers, []);
-  const rules = useLoad((signal) => api.rules(id, { signal }), [id]);
-  const overrides = useLoad((signal) => api.pathOverrides(id, { signal }), [id]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [profile, setProfile] = useState('standard');
@@ -90,7 +84,7 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
   // Declared before the handlers below use it (openSettings reads name/profile).
   const item = workspace.data;
   useEffect(() => {
-    if (item?.default_profile) setProfile(item.default_profile);
+    if (item?.default_profile && item.default_profile !== 'local') setProfile(item.default_profile);
   }, [item?.id, item?.default_profile]);
   const scanHistory = scans.data ?? [];
   // The workspace payload's latest_scan omits the discovery snapshot that scan-list
@@ -165,7 +159,8 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
   if (!item) return <div className="page"><Loading /></div>;
   // Null (not 0) when nothing has completed: an unscanned workspace must not read as "all clear".
   const criticalHigh = latest ? (latest.critical_count ?? 0) + (latest.high_count ?? 0) : null;
-  // Design contract: Run scan is the page's one visible primary; every other
+  const firstVisit = !rawLatest && !latest && !scans.error && !scans.loading;
+  // Design contract: Check project is the page's one visible primary; every other
   // action folds into this overflow menu, destructive Remove last. Navigation
   // is not duplicated here — the sidebar owns Overview / Pentest / Files / History.
   const workspaceMenu: RowMenuItem[] = [
@@ -200,7 +195,7 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
             <span className="sr-only"><LanguageBadges languages={item.languages} /></span>
           </div>
         ) : (
-          <span className="text-xs text-[var(--color-ink-faint)]">No supported source languages found</span>
+          <span className="text-xs text-[var(--color-ink-faint)]">{firstVisit ? 'Languages detected during scan' : 'No supported source languages found'}</span>
         )
       }
       meta={
@@ -222,11 +217,7 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
       }
       actions={
         <div className="workspace-header-actions">
-          <fieldset className="profile-picker segmented" aria-label="Scan profile"><span className="profile-picker-label">Profile</span>{['quick', 'standard', 'deep', 'pentest'].map((value) => <button key={value} type="button" aria-pressed={profile === value} onClick={() => setProfile(value)}>{value}</button>)}</fieldset>
-          {/* The accent-filled default variant is the design system's primary —
-              the shared Button has no 'primary' variant, and passing one
-              rendered the run control unstyled. */}
-          <ScanActionDropdown workspaceId={id} workspaceName={item.name} defaultProfile={profile} size="default" go={go} notify={notify} disabled={item.root_missing === true} disabledReason={item.root_missing ? rootProblemDescription(item) : undefined} />
+          <ScanActionDropdown projectCheck workspaceId={id} size="default" go={go} notify={notify} disabled={item.root_missing === true} disabledReason={item.root_missing ? rootProblemDescription(item) : undefined} />
           <RowMenu label={`Actions for ${item.name}`} items={workspaceMenu} align="end" />
         </div>
       }
@@ -244,19 +235,32 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
       <button type="button" className="button secondary" onClick={() => void workspace.reload()}>Check again</button>
       <button type="button" className="button danger" onClick={() => setDeleteOpen(true)}>Remove workspace</button>
     </section>}
-    {/* Pre-flight: what this profile will run before it runs (IMP-14). */}
-    <PreScanSummary
-      profile={profile}
-      languages={item.languages}
-      analyzers={analyzers.data ?? []}
-      exclusionCount={
-        (rules.data?.rules ?? []).filter((rule) => {
-          const typed = rule as { rule_type?: string; enabled?: boolean };
-          return typed.enabled !== false && typed.rule_type?.includes('exclude');
-        }).length +
-        (overrides.data ?? []).filter((override) => override.mode === 'exclude').length
-      }
-    />
+    <section className="project-check" aria-label="Project checks">
+      <div className="project-scope">
+        <div>
+          <h2>{firstVisit ? 'Start with a local check' : 'Local security check'}</h2>
+          <p>Find exposed secrets and risky code without downloading tools.</p>
+          {!!latest?.snapshot?.frameworks?.length && <p className="project-stack"><strong>Detected</strong> {latest.snapshot.frameworks.join(' · ')}</p>}
+        </div>
+        {!item.root_missing && <button className="button secondary" type="button" onClick={() => go({page:'files', id})}>Review files</button>}
+      </div>
+      <Disclosure label="Advanced scan" hint={profile}>
+        <fieldset className="profile-picker segmented" aria-label="Scan profile">{['quick', 'standard', 'deep', 'pentest'].map((value) => <button key={value} type="button" aria-pressed={profile === value} onClick={() => setProfile(value)}>{value}</button>)}</fieldset>
+        <AdvancedSummary id={id} languages={item.languages} profile={profile} />
+        <ScanActionDropdown workspaceId={id} workspaceName={item.name} defaultProfile={profile} variant="outline" go={go} notify={notify} disabled={item.root_missing === true} />
+      </Disclosure>
+    </section>
+    {rawLatest && rawLatest.state !== 'completed' && <p className="availability-note" role="status">
+      Latest attempt · {rawLatest.state.replaceAll('_', ' ')}. {rawLatest.error_summary}
+      {' '}<button type="button" className="button secondary" onClick={() => go({page:'scan',id:rawLatest.id})}>View scan</button>
+    </p>}
+    {latest?.profile === 'local' && <section className="project-scope" aria-label="Local check results">
+      <div>
+        <h2>{latest.total_findings ?? 0} {(latest.total_findings === 1) ? 'finding' : 'findings'} in local checks</h2>
+        <p>{criticalHigh} critical or high. Use an advanced scan for lint or dependency checks.</p>
+      </div>
+      <button type="button" className="button secondary" onClick={() => go({page:'scan', id:latest.id})}>View results</button>
+    </section>}
     {latest && <p className="availability-note ws-scan-chips" role="note" title={fallbackNotice ?? 'Counts describe this completed scan.'}>
       <span className="viz-card-chip"><CalendarDays className="h-3 w-3" aria-hidden="true" />{date(latest.finished_at ?? latest.started_at)}</span>
       <span className="viz-card-chip"><Gauge className="h-3 w-3" aria-hidden="true" />{latest.profile ?? 'standard'}</span>
@@ -291,7 +295,7 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
     {/* 3 · Verdict — three headline numbers; the rest are one click away.
         Cards grade on the effective (completed) scan; with nothing completed they
         read "—" + "no scan yet" instead of zeros that imply all-clear. */}
-    {!latest && scans.loading ? <SkeletonCards count={6} /> : <section className={`workspace-verdict ${reduced ? '' : 'is-animated'}`} aria-label="Latest scan summary">
+    {firstVisit || latest?.profile === 'local' ? null : !latest && scans.loading ? <SkeletonCards count={3} /> : <section className={`workspace-verdict ${reduced ? '' : 'is-animated'}`} aria-label="Latest scan summary">
       <div className="summary-grid premium">
         <RiskCard risk={risk.data} unscanned={!latest} emptyLabel={emptyVerdictLabel} />
         <PremiumSummaryCard label="Critical + high" emptyLabel={emptyVerdictLabel} value={criticalHigh} tone="high" icon={<ShieldAlert className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.critical_count != null && s.high_count != null ? s.critical_count + s.high_count : undefined) : null} delay={1} />
@@ -315,6 +319,8 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
     {/* 4 · Insights — five diagnostics share one card, one on screen at a time.
         Radix only mounts the selected panel, so the lazy chunks stay unloaded
         until someone actually asks for them. */}
+    {!firstVisit && <>
+    <Disclosure label="Trends, languages and compliance">
     <Tabs defaultValue="trends" className="workspace-insights">
       <div className="workspace-insights-head">
         <h2>Insights</h2>
@@ -329,12 +335,7 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
       </div>
       <TabsContent value="trends">
         <Suspense fallback={<div className="skeleton-chart" role="status" aria-busy="true"><span className="skeleton-chart-label">Loading trends…</span></div>}>
-          <AnalyticsCharts
-            series={trendSeries.data ?? undefined}
-            trends={trendPointsFromScans(scanHistory)}
-            severityCounts={severityCountsFromSummary({ critical_count: latest?.critical_count, high_count: latest?.high_count, medium_count: latest?.medium_count, low_count: latest?.low_count, info_count: latest?.info_count })}
-            languages={coverage}
-          />
+          <ProjectTrends id={id} scanHistory={scanHistory} latest={latest} coverage={coverage} />
         </Suspense>
       </TabsContent>
       <TabsContent value="pentest"><WorkspacePentestInsight workspaceId={id} scanId={latest?.id} go={go} /></TabsContent>
@@ -355,6 +356,7 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
           : <Empty title="Nothing to map yet" icon={<ScanIcon />}>Compliance mapping needs a completed scan.</Empty>}
       </TabsContent>
     </Tabs>
+    </Disclosure>
 
     {/* 5 · Activity — what ran, and what it found. The panel shows the scan that actually
         ran last (even a cancelled one — that is the truthful "latest attempt"); when the
@@ -362,9 +364,43 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
     <section className="split-section workspace-history-section"><div className="workspace-section-card"><h2>Latest scan</h2>{(rawLatest ?? latest) ? <>{fallbackNotice && <p className="muted" role="note">{fallbackNotice}</p>}<p className="muted">{(rawLatest ?? latest)!.state.replaceAll('_', ' ')} · {date((rawLatest ?? latest)!.finished_at ?? (rawLatest ?? latest)!.started_at)}</p>{(rawLatest ?? latest)!.error_summary && <div className="inline-warning">Warning: {(rawLatest ?? latest)!.error_summary}</div>}<AnalyzerStatuses runs={(rawLatest ?? latest)!.analyzer_runs} go={go} /></> : <Empty title="Ready when you are" icon={<ScanIcon />}>Run the first scan to get a combined report.</Empty>}</div><div className="workspace-section-card"><h2>Scan history</h2>{scans.loading ? <SkeletonTable rows={4} cols={10} /> : scans.error ? <ErrorPanel error={scans.error} retry={scans.reload} /> : <HistoryTable scans={scans.data ?? []} go={go} />}</div></section>
 
     {/* 6 · Housekeeping — set once, then ignored. The section's own subtitle explains "Suppress". */}
-    <SuppressionsSection workspaceId={id} notify={notify} />
+    <Disclosure label="Suppressed findings"><SuppressionsSection workspaceId={id} notify={notify} /></Disclosure>
+    </>}
   </div>
   {deleteOpen && <ConfirmationDialog title="Remove this workspace?" description="This removes the saved workspace, file rules, and local scan history from Blunt Code. Your project files will not be changed." confirmLabel="Remove workspace" busy={deleting} onCancel={() => setDeleteOpen(false)} onConfirm={remove} />}</div>;
+}
+
+// Moving these reads into the disclosure children keeps the project overview
+// independent of analyzer probes, exclusion lists and trend history.
+function AdvancedSummary({ id, languages, profile }: { id: string; languages?: string[]; profile: string }) {
+  const analyzers = useLoad(api.analyzers, []);
+  const rules = useLoad((signal) => api.rules(id, { signal }), [id]);
+  const overrides = useLoad((signal) => api.pathOverrides(id, { signal }), [id]);
+  if (analyzers.loading || rules.loading || overrides.loading) return <Loading />;
+  const error = analyzers.error || rules.error || overrides.error;
+  if (error) return <p role="alert">{error}</p>;
+  return <PreScanSummary
+    profile={profile}
+    languages={languages}
+    analyzers={analyzers.data ?? []}
+    exclusionCount={
+      (rules.data?.rules ?? []).filter((rule) => {
+        const typed = rule as { rule_type?: string; enabled?: boolean };
+        return typed.enabled !== false && typed.rule_type?.includes('exclude');
+      }).length +
+      (overrides.data ?? []).filter((override) => override.mode === 'exclude').length
+    }
+  />;
+}
+
+function ProjectTrends({ id, scanHistory, latest, coverage }: { id: string; scanHistory: Scan[]; latest?: Scan; coverage: LanguageCoverage[] }) {
+  const trendSeries = useLoad((signal) => api.trends(id, undefined, { signal }), [id]);
+  return <AnalyticsCharts
+    series={trendSeries.data ?? undefined}
+    trends={trendPointsFromScans(scanHistory)}
+    severityCounts={severityCountsFromSummary({ critical_count: latest?.critical_count, high_count: latest?.high_count, medium_count: latest?.medium_count, low_count: latest?.low_count, info_count: latest?.info_count })}
+    languages={coverage}
+  />;
 }
 
 /** Collapsed-by-default section; children mount on first open so lazy panels are never fetched for someone who does not look. */

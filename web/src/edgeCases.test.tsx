@@ -123,7 +123,7 @@ describe('hostile API fixtures', () => {
     ]);
     const host = await renderAt('/workspaces', fetchMock);
     expectClean(host);
-    expect(host.textContent).toContain('No supported source languages found');
+    expect(host.textContent).toContain('Not detected');
     // Unknown states still render — sentence-cased and neutral-toned by scanStateDisplay.
     expect(host.textContent).toContain('Halfway done');
   });
@@ -176,7 +176,7 @@ describe('hostile API fixtures', () => {
     ]);
     const host = await renderAt('/scans/scan-1', fetchMock);
     expectClean(host);
-    expect(host.textContent).toContain(' profile'); // the scan hero meta linebrow renders above a null-safe report
+    expect(host.textContent).toContain('Unknown profile');
     expect(host.textContent).toContain('All clear'); // zero findings, no filters
     expect(host.textContent).toContain('0 findings fixed'); // fixed: null stays at zero
   });
@@ -247,7 +247,7 @@ describe('hostile API fixtures', () => {
     const host = await renderAt('/settings', fetchMock);
     expectClean(host);
     expect(host.textContent).toContain('Available from local metadata');
-    expect(host.querySelector('button[role="switch"][aria-label="Open browser automatically"]')!.getAttribute('aria-checked')).toBe('false'); // no default painting: a payload without open_browser never shows an assumed-on switch
+    expect(host.querySelector('button[role="switch"][aria-label="Open desktop window automatically"]')!.getAttribute('aria-checked')).toBe('false'); // no default painting: a payload without open_browser never shows an assumed-on switch
   });
 
   it('AboutPage survives empty meta and health payloads', async () => {

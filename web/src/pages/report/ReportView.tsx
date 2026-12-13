@@ -429,7 +429,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   const noFindingsTitle = filters.analyzer ? `${analyzerName(filters.analyzer)} reported no findings` : 'No findings match these filters';
   const noFindingsCopy = filters.analyzer ? 'This analyzer completed without reportable issues for the selected files.' : 'Try clearing one or more filters.';
   /** A completed scan with zero findings and no active filters earns the celebratory panel; anything else keeps the filter-empty messaging. */
-  const allClear = !diffClass && !activeFilterCount && dataScan.state === 'completed' && (dataScan.total_findings ?? 0) === 0;
+  const allClear = !diffClass && !activeFilterCount && dataScan.state === 'completed' && dataScan.total_findings === 0 && !loadedFindings.length;
   const tierEmpty = Boolean(diffClass) && !activeFilterCount;
   const total = findings.total;
   const loadingMore = findings.loading && findings.loadedCount > 0;
@@ -459,6 +459,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     {/* Loop 145 · the raw engine text is still there, on `title`, for anyone
         debugging it. What is on screen is the part a reader can act on. */}
     {data.warnings?.length ? <ReportWarnings warnings={data.warnings} go={go} /> : null}
+    {!allClear && <>
     <div className="analysis-toolbar-spacer" aria-hidden="true" />
     <div className="analysis-toolbar-shell">
       <div className="analysis-toolbar" role="search">
@@ -500,11 +501,12 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
       </div>
     </div>
     <FilterChips filters={filters} onRemove={removeFilter} />
+    </>}
     <div className="analysis-split" data-pane={selected ? 'open' : 'closed'}>
       <div className="findings-col" data-scoped={selected ? 'true' : undefined}>
         {suppressQueue.length > 1 && <p role="status" aria-live="polite">{suppressStatus || `Bulk suppression: the reason you enter applies to all ${suppressQueue.length} selected findings.`}</p>}
         <div className={`finding-list analysis-list${dense ? ' finding-dense' : ''}`}>
-          {findings.initialLoading && !loadedFindings.length ? <SkeletonTable rows={5} cols={5} className="findings-table" /> : findings.initialError && !loadedFindings.length ? <ErrorPanel error={findings.initialError} retry={() => findings.retryPage(1)} /> : total > 0 ? <FindingsTable rows={findings.rows} totalCount={total} ensureIndex={findings.ensureIndex} dense={dense} sort={sort} onSort={changeSort} activeKey={selectedKey} onSelect={(_finding, index) => selectRowIndex(index)} canSuppress={canManageSuppressions} onSuppress={setSuppressing} onBulkSuppress={queueBulkSuppress} selectionReset={selectionEpoch} onRestore={restoreFinding} suppressionReasons={suppressionReasons} notify={notify ?? noopNotify} /> : allClear ? <Empty title="All clear — no findings" tone="positive" icon={<CheckShieldIcon />}>Every analyzer finished and found nothing to flag. Nice work.</Empty> : tierEmpty ? <Empty title={`No ${diffClass === 'not_evaluated' ? 'unevaluated' : diffClass} findings`} icon={<CheckShieldIcon />}>{DIFF_TIER_EMPTY[diffClass!]}</Empty> : <Empty title={noFindingsTitle} icon={<MagnifierIcon />}>{noFindingsCopy}</Empty>}
+          {findings.initialLoading && !loadedFindings.length ? <SkeletonTable rows={5} cols={5} className="findings-table" /> : findings.initialError && !loadedFindings.length ? <ErrorPanel error={findings.initialError} retry={() => findings.retryPage(1)} /> : total > 0 ? <FindingsTable rows={findings.rows} totalCount={total} ensureIndex={findings.ensureIndex} dense={dense} sort={sort} onSort={changeSort} activeKey={selectedKey} onSelect={(_finding, index) => selectRowIndex(index)} canSuppress={canManageSuppressions} onSuppress={setSuppressing} onBulkSuppress={queueBulkSuppress} selectionReset={selectionEpoch} onRestore={restoreFinding} suppressionReasons={suppressionReasons} notify={notify ?? noopNotify} /> : allClear && dataScan.profile === 'local' ? <Empty title="No findings in local checks" icon={<CheckShieldIcon />}>The built-in checks found no exposed secrets or risky code patterns. Lint and dependency checks were outside this scan.</Empty> : allClear ? <Empty title="All clear — no findings" tone="positive" icon={<CheckShieldIcon />}>Every analyzer finished and found nothing to flag. Nice work.</Empty> : tierEmpty ? <Empty title={`No ${diffClass === 'not_evaluated' ? 'unevaluated' : diffClass} findings`} icon={<CheckShieldIcon />}>{DIFF_TIER_EMPTY[diffClass!]}</Empty> : <Empty title={noFindingsTitle} icon={<MagnifierIcon />}>{noFindingsCopy}</Empty>}
         </div>
         {(total > 0 || loadingMore) && <div className="load-more">
           <span className="load-more-status">Loaded {findings.loadedCount} of {total}</span>

@@ -116,7 +116,13 @@ describe('keyboard journey through the core flow', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(window.location.pathname).toBe('/workspaces/ws-1');
 
-    // 3) Start the scan from the focused primary action — a scan runs for minutes, so the click confirms first.
+    // Advanced scans still require review before downloads.
+    const advanced = [...host.querySelectorAll('summary')].find((el) => el.textContent?.includes('Advanced scan'))!;
+    await act(async () => {
+      advanced.focus();
+      advanced.click();
+      advanced.parentElement!.dispatchEvent(new Event('toggle'));
+    });
     const runScan = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Run scan')!;
     expect(runScan).toBeInstanceOf(HTMLElement);
     await act(async () => { runScan.focus(); expect(document.activeElement).toBe(runScan); runScan.click(); });
