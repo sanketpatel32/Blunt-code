@@ -331,7 +331,7 @@ func TestStaticHandlerSetsUICSP(t *testing.T) {
 	// the baseline guarantees (default-src, frame-ancestors) must survive.
 	for _, want := range []string{
 		"default-src 'self'",
-		"script-src 'self' 'sha256-gMFUVisKoRJ8huq/bU22WXwXuGkvf3qxmHf5PFpFc/I='",
+		"script-src 'self' 'sha256-e/YIZ0VMxflgj+hz2ppg3WyrCCHpLmimSugXJV2Let4='",
 		"style-src 'self' 'unsafe-inline'",
 		"frame-ancestors 'none'",
 	} {
