@@ -1,11 +1,11 @@
 # Blunt Code — llm.txt for AI agents
 
 > Blunt Code is a local-first code quality & security analyzer for Windows. One `bluntcode.exe` runs Ruff, Biome, Gitleaks, Semgrep, SonarQube, and OSV Scanner, Trivy, and Checkov on deep scans, plus the built-in Pentest & Vulnerability Suite and secrets/TODO/license detectors on loopback 127.0.0.1 (no cloud, no telemetry). Use headless `bluntcode scan` for automation/CI.
-- **Version:** 0.53.1 (2026-12-08)
+- **Version:** 0.54.0 (2026-12-13)
 - **Repo:** https://github.com/sanketpatel32/Blunt-code
 - **Platform:** Windows 10/11 amd64, standard user, no admin, no global Python/Java/Node
 - **License:** MIT (`LICENSE`), third-party notices (`THIRD_PARTY_NOTICES.md`)
-- **Latest release ZIP:** `BluntCode-0.53.1-windows-amd64.zip` + `.sha256`
+- **Latest release ZIP:** `BluntCode-0.54.0-windows-amd64.zip` + `.sha256`
 
 ## When to use Blunt Code (agent decision tree)
 
@@ -50,12 +50,12 @@
 ## CLI reference (agent-relevant)
 
 ```
-bluntcode [path] [--no-browser] [--port N] [--version]   # launch web UI (loopback)
+bluntcode [path] [--no-browser] [--port N] [--version]   # Windows desktop, --no-browser for the local server only
 bluntcode help | --help | -h
 bluntcode cli [command]                                     # reference manual and syntax
 bluntcode doctor [--json] [--fix]                         # diagnostics + optional self-heal
 bluntcode config [--json]                                 # effective config (paths, env, tool versions)
-bluntcode scan <path> [--profile quick|standard|deep|pentest] [--target <url>] [--format text|json|github|sarif|csv|jsonl|markdown]
+bluntcode scan <path> [--profile local|quick|standard|deep|pentest] [--target <url>] [--format text|json|github|sarif|csv|jsonl|markdown]
                     [--json] [--quiet] [--timeout 30m] [--output FILE] [--save-baseline FILE]
                     [--fail-on critical,high,...|high+] [--max-findings N]
                     [--baseline <scan-id|./file.sarif>] [--gate-analyzer a,b] [--gate-category c,d]
@@ -155,6 +155,8 @@ Auth: every route except `GET /api/v1/health` needs the per-launch token: `Autho
 - Suppression: `POST /workspaces/{id}/suppressions {"fingerprint":"64hex","reason":"..."}` (500 chars), hides from next scan, reports, gate
 
 ## Scan profiles & analyzers
+
+Use --profile local for built-in secret and static checks without installing external tools.
 
 - **quick:** ruff+biome
 - **standard:** +gitleaks +semgrep (25-rule local pack) +sonarqube +license-scan (built-in copyleft/conflict/undeclared detection) +pentest (static OWASP pattern pass) +built-in secrets/todo scans (polyglot, 10m sonar startup, env `BLUNTCODE_SONAR_STARTUP_TIMEOUT`)
