@@ -6,4 +6,4 @@ package selfupdate
 // the pair with `go run ./cmd/releasesign keygen`, keep the private key out
 // of the repository, and paste the public key here (or inject it with
 // -ldflags "-X bluntcode/internal/selfupdate.ReleaseSigningKey=...").
-var ReleaseSigningKey = ""
+var ReleaseSigningKey = "NM5eXm+7kxmfe3Jr5IdmRTCbWiLGT4HMJ4QCz3PvOyw="

@@ -21,6 +21,22 @@ records differ for older versions:
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-13
+
+### Added
+- Windows now opens a desktop window using Microsoft Edge WebView2. Start with a project path to go straight to its overview, or use `--no-browser` for server-only mode.
+- **Check project** and `bluntcode scan . --profile local` run built-in secret and static security checks without downloading tools. Choose an advanced scan for lint or dependency analysis.
+- Project checks identify frameworks including TanStack Start, Router and Query from selected manifests. File discovery now recognizes Dart, Elixir, Zig, Julia, Astro and other source types.
+- Windows and Linux release checksums now carry Ed25519 signatures. The in-app updater in this version verifies signed checksums for future updates.
+
+### Changed
+- Project pages put the next action and findings first. Advanced checks, trends and suppression details load on demand.
+- Scans collect Git metadata in one call and reuse a line index for repeated Biome findings in the same file.
+
+### Fixed
+- Local checks compare with other local checks. Their results describe the coverage without assigning an overall project grade.
+- The desktop theme loads correctly on first paint.
+
 ## [0.53.1] - 2026-12-08
 
 ### Changed
