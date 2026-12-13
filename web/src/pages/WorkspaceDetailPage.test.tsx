@@ -68,7 +68,13 @@ async function renderElement(ui: ReactElement) {
   return host;
 }
 
+async function expand(host: HTMLElement, label: string) {
+  const details = [...host.querySelectorAll('details')].find((el) => el.querySelector('summary')?.textContent?.includes(label))!;
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); });
+}
+
 async function openLanguagesTab(host: HTMLElement) {
+  await expand(host, 'Trends, languages');
   const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((button) => button.textContent === 'Languages');
   expect(tab).toBeInstanceOf(HTMLElement);
   // Radix tabs activate on mousedown, which jsdom's click() does not synthesize.
@@ -90,6 +96,7 @@ afterEach(async () => {
 describe('WorkspaceDetailPage per-language coverage', () => {
   it('hides the unfinished Dependencies insight tab without leaving a gap', async () => {
     const host = await render(detailFetchMock({ scans: [scanRow({ snapshot: { languages: { Go: 3 } } })] }));
+    await expand(host, 'Trends, languages');
     const tabs = [...host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
     expect(tabs).toEqual(['Trends', 'Pentest & OWASP', 'Severity', 'Languages', 'Compliance']);
   });
@@ -175,20 +182,25 @@ describe('WorkspaceDetailPage cancelled-latest fallback (C2)', () => {
     // The panel still truthfully reports the attempt that ran last.
     expect(host.textContent).toContain('cancelled ·');
 
+    await expand(host, 'Advanced scan');
     // C4: analyzer rows read like products; the raw id never leaks into the text.
     expect(host.textContent).toContain("No analyzers match this project's languages yet.");
     expect(host.textContent).not.toContain('gitleaks-secrets');
   });
 
-  it('renders an unscanned workspace as "—" with a "no scan yet" caption instead of zeros', async () => {
-    const workspace = workspacePayload({ latest_scan: undefined });
-    const host = await render(detailFetchMock({ scans: [] }, workspace));
+  it('shows a first check instead of placeholder metrics for a new project', async () => {
+    const host = await render(detailFetchMock({ scans: [] }, workspacePayload({ latest_scan: undefined })));
+    expect(host.querySelector('.workspace-verdict')).toBeNull();
+    expect(host.textContent).toContain('Start with a local check');
+    expect(host.textContent).not.toContain('no scan yet');
+  });
 
-    const verdict = host.querySelector('section[aria-label="Latest scan summary"]');
-    const values = [...verdict!.querySelectorAll('.summary-grid strong')].map((el) => el.textContent);
-    expect(values.length).toBeGreaterThan(0);
-    expect(values.every((value) => value === '—')).toBe(true); // risk + crit/high + total: no fake 0s
-    expect(verdict?.textContent).toContain('no scan yet');
+  it('labels limited coverage and shows framework evidence without assigning a grade', async () => {
+    const local = scanRow({ profile: 'local', snapshot: { frameworks: ['TanStack Start'] } });
+    const host = await render(detailFetchMock({ scans: [local] }, workspacePayload({ latest_scan: local })));
+    expect(host.textContent).toContain('TanStack Start');
+    expect(host.textContent).toContain('3 findings in local checks');
+    expect(host.querySelector('.workspace-verdict')).toBeNull();
   });
 });
 
@@ -261,8 +273,9 @@ describe('WorkspacePage missing workspace folder (#62)', () => {
     expect(panel?.getAttribute('role')).toBe('alert');
     expect(panel?.textContent).toContain('Folder missing');
     expect(panel?.textContent).toContain('C:\\code\\claire-frontend no longer exists');
-    const runScan = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Run scan'))!;
+    const runScan = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Check project'))!;
     expect(runScan.disabled).toBe(true);
+    await expand(host, 'Advanced scan');
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Scan options"]')!.disabled).toBe(true);
     const remove = [...panel!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Remove workspace')!;
     await act(async () => { remove.click(); });
@@ -273,7 +286,7 @@ describe('WorkspacePage missing workspace folder (#62)', () => {
     const host = await render(detailFetchMock({ items: [scanRow()], total: 1 }, workspacePayload({ root_missing: false })));
     expect(host.querySelector('.root-missing-panel')).toBeNull();
     expect(host.querySelector('.root-missing-badge')).toBeNull();
-    const runScan = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Run scan'))!;
+    const runScan = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Check project'))!;
     expect(runScan.disabled).toBe(false);
   });
 });

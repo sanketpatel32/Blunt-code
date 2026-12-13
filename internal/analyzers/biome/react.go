@@ -103,7 +103,7 @@ func manifestReact(root string) (ReactDetection, bool) {
 			continue // malformed: fall through to the import heuristic
 		}
 		for _, group := range []map[string]string{manifest.Dependencies, manifest.DevDependencies} {
-			for _, name := range []string{"react", "react-dom"} {
+			for _, name := range []string{"react", "react-dom", "next", "@tanstack/react-start", "@tanstack/react-router"} {
 				if version, ok := group[name]; ok {
 					return ReactDetection{Detected: true, Reason: fmt.Sprintf("%s %s found in %s", name, version, manifestLabel(root, path))}, true
 				}

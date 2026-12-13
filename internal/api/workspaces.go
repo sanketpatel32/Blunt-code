@@ -392,8 +392,8 @@ func (s *Server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 		if profile == "" {
 			profile = "standard"
 		}
-		if !oneOf(profile, "quick", "standard", "deep", "pentest") {
-			fail(w, 400, "INVALID_PROFILE", "default_profile must be quick, standard, deep, or pentest.")
+		if !oneOf(profile, "local", "quick", "standard", "deep", "pentest") {
+			fail(w, 400, "INVALID_PROFILE", "default_profile must be local, quick, standard, deep, or pentest.")
 			return
 		}
 		current.DefaultProfile = profile

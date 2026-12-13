@@ -1043,7 +1043,9 @@ func (d *DB) ReportPath(ctx context.Context, scanID string) (string, error) {
 
 func (d *DB) PreviousCompletedScanID(ctx context.Context, workspaceID, currentScanID string) (string, error) {
 	var id string
-	err := d.SQL.QueryRowContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND id<>? AND kind='full' AND state IN ('completed','completed_with_warnings') ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT 1`, workspaceID, currentScanID).Scan(&id)
+	err := d.SQL.QueryRowContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND id<>?
+        AND (profile='local')=COALESCE((SELECT profile='local' FROM scans WHERE id=?),0)
+        AND kind='full' AND state IN ('completed','completed_with_warnings') ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT 1`, workspaceID, currentScanID, currentScanID).Scan(&id)
 	return id, err
 }
 

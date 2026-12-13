@@ -22,6 +22,7 @@ var ErrWorkspaceRootMissing = errors.New("workspace root unavailable")
 // ScanPlan describes current inputs and routing without starting a scan.
 // Files may change between this review and the subsequent scan's discovery.
 type ScanPlan struct {
+	Frameworks       []string          `json:"frameworks,omitempty"`
 	Profile          string            `json:"profile"`
 	CandidateFiles   int               `json:"candidate_files"`
 	SelectedFiles    int               `json:"selected_files"`
@@ -77,6 +78,7 @@ func (s *Service) Plan(ctx context.Context, work core.Workspace, profile string,
 	}
 	_, selected, byLanguage := scanInputs(work.RootPath, found.Files)
 	plan := ScanPlan{Profile: profile, CandidateFiles: len(found.Files), SelectedFiles: len(selected), DependencyInputs: found.DependencyInputs, Exclusions: excludes, SkipCounts: found.SkipCounts, Analyzers: []PlannedAnalyzer{}}
+	plan.Frameworks = discovery.Frameworks(ctx, work.RootPath, found.Files)
 	setupSeen := map[string]bool{}
 	setupIDs := []string{}
 	for _, status := range s.AnalyzerStatuses(ctx) {

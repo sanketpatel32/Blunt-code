@@ -129,6 +129,7 @@ export function WorkspacesPage({ go, onAdd, notify }: { go: (r: Route) => void; 
     <div className="page page-workspaces">
       <PageHeader
         title="Workspaces"
+        meta={total > 0 ? 'Open a project to run a local check or review its findings.' : undefined}
         actions={total > 0 ? addPrimary : undefined}
       />
       {state.loading ? <SkeletonTable rows={8} cols={6} /> : state.error ? <ErrorPanel error={state.error} retry={state.reload} /> : !total && !hasFilter ? (
@@ -254,7 +255,7 @@ const MAX_LANG_DOTS = 3;
 /** Languages column: up to three color dots (lib/format languageColor) plus a "+N" tag; the full list lives in the tooltip and for screen readers. */
 function LanguagesCell({ languages }: { languages?: string[] }) {
   const langs = languages ?? [];
-  if (!langs.length) return <td data-label="Languages" className="ws-cell-langs"><span className="ws-none" title="No supported source languages found">none<span className="sr-only">No supported source languages found</span></span></td>;
+  if (!langs.length) return <td data-label="Languages" className="ws-cell-langs"><span className="ws-none">Not detected</span></td>;
   const shown = langs.slice(0, MAX_LANG_DOTS);
   const extra = langs.length - shown.length;
   const names = langs.map((language) => languageNames[language] ?? language).join(', ');
@@ -349,7 +350,7 @@ function WorkspaceRow({ workspace, go, onScan, onRemove }: { workspace: Workspac
   // column reports on, through the same lib/risk math the Risk board uses, so a
   // grade here can never disagree with the one on Home.
   const graded = gradedScan(workspace);
-  const score = graded ? riskScore(severityCountsOf(graded)) : null;
+  const score = graded && graded.profile !== 'local' ? riskScore(severityCountsOf(graded)) : null;
   const grade = score == null ? null : riskGrade(score);
   return (
     <tr className={missing ? 'ws-row-missing' : undefined}>
@@ -369,7 +370,7 @@ function WorkspaceRow({ workspace, go, onScan, onRemove }: { workspace: Workspac
       <LanguagesCell languages={workspace.languages} />
       {/* "Never scanned" is only true when no scan exists at all — a failed
           latest scan still ran, so it grades as a dash, not a contradiction. */}
-      <td data-label="Risk" className="ws-cell-risk">{grade ? <span className="ws-risk" title={`Weighted risk score ${score} from the latest finished scan`}><GradeTile grade={grade} size="sm" announce /></span> : workspace.latest_scan ? <span className="ws-none" title="The latest scan did not finish, so there is no grade yet">—</span> : <span className="ws-none">Never scanned</span>}</td>
+      <td data-label="Risk" className="ws-cell-risk">{graded?.profile === 'local' ? <span className="ws-none">Local only</span> : grade ? <span className="ws-risk" title={`Weighted risk score ${score} from the latest finished scan`}><GradeTile grade={grade} size="sm" announce /></span> : workspace.latest_scan ? <span className="ws-none" title="The latest scan did not finish, so there is no grade yet">—</span> : <span className="ws-none">Never scanned</span>}</td>
       <FindingsCell workspace={workspace} />
       <LastScanCell workspace={workspace} />
       {/* Buttons inside must not double-fire the row's open-on-click. */}

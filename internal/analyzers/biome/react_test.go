@@ -30,6 +30,15 @@ func TestDetectReact(t *testing.T) {
 		wantReasonSubstr string
 	}{
 		{
+			name: "TanStack Start declares React without a direct react entry",
+			arrange: func(t *testing.T, root string) []string {
+				writeFile(t, filepath.Join(root, "package.json"), `{"dependencies":{"@tanstack/react-start":"1"}}`)
+				return nil
+			},
+			want:             true,
+			wantReasonSubstr: "@tanstack/react-start",
+		},
+		{
 			name: "react in dependencies",
 			arrange: func(t *testing.T, root string) []string {
 				writeFile(t, filepath.Join(root, "package.json"), `{"name":"app","dependencies":{"react":"^18.2.0","vue":"no"}}`)

@@ -59,6 +59,7 @@ func (a *Adapter) SupportedLanguages() []analyzers.Language {
 		analyzers.LanguageGo, analyzers.LanguageJava, analyzers.LanguageKotlin,
 		analyzers.LanguageCSharp, analyzers.LanguageC, analyzers.LanguageCPP,
 		analyzers.LanguageRuby, analyzers.LanguagePHP, analyzers.LanguageRust,
+		"dart", "elixir", "haskell", "clojure", "erlang", "fsharp", "lua", "zig", "ocaml", "perl", "r", "julia", "astro", "solidity", "groovy",
 		analyzers.LanguageSwift, analyzers.LanguageScala, analyzers.LanguageObjectiveC,
 		analyzers.LanguageVue, analyzers.LanguageSvelte,
 		analyzers.LanguageShell, analyzers.LanguagePowerShell, analyzers.LanguageBatch,

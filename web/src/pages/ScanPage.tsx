@@ -157,7 +157,8 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
   const critical = counts.critical ?? 0;
   const score = riskScore(counts);
   const graded = current.state === 'completed' || current.state === 'completed_with_warnings';
-  const grade = graded && total > 0 ? riskGrade(score) : null;
+  const localCheck = current.profile === 'local' && !diffScan;
+  const grade = graded && total > 0 && !localCheck ? riskGrade(score) : null;
   // Zero findings only mean "all clear" when coverage was complete; a warned
   // scan (failed or degraded analyzers) must never present a clean bill.
   const incomplete = current.state === 'completed_with_warnings';
@@ -198,8 +199,8 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
         : interrupted ? 'Scan interrupted'
           : diffScan ? DIFF_HEADLINES[diffVerdict ?? ''] ?? 'Diff scanned'
           : total === 0
-            ? incomplete ? 'No findings' : 'All clear'
-            : bandFor(riskGrade(score)).label;
+            ? incomplete ? 'No findings' : current.profile === 'local' ? 'No local findings' : 'All clear'
+            : localCheck ? 'Local security findings' : bandFor(riskGrade(score)).label;
   /* Real counts, still exact. `count()` formats 2899 as "2,899" for reading;
      the aria-label keeps the raw digits so assistive tech is not read a
      comma-separated number one character at a time. */
@@ -220,6 +221,8 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
         <div className="scan-hero-title-row" title={explanation ?? undefined}>
           {diffVerdict && !live
             ? <GradeTile grade={null} placeholder={diffVerdict === 'pass' ? '✓' : diffVerdict === 'block' ? '✕' : '!'} tone={diffVerdict === 'pass' ? 'clear' : 'warning'} size="lg" className="scan-grade scan-grade-clear" />
+            : localCheck && graded && total > 0
+            ? <GradeTile grade={null} placeholder="!" tone="warning" size="lg" className="scan-grade" />
             : graded && grade
             ? <GradeTile grade={grade} size="lg" flip className={`scan-grade${coveragePartial(coverage) ? ' grade-provisional' : ''}`} />
             : current.state === 'failed' || current.state === 'cancelled'
@@ -243,7 +246,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
               {/* The scan's identity rides the meta line under the verdict,
                   not an eyebrow above it (54): profile, outcome, then times. */}
               <span className={`scan-state-badge variant-${state.variant}`}>{state.label}</span>
-              <span>{current.profile} profile</span>
+              <span>{current.profile === 'local' ? 'Secrets and static security only' : (current.profile || 'Unknown') + ' profile'}</span>
               <span>Started {startedText}</span>
               <span aria-hidden="true">·</span>
               <span>{live ? `elapsed ${durationText}` : durationText}</span>
@@ -295,7 +298,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
         {current.error_summary && <div className="inline-warning">{current.error_summary}</div>}
       </aside>
     </section>}
-    {terminal && total > 0 && !diffScan && <section className="analysis-verdict verdict-card" data-tone={heroTone} aria-label="Verdict">
+    {terminal && total > 0 && !diffScan && !localCheck && <section className="analysis-verdict verdict-card" data-tone={heroTone} aria-label="Verdict">
       <div className="verdict-distro">
         <h2 className="sr-only">Findings by severity</h2>
         <div className="verdict-distro-donut"><SeverityDonut counts={counts} size={132} /></div>
@@ -321,7 +324,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
         <div className="verdict-stat"><dt><Cpu className="verdict-stat-icon" aria-hidden="true" />Analyzers ran</dt><dd>{coverage ? `${coverage.succeeded} of ${coverage.total}` : '—'}</dd></div>
       </dl>
     </section>}
-    {terminal && total > 0 && !diffScan && <ScanFacets scanId={id} />}
+    {terminal && total > 0 && !diffScan && !localCheck && <ScanFacets scanId={id} />}
     {current.state === 'failed' && <section className="scan-failed-panel" role="alert">
       <AlertOctagon className="scan-failed-icon" aria-hidden="true" />
       <div className="scan-failed-copy">

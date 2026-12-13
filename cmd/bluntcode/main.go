@@ -11,15 +11,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
 	"mime"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,7 +130,7 @@ func runServer(args []string) {
 	var port int
 	flags := flag.NewFlagSet("bluntcode", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
-	flags.BoolVar(&noBrowser, "no-browser", false, "do not open a browser")
+	flags.BoolVar(&noBrowser, "no-browser", false, "run without a desktop window")
 	flags.BoolVar(&showVersion, "version", false, "print version")
 	flags.IntVar(&port, "port", defaultPort, "loopback port (0 selects a free port)")
 	// Flags may appear before or after the workspace path so the documented
@@ -170,10 +167,13 @@ func runServer(args []string) {
 		fatal(err)
 	}
 	defer release()
+	desktopPath := "workspaces"
 	if workspacePath != "" {
-		if _, err := ensureWorkspace(context.Background(), app.db, workspacePath); err != nil {
+		work, err := ensureWorkspace(context.Background(), app.db, workspacePath)
+		if err != nil {
 			fatal(err)
 		}
+		desktopPath += "/" + work.ID
 	}
 	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
@@ -208,9 +208,7 @@ func runServer(args []string) {
 	fmt.Println("Blunt Code listening on " + url)
 	fmt.Println("Sign in: " + signInURL(url, server.Token()))
 	app.logger.Info("server started", "url", url)
-	if !noBrowser && app.settings.OpenBrowser {
-		openBrowser(signInURL(url, server.Token()), app.logger)
-	}
+
 	// ReadTimeout covers header+body together so a client trickling a request
 	// body can't hold a connection (and its DB slot) forever. WriteTimeout is
 	// deliberately unset: scan progress streams over SSE with no deadline.
@@ -246,7 +244,22 @@ func runServer(args []string) {
 		<-interrupt
 		shutdown()
 	}()
-	if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
+	served := make(chan struct{})
+	var serveErr error
+	go func() {
+		serveErr = httpServer.Serve(listener)
+		close(served)
+	}()
+	if !noBrowser && app.settings.OpenBrowser && desktopSupported {
+		if err := runDesktop(signInURL(url+desktopPath, server.Token()), served); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			app.logger.Error("desktop unavailable", "error", err)
+		}
+		shutdown()
+	}
+	<-served
+	shutdown() // wait for shutdown to finish before releasing the database
+	if err := serveErr; err != nil && err != http.ErrServerClosed {
 		fatal(err)
 	}
 }
@@ -343,7 +356,7 @@ func runDoctor(args []string) {
 // inline style attributes. If the bootstrap script changes, recompute the
 // hash over the exact bytes between <script> and </script>;
 // TestStaticCSPPinsEveryInlineScript fails until you do.
-const staticCSP = "default-src 'self'; script-src 'self' 'sha256-gMFUVisKoRJ8huq/bU22WXwXuGkvf3qxmHf5PFpFc/I=' 'sha256-5cuB1BKCBtUuOMySBrtbv4LQB8QO7+fz4bEqN0UokDY='; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+const staticCSP = "default-src 'self'; script-src 'self' 'sha256-e/YIZ0VMxflgj+hz2ppg3WyrCCHpLmimSugXJV2Let4=' 'sha256-iOdmHQ5cJzZc7Qaz65AsPWYgOseFSOBpZEq1kUkgAgg='; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
 
 // Cache policy for the embedded UI. Bundle names under /assets/ carry a Vite
 // content hash, so their bytes never change for a given URL and browsers may
@@ -542,14 +555,6 @@ func assetLike(name string) bool {
 	}
 	return false
 }
-func openBrowser(url string, logger *slog.Logger) {
-	if runtime.GOOS != "windows" {
-		return
-	}
-	if err := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url).Start(); err != nil {
-		logger.Warn("could not open browser", "error", err)
-	}
-}
 
 // boundPort extracts the loopback port from a bound listener, or 0 when the
 // address is not a TCP address.
@@ -678,7 +683,9 @@ func handoffToPort(port int, noBrowser bool) bool {
 		fmt.Println("Sign in: " + signInURL(url, token))
 	}
 	if !noBrowser {
-		openBrowser(signInURL(url, token), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err := runDesktop(signInURL(url+"workspaces", token), nil); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
 	}
 	return true
 }
@@ -708,7 +715,7 @@ func fatal(err error) { fmt.Fprintln(os.Stderr, "bluntcode:", err); os.Exit(1) }
 func printHelp(w io.Writer) {
 	fmt.Fprintln(w, "Blunt Code "+version+" - local code quality and security analysis for Windows")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "  bluntcode [path] [--no-browser] [--port N]   start the web app (default command)")
+	fmt.Fprintln(w, "  bluntcode [path] [--no-browser] [--port N]   start Blunt Code (desktop on Windows)")
 	fmt.Fprintln(w, "  "+scanUsage)
 	fmt.Fprintln(w, "  "+hookInstallUsage)
 	fmt.Fprintln(w, "  "+pruneUsage)

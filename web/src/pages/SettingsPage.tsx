@@ -174,14 +174,14 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
           {saving && <p className="settings-saving" role="status"><span className="spinner" aria-hidden="true" />{t('settings.saving')}</p>}
           <div className="setting">
             <div>
-              <h3>Open browser automatically</h3>
-              <p>Open the local interface when Blunt Code starts.</p>
+              <h3>Open desktop window automatically</h3>
+              <p>Show the app window on Windows. Turn this off to run only the local server.</p>
             </div>
             {settings.data ? (
               <Toggle
                 on={Boolean(settings.data.open_browser)}
                 disabled={saving}
-                label="Open browser automatically"
+                label="Open desktop window automatically"
                 onToggle={() => void save({ open_browser: !(settings.data?.open_browser ?? false) })}
               />
             ) : (

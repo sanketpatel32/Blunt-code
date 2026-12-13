@@ -137,7 +137,7 @@ func printScanDoc(w io.Writer) {
 	fmt.Fprintln(w, "  130  second Ctrl+C pressed - immediate exit")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "OPTIONS:")
-	fmt.Fprintln(w, "  --profile quick|standard|deep|pentest  Select analyzer depth (default: standard)")
+	fmt.Fprintln(w, "  --profile local|quick|standard|deep|pentest  Select analyzer depth (default: standard)")
 	fmt.Fprintln(w, "  --target <url>                 Pentest only: running app the DAST probe requests (same host only; loopback only offline)")
 	fmt.Fprintln(w, "  --fail-on <severity+>          Exit 1 if findings remain at or above severity (e.g. high+, critical)")
 	fmt.Fprintln(w, "  --max-findings N               Exit 1 if total findings exceed N")

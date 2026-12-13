@@ -3934,6 +3934,24 @@ dialog.modal-dialog, .code-preview { scrollbar-width: thin; scrollbar-color: var
 .workspace-verdict.is-animated > .summary-grid > .premium-card:nth-child(3) { animation-delay: calc(2 * var(--dur-stagger)); }
 
 /* ── Progressive disclosure ────────────────────────────────────── */
+.project-check { display: grid; gap: var(--space-sm); min-inline-size: 0; }
+.project-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-lg);
+  border: var(--rule) solid var(--color-rule-faint);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+.project-scope > div { flex: 1 1 20rem; min-inline-size: 0; }
+.project-scope h2 { font-size: var(--text-md); font-weight: 600; }
+.project-scope p { margin-block-start: var(--space-xs); font-size: var(--text-sm); color: var(--color-ink-soft); overflow-wrap: anywhere; }
+.project-check .project-stack { margin-block-start: var(--space-xs); }
+.project-check .workspace-disclosure-panel { display: grid; justify-items: start; gap: var(--space-sm); }
+.project-check .profile-picker { flex-wrap: wrap; min-inline-size: 0; }
 .workspace-disclosure {
   border: var(--rule) solid var(--color-rule-faint);
   border-radius: var(--radius-md);

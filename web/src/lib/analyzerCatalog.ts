@@ -8,12 +8,12 @@ export type AnalyzerMeta = {
   severityDefault: 'critical' | 'high' | 'medium' | 'low' | 'info';
   icon: string;
   docUrl: string;
-  enabledByProfile: Array<'quick' | 'standard' | 'deep' | 'pentest'>;
+  enabledByProfile: Array<'local' | 'quick' | 'standard' | 'deep' | 'pentest'>;
   description: string;
 };
 
 /** Languages discovery currently classifies — must stay in sync with internal/discovery/discovery.go and internal/analyzers/analyzer.go. */
-export const ALL_LANGUAGES = ['python', 'javascript', 'typescript', 'go', 'java', 'kotlin', 'csharp', 'c', 'cpp', 'ruby', 'php', 'rust', 'swift', 'scala', 'dart', 'elixir', 'haskell', 'clojure', 'erlang', 'fsharp', 'lua', 'zig', 'ocaml', 'perl', 'objective-c', 'vue', 'svelte', 'html', 'css', 'scss', 'json', 'yaml', 'toml', 'xml', 'sql', 'graphql', 'shell', 'powershell', 'batch', 'markdown', 'dockerfile', 'env', 'terraform', 'certificate'] as const;
+export const ALL_LANGUAGES = ['python', 'javascript', 'typescript', 'go', 'java', 'kotlin', 'csharp', 'c', 'cpp', 'ruby', 'php', 'rust', 'swift', 'scala', 'dart', 'elixir', 'haskell', 'clojure', 'erlang', 'fsharp', 'lua', 'zig', 'ocaml', 'perl', 'objective-c', 'vue', 'svelte', 'html', 'css', 'scss', 'json', 'yaml', 'toml', 'xml', 'sql', 'graphql', 'shell', 'powershell', 'batch', 'markdown', 'dockerfile', 'env', 'terraform', 'certificate', 'r', 'julia', 'astro', 'solidity', 'groovy', 'less', 'text', 'ini', 'properties'] as const;
 
 export type SupportedLanguage = typeof ALL_LANGUAGES[number];
 
@@ -35,8 +35,8 @@ export const ANALYZER_CATALOG: AnalyzerMeta[] = [
   { id: 'osv-dependencies', displayName: 'OSV Scanner', category: 'dependencies', languages: ['python', 'javascript', 'typescript', 'go', 'java', 'csharp', 'php', 'ruby', 'rust'], severityDefault: 'high', icon: 'Bug', docUrl: 'https://google.github.io/osv-scanner/', enabledByProfile: ['deep'], description: 'Lockfile-aware dependency vulnerability scan against the OSV advisory database.' },
   { id: 'container-trivy', displayName: 'Trivy', category: 'container', languages: ['dockerfile', 'yaml', 'json', 'toml'], severityDefault: 'high', icon: 'Container', docUrl: 'https://trivy.dev/', enabledByProfile: ['deep'], description: 'Filesystem scan for dependency CVEs, secrets, and Dockerfile/IaC misconfigurations (deep).' },
   { id: 'iac-checkov', displayName: 'Checkov', category: 'iac', languages: ['yaml', 'json', 'dockerfile', 'terraform'], severityDefault: 'medium', icon: 'Blocks', docUrl: 'https://www.checkov.io/', enabledByProfile: ['deep'], description: 'Infrastructure-as-code policy scan: Terraform, Dockerfile, Kubernetes, CloudFormation (deep).' },
-  { id: 'secrets', displayName: 'Secrets', category: 'secrets', languages: [...ALL_LANGUAGES] as unknown as string[], severityDefault: 'critical', icon: 'KeyRound', docUrl: 'https://docs.bluntcode.local/analyzers/secrets', enabledByProfile: ['standard', 'deep', 'pentest'], description: 'Built-in credential and secret detection.' },
-  { id: 'pentest', displayName: 'Pentest Suite', category: 'pentest', languages: [...ALL_LANGUAGES] as unknown as string[], severityDefault: 'high', icon: 'ShieldAlert', docUrl: 'https://docs.bluntcode.local/analyzers/pentest', enabledByProfile: ['standard', 'deep', 'pentest'], description: 'In-process OWASP Top 10 vulnerability and penetration testing suite.' },
+  { id: 'secrets', displayName: 'Secrets', category: 'secrets', languages: [...ALL_LANGUAGES] as unknown as string[], severityDefault: 'critical', icon: 'KeyRound', docUrl: 'https://docs.bluntcode.local/analyzers/secrets', enabledByProfile: ['local', 'standard', 'deep', 'pentest'], description: 'Built-in credential and secret detection.' },
+  { id: 'pentest', displayName: 'Pentest Suite', category: 'pentest', languages: [...ALL_LANGUAGES] as unknown as string[], severityDefault: 'high', icon: 'ShieldAlert', docUrl: 'https://docs.bluntcode.local/analyzers/pentest', enabledByProfile: ['local', 'standard', 'deep', 'pentest'], description: 'In-process OWASP Top 10 vulnerability and penetration testing suite.' },
   { id: 'todo', displayName: 'Todo Scanner', category: 'maintainability', languages: [...ALL_LANGUAGES] as unknown as string[], severityDefault: 'info', icon: 'ListTodo', docUrl: 'https://docs.bluntcode.local/analyzers/todo', enabledByProfile: ['standard', 'deep', 'pentest'], description: 'Tracks TODO/FIXME and tech-debt markers.' },
   { id: 'license-scan', displayName: 'License Scanner', category: 'license', languages: ['json', 'toml', 'markdown', 'text'], severityDefault: 'info', icon: 'Scale', docUrl: 'https://docs.bluntcode.local/analyzers/license', enabledByProfile: ['standard', 'deep', 'pentest'], description: 'Built-in license detection: classifies LICENSE files and manifest declarations, flags copyleft and conflicts.' },
 ];

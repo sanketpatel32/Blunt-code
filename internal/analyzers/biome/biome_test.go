@@ -118,3 +118,16 @@ func TestPlanRejectsSelectionWithoutWebFiles(t *testing.T) {
 		t.Fatal("expected error when no JavaScript/TypeScript files are in the selection")
 	}
 }
+
+func TestSourceIndexByteOffsets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.ts")
+	if err := os.WriteFile(path, []byte("a\r\nb\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var index sourceIndex
+	for _, tc := range [][3]int{{0, 1, 1}, {2, 1, 3}, {3, 2, 1}, {5, 3, 1}, {6, 0, 0}, {-1, 0, 0}} {
+		if line, col := index.position(path, tc[0]); line != tc[1] || col != tc[2] {
+			t.Fatalf("offset %d = %d:%d", tc[0], line, col)
+		}
+	}
+}

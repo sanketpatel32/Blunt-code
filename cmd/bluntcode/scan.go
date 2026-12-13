@@ -40,7 +40,7 @@ const (
 	scanStatePollInterval = 2 * time.Second
 )
 
-const scanUsage = "usage: bluntcode scan <path> [--profile quick|standard|deep|pentest] [--target <url>] [--format text|json|github|sarif|csv|jsonl|markdown] [--json] [--output <file>] [--timeout 30m] [--quiet] [--fail-on high+] [--max-findings N] [--baseline <scan-id-or-sarif>] [--save-baseline <file>] [--gate-analyzer <ids>] [--gate-category <categories>] [--jobs N] [--incremental] [--github-cap N] [--watch] [--watch-poll <interval>] [--watch-quiet <window>] [--diff <base-ref> [--head <ref>]]"
+const scanUsage = "usage: bluntcode scan <path> [--profile local|quick|standard|deep|pentest] [--target <url>] [--format text|json|github|sarif|csv|jsonl|markdown] [--json] [--output <file>] [--timeout 30m] [--quiet] [--fail-on high+] [--max-findings N] [--baseline <scan-id-or-sarif>] [--save-baseline <file>] [--gate-analyzer <ids>] [--gate-category <categories>] [--jobs N] [--incremental] [--github-cap N] [--watch] [--watch-poll <interval>] [--watch-quiet <window>] [--diff <base-ref> [--head <ref>]]"
 
 // The stdout report formats of `bluntcode scan`. text (the default) keeps the
 // historical human summary; json prints the full versioned JSON report
@@ -157,7 +157,7 @@ type scanConfig struct {
 func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 	flags := flag.NewFlagSet("scan", flag.ContinueOnError)
 	flags.SetOutput(errOut)
-	profile := flags.String("profile", "standard", "scan profile: quick, standard, deep, or pentest")
+	profile := flags.String("profile", "standard", "scan profile: local, quick, standard, deep, or pentest")
 	target := flags.String("target", "", "pentest profile only: URL of the running app the DAST probe requests (security headers, CSP, CORS reflection, exposed sensitive paths); same host only, loopback only in offline mode")
 	format := flags.String("format", "", "stdout report format: text (human summary, the default), json (the full JSON report document), github (GitHub Actions annotations), sarif (the SARIF 2.1.0 code-scanning document), csv, jsonl, or markdown")
 	jsonOut := flags.Bool("json", false, "print a machine-readable JSON summary instead of human text")

@@ -169,3 +169,11 @@ func TestAllowedOfflineFollowsNetworkUse(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalCheckHasNoExternalTools(t *testing.T) {
+	for _, id := range append(shippedAnalyzerIDs, "future-tool") {
+		if ProfileAllows(ProfileLocal, id) != (id == "secrets" || id == "pentest") {
+			t.Errorf("wrong local coverage for %s", id)
+		}
+	}
+}
