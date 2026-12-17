@@ -10,24 +10,10 @@ import { useDialogA11y } from '../hooks/useDialogA11y';
 import { ErrorPanel, Loading } from './ui';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
-import { TEMPLATE_STORAGE_KEY } from './WorkspaceTemplates';
 
 export function AddWorkspaceDialog({ onClose, onCreated, notify }: { onClose: () => void; onCreated: (workspace: CreatedWorkspace) => void; notify: (n: Notice) => void }) {
   const [path, setPath] = useState('');
-  const [name, setName] = useState(() => {
-    // One-shot prefill: a template's suggested name seeds the dialog exactly
-    // once, then the stored key is consumed so a stale suggestion never
-    // resurfaces (or suppresses folder-derived naming) in a later session.
-    try {
-      const raw = localStorage.getItem(TEMPLATE_STORAGE_KEY);
-      if (raw) {
-        localStorage.removeItem(TEMPLATE_STORAGE_KEY);
-        const p = JSON.parse(raw) as { name?: string };
-        if (p.name) return p.name;
-      }
-    } catch { /* ignore */ }
-    return '';
-  });
+  const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const pickerGeneration = useRef(0);
@@ -35,18 +21,6 @@ export function AddWorkspaceDialog({ onClose, onCreated, notify }: { onClose: ()
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
-  }, []);
-  useEffect(() => {
-    const onTemplate = (e: Event) => {
-      const ce = e as CustomEvent<{ name?: string }>;
-      if (ce.detail?.name) {
-        setName((cur) => cur || ce.detail.name!);
-        // The event consumed the suggestion; drop the stored copy so it stays one-shot.
-        try { localStorage.removeItem(TEMPLATE_STORAGE_KEY); } catch { /* ignore */ }
-      }
-    };
-    window.addEventListener('bluntcode:use-template', onTemplate as EventListener);
-    return () => window.removeEventListener('bluntcode:use-template', onTemplate as EventListener);
   }, []);
   const pathInputRef = useRef<HTMLInputElement>(null);
   const { dialogRef } = useDialogA11y({ onClose, busy, autoFocusRef: pathInputRef });

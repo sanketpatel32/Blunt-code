@@ -1,11 +1,11 @@
+import { Download, ListFilter, Rows3 } from 'lucide-react';
 import { observeElementRect, useVirtualizer } from '@tanstack/react-virtual';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../../components/ui/dialog';
-import { coverageFromRuns, coverageText } from '../../lib/risk';
 import * as React from 'react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { api } from '../../api';
 import { openSigned } from '../../session';
-import type { AnalyzerRun, DiffClass, Finding, FindingPage, Report, Scan, Severity } from '../../types';
+import type { AnalyzerRun, DiffClass, Finding, Report, Scan, Severity } from '../../types';
 import type { Route } from '../../lib/router';
 import type { Notice } from '../../lib/notice';
 import { message } from '../../lib/notice';
@@ -184,7 +184,7 @@ function rowTitleFor(finding: Finding): string {
   return title;
 }
 
-export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged, diffClass }: { scanId: string; notify?: (n: Notice) => void; runs?: AnalyzerRun[]; /** Navigation callback from the hosting page; present, the suppress toast gains a "View suppressions" jump to the workspace. */ go?: (r: Route) => void; /** Called after a suppress/restore changed the scan's persisted counts, so the host can refresh its header and grade. */ onCountsChanged?: () => void; /** Diff scans: show one tier only. The scan-wide severity, status, tool and type counts do not describe a tier, so chips count from the tier's own facets (severity chips go uncounted) and the status rail is hidden. */ diffClass?: DiffClass }) {
+export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged, onActiveCount, diffClass }: { onActiveCount?: (count: number | null) => void; scanId: string; notify?: (n: Notice) => void; runs?: AnalyzerRun[]; /** Navigation callback from the hosting page; present, the suppress toast gains a "View suppressions" jump to the workspace. */ go?: (r: Route) => void; /** Called after a suppress/restore changed the scan's persisted counts, so the host can refresh its header and grade. */ onCountsChanged?: () => void; /** Diff scans: show one tier only. The scan-wide severity, status, tool and type counts do not describe a tier, so chips count from the tier's own facets (severity chips go uncounted) and the status rail is hidden. */ diffClass?: DiffClass }) {
   const report = useLoad((signal) => api.reportSummary(scanId, { signal }), [scanId]);
   // Read the shareable URL state exactly once per mount so all three slices
   // stay mutually consistent even if the address changes mid-render.
@@ -291,6 +291,15 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
    * return makes the first resolved render throw "Rendered more hooks than
    * during the previous render" — which took out all 53 other tests in this
    * file before it took out the two rails. */
+  // Only scan-wide counts can qualify a verdict. A filtered page or a suppressed
+  // row must never change the result at the top of the report.
+  const status = report.data?.status_counts;
+  const activeCount = status?.new != null && status.persistent != null ? status.new + status.persistent : null;
+  useEffect(() => {
+    if (report.data || report.error) onActiveCount?.(activeCount);
+  }, [activeCount, onActiveCount, report.data, report.error]);
+
+  const filterId = React.useId();
   const [toolsOpen, setToolsOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   // Any change to the selection closes both: a disclosure left open after the
@@ -367,6 +376,7 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   };
   const activeFilterCount = Object.values(filters).filter(Boolean).length;
   const clearFilters = () => updateFilters({ severity: '', category: '', analyzer: '', rule: '', path: '', status: '', q: '' });
+  const staleCounts = activeCount != null && activeCount !== dataScan.total_findings;
   const counts = { ...severityCounts(dataScan), ...(data.severity_counts ?? {}) };
   const statusCounts = findings.statusCounts ?? data.status_counts;
   const facets = findings.facets ?? data.facets;
@@ -395,8 +405,6 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   // A tool that failed and reported nothing gets no chip: "Ruff 0" read as
   // "ran clean". The incomplete-analysis notice above already names it.
   const tools = [...runById.keys()].filter((tool) => runById.get(tool)?.status !== 'failed' || (countByAnalyzer.get(tool) ?? 0) > 0);
-  /** The foot prints the same "X of Y analyzers ran" as the scan header, from the run rows. */
-  const footCoverage = coverageFromRuns(runs);
   /** Type rail: the categories actually present in this scan, most findings first. */
   const categories = (facets ? Object.entries(facets.category ?? {}) : [...(data.findings ?? []).reduce((map, finding) => { if (finding.category) map.set(finding.category, (map.get(finding.category) ?? 0) + 1); return map; }, new Map<string, number>())]).sort((a, b) => b[1] - a[1]);
   /* The tool rail collapses past its leaders.
@@ -428,8 +436,9 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
   const categoriesOver = categories.length > visibleCategories.length;
   const noFindingsTitle = filters.analyzer ? `${analyzerName(filters.analyzer)} reported no findings` : 'No findings match these filters';
   const noFindingsCopy = filters.analyzer ? 'This analyzer completed without reportable issues for the selected files.' : 'Try clearing one or more filters.';
-  /** A completed scan with zero findings and no active filters earns the celebratory panel; anything else keeps the filter-empty messaging. */
-  const allClear = !diffClass && !activeFilterCount && dataScan.state === 'completed' && dataScan.total_findings === 0 && !loadedFindings.length;
+  // A scan with no rows is different from a filter that hid rows.
+  const emptyScan = !diffClass && !activeFilterCount && dataScan.total_findings === 0 &&
+    !loadedFindings.length && findings.total === 0;
   const tierEmpty = Boolean(diffClass) && !activeFilterCount;
   const total = findings.total;
   const loadingMore = findings.loading && findings.loadedCount > 0;
@@ -459,21 +468,29 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
     {/* Loop 145 · the raw engine text is still there, on `title`, for anyone
         debugging it. What is on screen is the part a reader can act on. */}
     {data.warnings?.length ? <ReportWarnings warnings={data.warnings} go={go} /> : null}
-    {!allClear && <>
-    <div className="analysis-toolbar-spacer" aria-hidden="true" />
+    {!emptyScan && <>
     <div className="analysis-toolbar-shell">
       <div className="analysis-toolbar" role="search">
         <div className="toolbar-top">
           <label className="analysis-search"><MagnifierIcon aria-hidden="true" /><span className="sr-only">Search findings</span><input value={filters.q} onChange={(event) => updateFilters({ ...filters, q: event.target.value })} placeholder="Search message, rule, or file" /></label>
           <span className="toolbar-result-count" aria-live="polite"><strong>{total}</strong> {total === 1 ? 'finding' : 'findings'}</span>
-          <button type="button" className="button secondary density-toggle" aria-pressed={dense} title={dense ? 'Switch to comfortable row spacing' : 'Switch to compact row spacing'} onClick={toggleDensity}>{dense ? 'Comfortable' : 'Compact'}</button>
-          {activeFilterCount ? <button type="button" className="text-button toolbar-clear" onClick={clearFilters}>Clear</button> : null}
+          <button type="button" className="button secondary" popoverTarget={filterId} aria-controls={filterId}><ListFilter size={16}/>Filters{activeFilterCount ? ' (' + activeFilterCount + ')' : ''}</button>
+          <button type="button" aria-label="Compact rows" className="button secondary density-toggle" aria-pressed={dense} title={dense ? 'Switch to comfortable row spacing' : 'Switch to compact row spacing'} onClick={toggleDensity}><Rows3 size={16}/>Compact</button>
+
         </div>
-        <div className="toolbar-groups">
-          <div className="filter-group">
-            <span className="filter-group-label" aria-hidden="true">Severity</span>
-            <fieldset className="chip-group" aria-label="Severity">{SEVERITY_ORDER.map((severity) => { const count = counts[severity]; const active = selectedSeverities.includes(severity); return <button type="button" key={severity} className={`chip sev-chip ${severity}${active ? ' pressed' : ''}`} aria-pressed={active} disabled={!diffClass && count === 0 && !active} onClick={() => toggleSeverity(severity)}><i className={`sev-dot sev-${severity}`} aria-hidden="true" />{SEVERITY_LABELS[severity]}{!diffClass && <span className="chip-count">{count}</span>}</button>; })}</fieldset>
-          </div>
+        <fieldset className="severity-filter" aria-label="Severity">
+          {SEVERITY_ORDER.map(severity => {
+            const count = counts[severity];
+            const active = selectedSeverities.includes(severity);
+            return <button type="button" key={severity} className={`chip sev-chip ${severity}${active ? ' pressed' : ''}`}
+              aria-pressed={active} disabled={!diffClass && !staleCounts && count === 0 && !active} onClick={() => toggleSeverity(severity)}>
+              <i className={`sev-dot sev-${severity}`} aria-hidden="true" />
+              {SEVERITY_LABELS[severity]}
+              {!diffClass && !staleCounts && <span className="chip-count">{count}</span>}
+            </button>;
+          })}
+        </fieldset>
+        <div className="toolbar-groups" id={filterId} popover="auto" aria-label="Filter findings">
           {!diffClass && <div className="filter-group">
             <span className="filter-group-label" aria-hidden="true">Status</span>
             <fieldset className="chip-group" aria-label="Status">{STATUS_OPTIONS.map((status) => <button type="button" key={status} className={`chip${filters.status === status ? ' pressed' : ''}`} aria-pressed={filters.status === status} onClick={() => toggleStatus(status)}>{STATUS_LABELS[status]}<span className="chip-count">{statusCounts?.[status] ?? countByStatus.get(status) ?? 0}</span></button>)}</fieldset>
@@ -497,6 +514,10 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
               {categoriesOver && <MoreCategories open={categoriesOpen} onToggle={() => setCategoriesOpen((open) => !open)} hidden={categories.filter(([name]) => !visibleCategories.includes(name))} selected={filters.category} onPick={toggleCategory} />}
             </fieldset>
           </div>}
+          <div className="apply-filters">
+            <button type="button" className="text-button" disabled={!activeFilterCount} onClick={clearFilters}>Clear</button>
+            <button type="button" className="button primary" popoverTarget={filterId} popoverTargetAction="hide">Show results</button>
+          </div>
         </div>
       </div>
     </div>
@@ -506,18 +527,22 @@ export function ReportView({ scanId, notify, runs: runsProp, go, onCountsChanged
       <div className="findings-col" data-scoped={selected ? 'true' : undefined}>
         {suppressQueue.length > 1 && <p role="status" aria-live="polite">{suppressStatus || `Bulk suppression: the reason you enter applies to all ${suppressQueue.length} selected findings.`}</p>}
         <div className={`finding-list analysis-list${dense ? ' finding-dense' : ''}`}>
-          {findings.initialLoading && !loadedFindings.length ? <SkeletonTable rows={5} cols={5} className="findings-table" /> : findings.initialError && !loadedFindings.length ? <ErrorPanel error={findings.initialError} retry={() => findings.retryPage(1)} /> : total > 0 ? <FindingsTable rows={findings.rows} totalCount={total} ensureIndex={findings.ensureIndex} dense={dense} sort={sort} onSort={changeSort} activeKey={selectedKey} onSelect={(_finding, index) => selectRowIndex(index)} canSuppress={canManageSuppressions} onSuppress={setSuppressing} onBulkSuppress={queueBulkSuppress} selectionReset={selectionEpoch} onRestore={restoreFinding} suppressionReasons={suppressionReasons} notify={notify ?? noopNotify} /> : allClear && dataScan.profile === 'local' ? <Empty title="No findings in local checks" icon={<CheckShieldIcon />}>The built-in checks found no exposed secrets or risky code patterns. Lint and dependency checks were outside this scan.</Empty> : allClear ? <Empty title="All clear — no findings" tone="positive" icon={<CheckShieldIcon />}>Every analyzer finished and found nothing to flag. Nice work.</Empty> : tierEmpty ? <Empty title={`No ${diffClass === 'not_evaluated' ? 'unevaluated' : diffClass} findings`} icon={<CheckShieldIcon />}>{DIFF_TIER_EMPTY[diffClass!]}</Empty> : <Empty title={noFindingsTitle} icon={<MagnifierIcon />}>{noFindingsCopy}</Empty>}
+          {findings.initialLoading && !loadedFindings.length ? <SkeletonTable rows={5} cols={5} className="findings-table" /> : findings.initialError && !loadedFindings.length ? <ErrorPanel error={findings.initialError} retry={() => findings.retryPage(1)} /> : total > 0 ? <FindingsTable rows={findings.rows} totalCount={total} ensureIndex={findings.ensureIndex} dense={dense} sort={sort} onSort={changeSort} activeKey={selectedKey} onSelect={(_finding, index) => selectRowIndex(index)} canSuppress={canManageSuppressions} onSuppress={setSuppressing} onBulkSuppress={queueBulkSuppress} selectionReset={selectionEpoch} onRestore={restoreFinding} suppressionReasons={suppressionReasons} notify={notify ?? noopNotify} /> : emptyScan ? (
+            dataScan.state !== 'completed' ? null : <div className="report-complete">
+              {dataScan.profile === 'local' ? <p>Lint and dependency checks were not included.</p> :
+                <span role="status" className="sr-only">No findings were reported by the checks that ran.</span>}
+            </div>
+          ) : tierEmpty ? <Empty title={`No ${diffClass === 'not_evaluated' ? 'unevaluated' : diffClass} findings`} icon={<CheckShieldIcon />}>{DIFF_TIER_EMPTY[diffClass!]}</Empty> : <Empty title={noFindingsTitle} icon={<MagnifierIcon />}>{noFindingsCopy}</Empty>}
         </div>
-        {(total > 0 || loadingMore) && <div className="load-more">
+        {(total > PAGE_SIZE_OPTIONS[0] || loadingMore || firstPageError || findings.loadedCount < total) && <div className="load-more">
           <span className="load-more-status">Loaded {findings.loadedCount} of {total}</span>
           <fieldset className="segmented page-size" aria-label="Rows per fetch">{PAGE_SIZE_OPTIONS.map((size) => <button key={size} type="button" aria-pressed={pageSize === size} onClick={() => { if (size !== pageSize) changePageSize(size); }}>{size}</button>)}</fieldset>
-          {firstPageError ? <span className="load-more-status" role="alert">A row window failed to load. <button type="button" className="text-button" onClick={() => findings.retryPage(Number(firstPageError[0]))}>Retry</button></span> : loadingMore ? <span className="loading-more" role="status"><i className="spinner" aria-hidden="true" />Loading rows…</span> : findings.loadedCount < total ? <span className="load-more-status">Scroll to load more</span> : <span className="load-more-status">End of list</span>}
+          {firstPageError ? <span className="load-more-status" role="alert">Some findings could not load. <button type="button" className="text-button" onClick={() => findings.retryPage(Number(firstPageError[0]))}>Retry</button></span> : loadingMore ? <span className="loading-more" role="status"><i className="spinner" aria-hidden="true" />Loading rows…</span> : findings.loadedCount < total ? <span className="load-more-status">Scroll to load more</span> : <span className="load-more-status">End of list</span>}
         </div>}
       </div>
       {selected && <SourcePane scanId={scanId} scanKind={dataScan.kind} finding={selected} workspaceId={workspaceId} onClose={closeSourcePane} onPrev={() => { if (selectedIndex > 0) selectRowIndex(selectedIndex - 1); }} onNext={() => { if (selectedIndex >= 0 && selectedIndex < total - 1) selectRowIndex(selectedIndex + 1); }} hasPrev={selectedIndex > 0} hasNext={selectedIndex >= 0 && selectedIndex < total - 1} onSuppress={setSuppressing} onRestore={restoreFinding} workspaceRoot={dataScan.diff_source === 'pr' ? undefined : data.workspace?.root_path} />}
     </div>
     <footer className="report-foot">
-      <span className="report-foot-count">{total} {total === 1 ? 'finding' : 'findings'}{footCoverage ? ` · ${coverageText(footCoverage)}` : ''}</span>
       <ExportMenu scanId={scanId} csvParams={csvParams} findings={loadedFindings} />
     </footer>
     {suppressing && <SuppressFindingDialog workspaceId={workspaceId} finding={suppressing} onClose={() => { setSuppressing(undefined); setSuppressQueue([]); }} onSuppressed={(reason) => { void suppressQueued(reason); }} notify={notify ?? noopNotify} />}
@@ -544,7 +569,7 @@ function ExportMenu({ scanId, csvParams, findings }: { scanId: string; csvParams
     { label: 'JSON', ext: '.json', href: api.exportUrl(scanId, 'json') },
   ];
   return <>
-    <button ref={returnFocus} className="button secondary" onClick={() => setOpen(true)}>Export report</button>
+    <button ref={returnFocus} className="button secondary" onClick={() => setOpen(true)}><Download size={16}/>Export report</button>
     <Dialog open={open} onOpenChange={setOpen}><DialogContent onCloseAutoFocus={(event) => { event.preventDefault(); returnFocus.current?.focus(); }}>
       <DialogHeader><DialogTitle>Export report</DialogTitle><DialogDescription>Choose the scope to include. Exports describe this scan, not the current source files.</DialogDescription></DialogHeader>
       <section><h3>Full scan report</h3><p className="muted">Includes the whole report regardless of visible filters.</p>
@@ -650,6 +675,9 @@ function ChevronIcon({ open }: { open: boolean }) {
  *  them would only repeat the UI back at the user. */
 function FilterChips({ filters, onRemove }: { filters: FindingFilter; onRemove: (key: keyof FindingFilter) => void }) {
   const chips: Array<{ key: keyof FindingFilter; text: string; removeLabel: string }> = [];
+  if (filters.status) chips.push({ key: 'status', text: STATUS_LABELS[filters.status as keyof typeof STATUS_LABELS] ?? filters.status, removeLabel: 'Remove status filter' });
+  if (filters.analyzer) chips.push({ key: 'analyzer', text: analyzerName(filters.analyzer), removeLabel: 'Remove tool filter' });
+  if (filters.category) chips.push({ key: 'category', text: findingCategoryLabel(filters.category), removeLabel: 'Remove type filter' });
   if (filters.rule) chips.push({ key: 'rule', text: `rule: ${filters.rule}`, removeLabel: 'Remove rule filter' });
   if (filters.path) chips.push({ key: 'path', text: `file: ${filters.path}`, removeLabel: 'Remove file filter' });
   if (!chips.length) return null;
@@ -792,7 +820,7 @@ function FindingsTable({ rows, totalCount, ensureIndex, dense, sort, onSort, act
   };
   const headerStyle = (id: string) => widths[id] ? { width: widths[id], minWidth: widths[id] } : undefined;
   const resizeHandle = (id: string) => (
-    <span role="separator" aria-orientation="vertical" aria-label={'Resize '+id+' column'} aria-valuenow={Math.round(widths[id]??160)} aria-valuemin={90} aria-valuemax={600} onPointerDown={(e)=>onResizeStart(e,id,widths[id]??160)} className="column-resize-handle" tabIndex={0} onKeyDown={(e)=>{ if(e.key==='ArrowLeft') setWidth(id,(widths[id]??160)-16); if(e.key==='ArrowRight') setWidth(id,(widths[id]??160)+16); }} />
+    <span role="separator" aria-orientation="vertical" aria-label={'Resize '+(id === 'path' ? 'File' : id === 'analyzer' ? 'Tool' : id)+' column'} aria-valuenow={Math.round(widths[id]??160)} aria-valuemin={90} aria-valuemax={600} onPointerDown={(e)=>onResizeStart(e,id,widths[id]??160)} className="column-resize-handle" tabIndex={0} onKeyDown={(e)=>{ if(e.key==='ArrowLeft') setWidth(id,(widths[id]??160)-16); if(e.key==='ArrowRight') setWidth(id,(widths[id]??160)+16); }} />
   );
 
   const paddingTop = virtualRows.length ? virtualRows[0]!.start : 0;
@@ -828,7 +856,7 @@ function FindingsTable({ rows, totalCount, ensureIndex, dense, sort, onSort, act
         return (
           <tr key={virtualRow.key} ref={rowVirtualizer.measureElement} data-index={index} className={`${severityEdgeClass(finding.severity)}${isSelected ? ' selected' : ''}${isActive ? ' active' : ''}`} onClick={() => onSelect(finding, index)}>
             <td className="sticky left-0 z-[1] bg-[var(--color-surface)] shadow-[var(--shadow-card)]" style={headerStyle('severity')} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-              <span className="flex items-center gap-2"><input type="checkbox" role="checkbox" aria-label={'Select row '+rowKey} checked={isSelected} onChange={(e) => toggleRowSelect(rowKey, e.target.checked)} onClick={(e) => e.stopPropagation()} /><span className={'severity '+finding.severity}><i className="sev-dot" aria-hidden="true" />{SEVERITY_LABELS[finding.severity] ?? finding.severity}</span></span>
+              <span className="flex items-center gap-2"><input type="checkbox" role="checkbox" aria-label={`Select ${rowTitle} at ${findingLocation(finding)}`} checked={isSelected} onChange={(e) => toggleRowSelect(rowKey, e.target.checked)} onClick={(e) => e.stopPropagation()} /><span className={'severity '+finding.severity}><i className="sev-dot" aria-hidden="true" />{SEVERITY_LABELS[finding.severity] ?? finding.severity}</span></span>
             </td>
             <td className="finding-summary" style={headerStyle('finding')} title={finding.message ?? rowTitle}>
               <button type="button" className="finding-open" aria-label={`${finding.severity} ${rowTitle}${finding.relative_path ? ` in ${finding.relative_path}` : ''} — open in the source pane`} aria-current={isActive ? 'true' : undefined} onClick={(e) => { e.stopPropagation(); onSelect(finding, index); }} onKeyDown={(e) => onRowKeyDown(e, index)}>

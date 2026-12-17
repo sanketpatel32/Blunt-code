@@ -1,32 +1,36 @@
+import { useT } from '../lib/i18n';
+import type { WorkspaceState } from '../hooks/useWorkspaceContext';
+import { StatTile } from '../components/viz/StatTile';
 import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
 import { type SeverityCountFields, coveragePartial, coverageText, gradeExplanation } from '../lib/risk';
-import { ChevronDown } from 'lucide-react';
+import { useDialogA11y } from '../hooks/useDialogA11y';
+import { ArrowUpRight, X, Files, History, ArrowRight, ScanLine } from 'lucide-react';
 import { api } from '../api';
 import { openSigned } from '../session';
 import type { AnalyzerRun, RiskProfile, Scan } from '../types';
 import type { Route } from '../lib/router';
 import type { Notice } from '../lib/notice';
 import { message } from '../lib/notice';
-import { analyzerName, date, findingLocation, isMissingToolMessage, languageColor } from '../lib/format';
+import { analyzerName, compactDuration, date, languageNames, isMissingToolMessage, languageColor } from '../lib/format';
 import { useLoad } from '../hooks/useLoad';
 import { Empty, ErrorPanel, LanguageBadges, Loading } from '../components/ui';
 import { ScanIcon } from '../components/icons';
-import { SkeletonCards, SkeletonLines, SkeletonTable } from '../components/skeletons';
+import { SkeletonCards } from '../components/skeletons';
 import { SeverityTrendSection } from '../components/SeverityTrendChart';
 import { SuppressionsSection } from '../components/SuppressionsPanel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { ConfirmationDialog } from '../components/dialogs';
-import { HistoryTable } from './HistoryPage';
+
 import { analyzerMeta, categoryColor, CATEGORY_LABELS } from '../lib/analyzerCatalog';
-import { languageCoverageFromSnapshot, severityCountsFromSummary, sparkSeries, trendPointsFromScans, type LanguageCoverage } from '../lib/chartData';
-import { useReducedMotion } from '../hooks/useReducedMotion';
-import { Copy, Check, ShieldAlert, BarChart3, AlertTriangle, Layers, FileSearch, ShieldCheck, ArrowDown, ArrowUp, FileText, FileDown, Settings2, Eraser, Trash2, CalendarDays, Gauge, History } from 'lucide-react';
-import { StatTile } from '../components/viz/StatTile';
+import { languageCoverageFromSnapshot, severityCountsFromSummary, SEVERITY_COLOR, SEVERITY_ORDER, trendPointsFromScans, type LanguageCoverage } from '../lib/chartData';
+import { Copy, Check, ShieldAlert, BarChart3, AlertTriangle, Layers, FileSearch, ShieldCheck, ArrowDown, ArrowUp, FileDown, Settings2, CalendarDays } from 'lucide-react';
+
 import { SeverityBar } from '../components/viz/SeverityBar';
-import { RowMenu, type RowMenuItem } from '../components/RowMenu';
-import { ScanActionDropdown } from '../components/ScanActionDropdown';
+
+import { StartCheck } from '../components/StartCheck';
 import { PreScanSummary } from '../components/PreScanSummary';
-import { PageHeader } from '../components/PageHeader';
+import { href } from '../lib/router';
+import { navigateFromLink } from '../lib/navigation';
 import { GradeTile } from '../components/GradeTile';
 import { FEATURES } from '../lib/features';
 import { RootMissingBadge, rootProblemDescription, rootProblemLabel } from '../components/RootMissingBadge';
@@ -58,8 +62,8 @@ function workspaceNameProblem(value: string): string {
   return '';
 }
 
-export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) => void; notify: (n: Notice) => void }) {
-  const workspace = useLoad((signal) => api.workspace(id, { signal }), [id]);
+export function WorkspacePage({ workspace, id, go, notify, actionsOpen }: { workspace: WorkspaceState; actionsOpen?:boolean; id: string; go: (r: Route) => void; notify: (n: Notice) => void }) {
+  const { t } = useT();
   const scans = useLoad((signal) => api.scans(id, { signal }), [id]);
   const risk = useLoad((signal) => api.risk(id, { signal }), [id]);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -80,7 +84,8 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
   const copyTimer = useRef<number | undefined>(undefined);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; window.clearTimeout(copyTimer.current); }; }, []);
-  const reduced = useReducedMotion();
+  const [panel,setPanel] = useState<'setup'|'risk'|'insights'|'suppressed'|null>(null);
+  const closePanel = () => setPanel(null);
   // Declared before the handlers below use it (openSettings reads name/profile).
   const item = workspace.data;
   useEffect(() => {
@@ -94,12 +99,7 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
   const withSnapshot = (scan?: Scan | null): Scan | undefined =>
     scan ? { ...scan, snapshot: scan.snapshot ?? scanHistory.find((row) => row.id === scan.id)?.snapshot } : undefined;
   const rawLatest = withSnapshot(item?.latest_scan);
-  // C2 · a cancelled/interrupted/queued "latest" scan records zeros, so metric cards
-  // built from it lied ("0 findings") beside a Risk card graded on real data. Metrics
-  // grade on the newest scan that actually finished: prefer latest_scan only when it
-  // completed, else the server's last_completed_scan, else the newest completed row
-  // from the loaded history. The raw latest stays on the Latest-scan panel, where
-  // "what ran last" belongs, with a notice bridging the two.
+  // Never interpret a cancelled or incomplete attempt as a clean scan.
   const newestCompletedScan = scanHistory
     .filter((scan) => isCompletedState(scan.state))
     .reduce<Scan | undefined>((newest, scan) => (!newest || scanTime(scan) > scanTime(newest) ? scan : newest), undefined);
@@ -107,19 +107,11 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
     ? rawLatest
     : withSnapshot(item?.last_completed_scan ?? newestCompletedScan);
   const fellBackToCompleted = Boolean(rawLatest && latest && rawLatest.id !== latest.id);
-  const emptyVerdictLabel = rawLatest
-    ? rawLatest.state === 'failed'
-      ? 'last scan failed'
-      : `latest scan ${rawLatest.state.replaceAll('_', ' ')}`
-    : 'no scan yet';
-  const failedWithoutCompleted = rawLatest?.state === 'failed' && !latest;
-  // Plain-words bridge for the fallback above, shown next to the Latest-scan panel.
   const fallbackNotice = fellBackToCompleted && rawLatest && latest
     ? `Last scan was ${rawLatest.state.replaceAll('_', ' ')} — showing the last completed scan (${latest.total_findings ?? 0} findings, ${date(latest.finished_at ?? latest.started_at)}).`
     : null;
   // Real per-language file counts live on the effective scan's discovery snapshot; when it is absent the language list renders without counts rather than inventing them.
   const coverage = languageCoverageFromSnapshot(latest?.snapshot);
-  // Confetti celebrates a fresh completed run — a cancelled one is not a milestone.
   function copyPath() {
     const p = workspace.data?.root_path ?? '';
     if (!p) return;
@@ -152,178 +144,135 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
     }
   }
   async function prune() { setPruning(true); try { const result = await api.pruneScans(id, pruneKeep); setPruneOpen(false); await Promise.all([workspace.reload(), scans.reload()]); notify({ kind: 'success', text: `Deleted ${result.deleted} old scan${result.deleted === 1 ? '' : 's'}; kept the newest ${result.kept}.` }); } catch (e) { notify({ kind: 'error', text: message(e) }); } finally { setPruning(false); } }
-  async function remove() { setDeleting(true); try { await api.deleteWorkspace(id); go({ page: 'workspaces' }); notify({ kind: 'info', text: 'Workspace removed from Blunt Code.' }); } catch (e) { notify({ kind: 'error', text: message(e) }); setDeleting(false); } }
+  async function remove() { setDeleting(true); try { await api.deleteWorkspace(id); go({ page: 'start' }); notify({ kind: 'info', text: 'Workspace removed from Blunt Code.' }); } catch (e) { notify({ kind: 'error', text: message(e) }); setDeleting(false); } }
   if (workspace.loading) return <div className="page"><Loading /></div>;
-  // A NOT_FOUND workspace never loads, so "Try again" alone is a dead end — offer the way back.
-  if (workspace.error) return <div className="page"><ErrorPanel error={workspace.error} retry={workspace.reload} actions={workspace.error.includes('NOT_FOUND') && <button type="button" className="button secondary" onClick={() => go({ page: 'workspaces' })}>Back to Workspaces</button>} /></div>;
+  if (workspace.error) return <div className="page">
+    {actionsOpen ? <OverviewDialog title="Project actions" onClose={() => go({page:'workspace',id})}>
+      <ErrorPanel error={workspace.error} retry={workspace.reload} />
+    </OverviewDialog> : <ErrorPanel error={workspace.error} retry={workspace.reload}/>}
+  </div>;
   if (!item) return <div className="page"><Loading /></div>;
   // Null (not 0) when nothing has completed: an unscanned workspace must not read as "all clear".
   const criticalHigh = latest ? (latest.critical_count ?? 0) + (latest.high_count ?? 0) : null;
   const firstVisit = !rawLatest && !latest && !scans.error && !scans.loading;
-  // Design contract: Check project is the page's one visible primary; every other
-  // action folds into this overflow menu, destructive Remove last. Navigation
-  // is not duplicated here — the sidebar owns Overview / Pentest / Files / History.
-  const workspaceMenu: RowMenuItem[] = [
-    { label: 'View last report', icon: <FileText className="h-4 w-4" />, disabled: !latest, onSelect: () => { if (latest) go({ page: 'scan', id: latest.id }); } },
-    ...(latest ? [{ label: 'Export Markdown', icon: <FileDown className="h-4 w-4" />, onSelect: () => { void openSigned(api.markdownUrl(latest.id)); } }] : []),
-    { label: 'Workspace settings', icon: <Settings2 className="h-4 w-4" />, onSelect: openSettings },
-    // No ellipsis: this opens the inline editor below, not a separate dialog.
-    { label: 'Prune scan history', icon: <Eraser className="h-4 w-4" />, onSelect: () => setPruneOpen(true) },
-    { label: 'Remove workspace', icon: <Trash2 className="h-4 w-4" />, tone: 'danger', onSelect: () => setDeleteOpen(true) },
-  ];
-  return <div className="page workspace-page">
-    {/* No workspace sub-nav: the app rail lists this workspace's pages while
-        you are inside it. */}
+
+  const fileCount = coverage.reduce((sum, row) => sum + row.files, 0);
+  const recent = [...scanHistory].sort((a, b) => scanTime(b) - scanTime(a)).slice(0, 5);
+  const comparable = scanHistory.filter(scan => isCompletedState(scan.state) &&
+    scan.profile === latest?.profile && scan.kind === latest?.kind && scan.total_findings != null)
+    .sort((a, b) => scanTime(a) - scanTime(b)).slice(-12);
+  return <div className="page workspace-page project-overview">
     <div className="workspace-page-body">
-    {/* 1 · Identify + Act — one PageHeader row: who this is on the left, the
-        single primary (Run scan) and the overflow menu on the right. */}
-    <PageHeader
-      title={item.name}
-      badge={
-        item.languages?.length ? (
-          <div className="workspace-lang-dots flex items-center gap-1.5 flex-wrap" role="group" aria-label="Detected languages">
-            {/* Color is signal: at most three language dots on the page — the
-                rest fold into one neutral tag (full list on hover, and for
-                screen readers via the sr-only badges). */}
-            {item.languages.slice(0, 3).map((lang) => (
-              <span key={lang} className="ws-lang-dot text-xs flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-xs)] bg-[var(--color-surface-muted)] border border-[var(--color-rule-faint)] text-[var(--color-ink-soft)] font-mono">
-                <i className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: languageColor(lang) }} />
-                {lang}
-              </span>
-            ))}
-            {item.languages.length > 3 && <span className="tag" title={`Also: ${item.languages.slice(3).join(', ')}`}>+{item.languages.length - 3} more</span>}
-            <span className="sr-only"><LanguageBadges languages={item.languages} /></span>
+    <header className="project-hero">
+      <div className="project-lead">
+        <h1 className={(item.name?.length ?? 0) > 40 ? 'long-project-name' : undefined}>{item.name || 'Untitled workspace'}</h1>
+        {latest ? <>
+          <div className="overview-meta">
+            <span className="scan-summary">{scanSummary(latest)}</span>
+            <span><CalendarDays size={15}/>{date(latest.finished_at ?? latest.started_at)}</span>
+            {latest.duration_ms != null && <span>{compactDuration(latest.duration_ms)}</span>}
+            {latest.snapshot?.frameworks?.join(' · ')}
           </div>
-        ) : (
-          <span className="text-xs text-[var(--color-ink-faint)]">{firstVisit ? 'Languages detected during scan' : 'No supported source languages found'}</span>
-        )
-      }
-      meta={
-        <div className="workspace-path-row flex items-center gap-1.5 font-mono text-xs">
-          {/* flex-1 + break-all, not truncate: an ellipsized text node still
-              lays out at full width and runs under the copy button (73), and
-              past the screen on a phone (34). A path is one unbroken string;
-              it breaks anywhere and never clips. */}
-          <code className="workspace-path min-w-0 flex-1 break-all text-left text-[var(--color-ink-faint)]" title={item.root_path}>
-            {item.root_path || 'No root path configured'}
-          </code>
-          <RootMissingBadge workspace={item} />
-          {item.root_path && (
-            <button type="button" className="workspace-copy-btn shrink-0" onClick={copyPath} aria-label="Copy path" title={copied ? 'Copied' : 'Copy path'}>
-              {copied ? <Check className="h-3.5 w-3.5 text-[var(--color-success)]" /> : <Copy className="h-3.5 w-3.5" />}
-            </button>
-          )}
+          <div className="overview-footer">
+            {latest.profile !== 'local' && risk.data?.available && <span className="overview-score" title={RISK_SCORE_EXPLAINER}>
+              <GradeTile grade={risk.data.grade} size="sm"/> Risk score {risk.data.score?.toLocaleString()}{(risk.data.complete === false || (risk.data.coverage && coveragePartial(risk.data.coverage))) && ' · provisional'}
+            </span>}
+            {latest.total_findings !== 0 && <span>{criticalHigh} critical or high</span>}
+          </div>
+        </> : firstVisit && !item.root_missing && <p>{t('project.first')}</p>}
+        {!latest && !scans.loading && !!item.languages?.length && <LanguageBadges languages={item.languages}/>}
+      </div>
+        <div className="project-buttons">
+          <StartCheck key={item.id} kind="local" workspace={item} notify={notify} go={go}/>
+          {latest && <ProjectLink route={{page:'scan',id:latest.id}} go={go} className="report-link">{t('project.view')} <ArrowUpRight size={17}/></ProjectLink>}
         </div>
-      }
-      actions={
-        <div className="workspace-header-actions">
-          <ScanActionDropdown projectCheck workspaceId={id} size="default" go={go} notify={notify} disabled={item.root_missing === true} disabledReason={item.root_missing ? rootProblemDescription(item) : undefined} />
-          <RowMenu label={`Actions for ${item.name}`} items={workspaceMenu} align="end" />
-        </div>
-      }
-    >
-    </PageHeader>
-    {/* A deleted or moved folder cannot be scanned or browsed: say so up front
-        and offer the way out, instead of letting the first scan fail. History
-        and reports stay readable. */}
+    </header>
     {item.root_missing && <section className="root-missing-panel" role="alert" aria-label={rootProblemLabel(item)}>
       <AlertTriangle className="root-missing-icon" aria-hidden="true" />
       <div className="root-missing-copy">
-        <h2>{rootProblemLabel(item)}</h2>
+        <strong>{rootProblemLabel(item)}</strong>
         <p>{rootProblemDescription(item)} Scans and file selection are unavailable until then; past scans and reports stay readable.</p>
       </div>
-      <button type="button" className="button secondary" onClick={() => void workspace.reload()}>Check again</button>
-      <button type="button" className="button danger" onClick={() => setDeleteOpen(true)}>Remove workspace</button>
+
     </section>}
-    <section className="project-check" aria-label="Project checks">
-      <div className="project-scope">
-        <div>
-          <h2>{firstVisit ? 'Start with a local check' : 'Local security check'}</h2>
-          <p>Find exposed secrets and risky code without downloading tools.</p>
-          {!!latest?.snapshot?.frameworks?.length && <p className="project-stack"><strong>Detected</strong> {latest.snapshot.frameworks.join(' · ')}</p>}
-        </div>
-        {!item.root_missing && <button className="button secondary" type="button" onClick={() => go({page:'files', id})}>Review files</button>}
+    {scans.error && !actionsOpen && <ErrorPanel error={scans.error} retry={scans.reload}/> }
+    {fallbackNotice && <p role="note" className="availability-note">{fallbackNotice}</p>}
+    {rawLatest && rawLatest.state !== 'completed' && <p className="availability-note" role="status">
+      Latest attempt · {rawLatest.state.replaceAll('_', ' ')} · {date(rawLatest.finished_at ?? rawLatest.started_at)}. {rawLatest.error_summary}
+
+    </p>}
+    {!latest && scans.loading && <SkeletonCards count={2} variant="chart" />}
+
+    {latest && <>
+
+      <div className="overview-plots">
+        {latest.total_findings !== 0 && <SeverityPlot scan={latest} go={go}/>}
+        {coverage.length ? <figure className="overview-files" aria-label="Files by language">
+          <figcaption><strong>{fileCount.toLocaleString()} {fileCount === 1 ? 'file' : 'files'}</strong></figcaption>
+          {coverage.map(({language,files,aggregate}) => {
+            const bar = <>
+              <span>{aggregate ? 'Other' : languageNames[language] ?? language}</span>
+              <i><i style={{width:100 * files / Math.max(1, fileCount) + '%', background:aggregate ? 'var(--color-ink-faint)' : `color-mix(in oklab, ${languageColor(language)} 68%, var(--color-ink))`}}/></i>
+              <strong>{files.toLocaleString()}</strong>
+            </>;
+            return aggregate ? <div key={language} className="language-bar">{bar}</div> :
+              <ProjectLink className="language-bar" key={language} go={go} route={{page:'files',id,q:'lang='+encodeURIComponent(language)}}>{bar}</ProjectLink>;
+          })}
+        </figure> : <figure aria-label="Languages">
+          {item.languages?.length ? <LanguageBadges languages={item.languages}/> : 'No supported source languages found'}
+          <p className="muted">File counts were not recorded for this scan.</p>
+        </figure>}
       </div>
-      <Disclosure label="Advanced scan" hint={profile}>
+      {comparable.length > 1 && comparable.some(scan => scan.total_findings) && <HistoryPlot scans={comparable} go={go}/>}
+    </>}
+    {recent.length ? <section className="recent-reports" aria-label="Recent scans">
+      <header>
+        <ProjectLink route={{page:'history',id}} go={go}>{t('nav.history')} <ArrowRight size={16}/></ProjectLink>
+      </header>
+      {recent.map(scan => <ProjectLink key={scan.id} route={{page:'scan', id:scan.id}} go={go}>
+        <span><History size={16}/>{date(scan.finished_at ?? scan.started_at)}</span>
+        <span>{scan.profile}</span>
+        <span>{scan.state === 'completed_with_warnings' ? 'Partial results' : scan.state.replaceAll('_',' ')}</span>
+        <span>{isCompletedState(scan.state) && scan.total_findings != null
+          ? scan.total_findings.toLocaleString() + (scan.total_findings === 1 ? ' finding' : ' findings')
+          : '—'}</span>
+        <ArrowUpRight size={16} aria-hidden="true"/>
+      </ProjectLink>)}
+    </section> : <nav className="project-shortcuts" aria-label="Project shortcuts">
+      <ProjectLink route={{page:'files',id}} go={go}><Files/>{t('project.select')}<ArrowRight/></ProjectLink>
+      <ProjectLink route={{page:'history',id}} go={go}><History/>{t('nav.history')}<ArrowRight/></ProjectLink>
+      <ProjectLink route={{page:'workspace',id,q:'actions'}} go={go}><ScanLine/>{t('project.options')}<ArrowRight/></ProjectLink>
+    </nav>}
+    {rawLatest && !latest && <AnalyzerStatuses runs={rawLatest.analyzer_runs}/>}
+    </div>
+    {actionsOpen && <>
+    {!panel && !editing && !deleteOpen && <OverviewDialog title="Project actions" onClose={() => go({page:'workspace',id})}>
+      {scans.error && <ErrorPanel error={scans.error} retry={scans.reload}/>}
+      <div className="overview-actions">
+        <button type="button" className="button secondary" onClick={openSettings} aria-label="Workspace settings" title="Workspace settings"><Settings2 size={17}/> Workspace settings</button>
+        <button type="button" className="button secondary" disabled={!!item.root_missing} onClick={() => setPanel('setup')}><ScanLine size={17}/>Scan setup</button>
+      </div>
+      {item.root_missing && <div className="overview-actions">
+        <button type="button" className="button secondary" onClick={() => void workspace.reload()}>Check again</button>
+        <button type="button" className="button danger" onClick={() => setDeleteOpen(true)}>Remove workspace</button>
+      </div>}
+      {rawLatest && rawLatest.id !== latest?.id && <button type="button" className="button secondary" onClick={() => go({page:'scan',id:rawLatest.id})}>View latest attempt</button>}
+      {latest && <div className="overview-actions">
+        <button type="button" className="button secondary" onClick={() => go({page:'scan',id:latest.id})}><ArrowUpRight size={17}/>View report</button>
+        <button type="button" className="button secondary" onClick={() => setPanel('insights')}><BarChart3 size={16}/>Insights</button>
+        <button type="button" className="button secondary" onClick={() => void openSigned(api.markdownUrl(latest.id))}><FileDown size={16}/>Export Markdown</button>
+        {latest.profile !== 'local' && <button type="button" className="button secondary" onClick={() => setPanel('risk')}><ShieldAlert size={17}/>Risk details</button>}
+      </div>}
+    </OverviewDialog>}
+    {panel === 'risk' && <OverviewDialog title="Risk score" onClose={closePanel}><RiskCard risk={risk.data}/></OverviewDialog>}
+    {panel === 'setup' && <OverviewDialog title="Scan setup" onClose={closePanel}>
         <fieldset className="profile-picker segmented" aria-label="Scan profile">{['quick', 'standard', 'deep', 'pentest'].map((value) => <button key={value} type="button" aria-pressed={profile === value} onClick={() => setProfile(value)}>{value}</button>)}</fieldset>
         <AdvancedSummary id={id} languages={item.languages} profile={profile} />
-        <ScanActionDropdown workspaceId={id} workspaceName={item.name} defaultProfile={profile} variant="outline" go={go} notify={notify} disabled={item.root_missing === true} />
-      </Disclosure>
-    </section>
-    {rawLatest && rawLatest.state !== 'completed' && <p className="availability-note" role="status">
-      Latest attempt · {rawLatest.state.replaceAll('_', ' ')}. {rawLatest.error_summary}
-      {' '}<button type="button" className="button secondary" onClick={() => go({page:'scan',id:rawLatest.id})}>View scan</button>
-    </p>}
-    {latest?.profile === 'local' && <section className="project-scope" aria-label="Local check results">
-      <div>
-        <h2>{latest.total_findings ?? 0} {(latest.total_findings === 1) ? 'finding' : 'findings'} in local checks</h2>
-        <p>{criticalHigh} critical or high. Use an advanced scan for lint or dependency checks.</p>
-      </div>
-      <button type="button" className="button secondary" onClick={() => go({page:'scan', id:latest.id})}>View results</button>
-    </section>}
-    {latest && <p className="availability-note ws-scan-chips" role="note" title={fallbackNotice ?? 'Counts describe this completed scan.'}>
-      <span className="viz-card-chip"><CalendarDays className="h-3 w-3" aria-hidden="true" />{date(latest.finished_at ?? latest.started_at)}</span>
-      <span className="viz-card-chip"><Gauge className="h-3 w-3" aria-hidden="true" />{latest.profile ?? 'standard'}</span>
-      <span className="viz-card-chip" data-state={latest.state}>{latest.state.replaceAll('_', ' ')}</span>
-      {fallbackNotice && <span className="viz-card-chip" data-tone="warn"><History className="h-3 w-3" aria-hidden="true" />earlier result</span>}
-    </p>}
-    {/* Editors submit as secondary: Run scan stays the screen's one primary. */}
-    {pruneOpen && <form className="settings-editor" onSubmit={(event) => { event.preventDefault(); setPruneConfirm(true); }} aria-label="Prune scan history"><label>Keep newest<input type="number" min={1} max={100} value={pruneKeep} onChange={(event) => setPruneKeep(Number(event.target.value))} /></label><div className="editor-actions"><button type="submit" className="button secondary" disabled={pruning}>Delete older scans</button><button type="button" className="button secondary" onClick={() => setPruneOpen(false)}>Cancel</button></div></form>}
-    {pruneConfirm && <ConfirmationDialog title="Delete older scan history?" description={`Keep the newest ${pruneKeep} terminal scans. Older scans, their findings, and reports will be removed permanently. Active scans and project files are retained.`} confirmLabel="Delete older scans" busy={pruning} onCancel={() => setPruneConfirm(false)} onConfirm={() => { setPruneConfirm(false); void prune(); }} />}
-    {editing && <form className="settings-editor" noValidate onSubmit={(event) => { event.preventDefault(); void saveSettings(); }} aria-label="Workspace settings">
-      <label className="settings-editor-name" htmlFor="workspace-settings-name">
-        Name
-        <input
-          id="workspace-settings-name"
-          ref={settingsNameRef}
-          value={nameDraft}
-          onChange={(event) => { setNameDraft(event.target.value); if (settingsNameError) setSettingsNameError(''); }}
-          onBlur={() => setSettingsNameError(workspaceNameProblem(nameDraft))}
-          required
-          aria-invalid={settingsNameError ? true : undefined}
-          aria-describedby={`workspace-settings-name-count${settingsNameError ? ' workspace-settings-name-error' : ''}`}
-        />
-        <small id="workspace-settings-name-count" className="muted">{[...nameDraft.trim()].length}/{WORKSPACE_NAME_MAX} characters</small>
-        {settingsNameError && <p id="workspace-settings-name-error" className="field-error" role="alert">{settingsNameError}</p>}
-      </label>
-      <div className="settings-editor-profile"><span>Default profile</span><fieldset className="segmented" aria-label="Default profile">{['quick', 'standard', 'deep', 'pentest'].map((value) => <button key={value} type="button" aria-pressed={profileDraft === value} onClick={() => setProfileDraft(value)}>{value}</button>)}</fieldset></div>
-      <label className="settings-editor-trust"><input type="checkbox" checked={trustDraft} onChange={(event) => setTrustDraft(event.target.checked)} /> <span>Trust this repository's analyzer config files</span> <span className="muted">Security decision: when on, files the scanned repository ships (.gitleaks.toml, .gitleaksignore, trivy.yaml, .trivyignore, .checkov.yaml, osv-scanner.toml, ruff/pyproject.toml, biome.json) can disable rules or exclude paths from this audit. Leave off for code you do not control.</span></label>
-      <div className="editor-actions"><button type="submit" className="button secondary" disabled={savingSettings}>Save</button><button type="button" className="button secondary" onClick={() => setEditing(false)}>Cancel</button></div>
-    </form>}
-
-    {failedWithoutCompleted && <p className="availability-note" role="note">Last scan failed. Summary cards need a completed scan; review the failure below or run a new scan.</p>}
-    {/* 3 · Verdict — three headline numbers; the rest are one click away.
-        Cards grade on the effective (completed) scan; with nothing completed they
-        read "—" + "no scan yet" instead of zeros that imply all-clear. */}
-    {firstVisit || latest?.profile === 'local' ? null : !latest && scans.loading ? <SkeletonCards count={3} /> : <section className={`workspace-verdict ${reduced ? '' : 'is-animated'}`} aria-label="Latest scan summary">
-      <div className="summary-grid premium">
-        <RiskCard risk={risk.data} unscanned={!latest} emptyLabel={emptyVerdictLabel} />
-        <PremiumSummaryCard label="Critical + high" emptyLabel={emptyVerdictLabel} value={criticalHigh} tone="high" icon={<ShieldAlert className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.critical_count != null && s.high_count != null ? s.critical_count + s.high_count : undefined) : null} delay={1} />
-        <PremiumSummaryCard label="Total findings" emptyLabel={emptyVerdictLabel} value={latest ? latest.total_findings ?? 0 : null} icon={<BarChart3 className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.total_findings) : null} delay={2} />
-      </div>
-      <Disclosure label="All severity counts" hint={latest ? `${latest.total_findings ?? 0} findings` : emptyVerdictLabel}>
-        <div className="summary-grid premium">
-          <PremiumSummaryCard label="Medium" emptyLabel={emptyVerdictLabel} value={latest ? latest.medium_count ?? 0 : null} tone="medium" icon={<AlertTriangle className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.medium_count) : null} delay={1} />
-          <PremiumSummaryCard label="Low + info" emptyLabel={emptyVerdictLabel} value={latest ? (latest.low_count ?? 0) + (latest.info_count ?? 0) : null} icon={<Layers className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.low_count != null && s.info_count != null ? s.low_count + s.info_count : undefined) : null} delay={2} />
-          <PremiumSummaryCard label="New" emptyLabel={emptyVerdictLabel} value={latest ? latest.new_count ?? 0 : null} icon={<FileSearch className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.new_count) : null} delay={3} />
-          <PremiumSummaryCard label="Fixed" emptyLabel={emptyVerdictLabel} value={latest ? latest.fixed_count ?? 0 : null} icon={<ShieldCheck className="h-4 w-4" />} spark={latest ? sparkSeries(scanHistory, (s) => s.fixed_count) : null} delay={4} />
-        </div>
-      </Disclosure>
-    </section>}
-
-    {/* Decision-useful content first: the highest-severity findings from the
-        effective scan sit directly under the summary strip, so "what do I fix
-        first" never needs a tab hunt. The full list stays on the report. */}
-    {latest && <TopFindingsStrip scanId={latest.id} go={go} />}
-
-    {/* 4 · Insights — five diagnostics share one card, one on screen at a time.
-        Radix only mounts the selected panel, so the lazy chunks stay unloaded
-        until someone actually asks for them. */}
-    {!firstVisit && <>
-    <Disclosure label="Trends, languages and compliance">
+        <StartCheck kind="review" workspace={item} profile={profile} go={go} notify={notify} />
+    </OverviewDialog>}
+    {panel === 'insights' && <OverviewDialog title="Insights" onClose={closePanel}>
     <Tabs defaultValue="trends" className="workspace-insights">
       <div className="workspace-insights-head">
-        <h2>Insights</h2>
         <TabsList>
           <TabsTrigger value="trends">Trends</TabsTrigger>
           <TabsTrigger value="pentest">Pentest &amp; OWASP</TabsTrigger>
@@ -356,22 +305,118 @@ export function WorkspacePage({ id, go, notify }: { id: string; go: (r: Route) =
           : <Empty title="Nothing to map yet" icon={<ScanIcon />}>Compliance mapping needs a completed scan.</Empty>}
       </TabsContent>
     </Tabs>
-    </Disclosure>
-
-    {/* 5 · Activity — what ran, and what it found. The panel shows the scan that actually
-        ran last (even a cancelled one — that is the truthful "latest attempt"); when the
-        verdict cards above grade on an older completed scan instead, the notice says so. */}
-    <section className="split-section workspace-history-section"><div className="workspace-section-card"><h2>Latest scan</h2>{(rawLatest ?? latest) ? <>{fallbackNotice && <p className="muted" role="note">{fallbackNotice}</p>}<p className="muted">{(rawLatest ?? latest)!.state.replaceAll('_', ' ')} · {date((rawLatest ?? latest)!.finished_at ?? (rawLatest ?? latest)!.started_at)}</p>{(rawLatest ?? latest)!.error_summary && <div className="inline-warning">Warning: {(rawLatest ?? latest)!.error_summary}</div>}<AnalyzerStatuses runs={(rawLatest ?? latest)!.analyzer_runs} go={go} /></> : <Empty title="Ready when you are" icon={<ScanIcon />}>Run the first scan to get a combined report.</Empty>}</div><div className="workspace-section-card"><h2>Scan history</h2>{scans.loading ? <SkeletonTable rows={4} cols={10} /> : scans.error ? <ErrorPanel error={scans.error} retry={scans.reload} /> : <HistoryTable scans={scans.data ?? []} go={go} />}</div></section>
-
-    {/* 6 · Housekeeping — set once, then ignored. The section's own subtitle explains "Suppress". */}
-    <Disclosure label="Suppressed findings"><SuppressionsSection workspaceId={id} notify={notify} /></Disclosure>
+      <AnalyzerStatuses runs={latest?.analyzer_runs} go={go}/>
+    </OverviewDialog>}
+    {panel === 'suppressed' && <OverviewDialog title="Suppressed findings" onClose={closePanel}><SuppressionsSection workspaceId={id} notify={notify}/></OverviewDialog>}
+    {editing && <OverviewDialog title="Workspace settings" busy={savingSettings} onClose={() => setEditing(false)}>
+    <div className="workspace-path-row flex items-center gap-1.5 font-mono text-xs">
+          {/* flex-1 + break-all, not truncate: an ellipsized text node still
+              lays out at full width and runs under the copy button (73), and
+              past the screen on a phone (34). A path is one unbroken string;
+              it breaks anywhere and never clips. */}
+          <code className="workspace-path min-w-0 flex-1 break-all text-left text-[var(--color-ink-faint)]" title={item.root_path}>
+            {item.root_path || 'No root path configured'}
+          </code>
+          <RootMissingBadge workspace={item} />
+          {item.root_path && (
+            <button type="button" className="workspace-copy-btn shrink-0" onClick={copyPath} aria-label="Copy path" title={copied ? 'Copied' : 'Copy path'}>
+              {copied ? <Check className="h-3.5 w-3.5 text-[var(--color-success)]" /> : <Copy className="h-3.5 w-3.5" />}
+            </button>
+          )}
+        </div>
+    <form className="settings-editor" onKeyDown={(event) => { if (event.key === 'Escape' && !savingSettings) setEditing(false); }} noValidate onSubmit={(event) => { event.preventDefault(); void saveSettings(); }} aria-label="Workspace settings">
+      <label className="settings-editor-name" htmlFor="workspace-settings-name">
+        Name
+        <input
+          id="workspace-settings-name" autoFocus
+          ref={settingsNameRef}
+          value={nameDraft}
+          onChange={(event) => { setNameDraft(event.target.value); if (settingsNameError) setSettingsNameError(''); }}
+          onBlur={() => setSettingsNameError(workspaceNameProblem(nameDraft))}
+          required
+          aria-invalid={settingsNameError ? true : undefined}
+          aria-describedby={`workspace-settings-name-count${settingsNameError ? ' workspace-settings-name-error' : ''}`}
+        />
+        <small id="workspace-settings-name-count" className="muted">{[...nameDraft.trim()].length}/{WORKSPACE_NAME_MAX} characters</small>
+        {settingsNameError && <p id="workspace-settings-name-error" className="field-error" role="alert">{settingsNameError}</p>}
+      </label>
+      <div className="settings-editor-profile"><span>Default profile</span><fieldset className="segmented" aria-label="Default profile">{['quick', 'standard', 'deep', 'pentest'].map((value) => <button key={value} type="button" aria-pressed={profileDraft === value} onClick={() => setProfileDraft(value)}>{value}</button>)}</fieldset></div>
+      <label className="settings-editor-trust"><input type="checkbox" checked={trustDraft} onChange={(event) => setTrustDraft(event.target.checked)} /> <span>Trust this repository's analyzer config files</span> <span className="muted">Security decision: when on, files the scanned repository ships (.gitleaks.toml, .gitleaksignore, trivy.yaml, .trivyignore, .checkov.yaml, osv-scanner.toml, ruff/pyproject.toml, biome.json) can disable rules or exclude paths from this audit. Leave off for code you do not control.</span></label>
+      <div className="editor-actions"><button type="submit" className="button secondary" disabled={savingSettings}>Save</button><button type="button" className="button secondary" onClick={() => setEditing(false)}>Cancel</button></div>
+    </form>
+      <div className="overview-actions">
+        <button type="button" className="button secondary" onClick={() => {setEditing(false); setPanel('suppressed');}}>Suppressed findings</button>
+        <button type="button" className="button secondary" onClick={() => {setEditing(false); setPruneOpen(true);}}>Prune scan history</button>
+        <button type="button" className="button danger" onClick={() => {setEditing(false); setDeleteOpen(true);}}>Remove workspace</button>
+      </div>
+    </OverviewDialog>}
+    {pruneOpen && <OverviewDialog title="Prune scan history" busy={pruning} onClose={() => setPruneOpen(false)}><form className="settings-editor" onSubmit={(event) => { event.preventDefault(); setPruneConfirm(true); }} aria-label="Prune scan history"><label>Keep newest<input type="number" min={1} max={100} value={pruneKeep} onChange={(event) => setPruneKeep(Number(event.target.value))} /></label><div className="editor-actions"><button type="submit" className="button secondary" disabled={pruning}>Delete older scans</button><button type="button" className="button secondary" onClick={() => setPruneOpen(false)}>Cancel</button></div></form></OverviewDialog>}
+    {pruneConfirm && <ConfirmationDialog title="Delete older scan history?" description={`Keep the newest ${pruneKeep} terminal scans. Older scans, their findings, and reports will be removed permanently. Active scans and project files are retained.`} confirmLabel="Delete older scans" busy={pruning} onCancel={() => setPruneConfirm(false)} onConfirm={() => { setPruneConfirm(false); void prune(); }} />}
+  {deleteOpen && <ConfirmationDialog title="Remove this workspace?" description="This removes the saved workspace, file rules, and local scan history from Blunt Code. Your project files will not be changed." confirmLabel="Remove workspace" busy={deleting} onCancel={() => setDeleteOpen(false)} onConfirm={remove} />}
     </>}
-  </div>
-  {deleteOpen && <ConfirmationDialog title="Remove this workspace?" description="This removes the saved workspace, file rules, and local scan history from Blunt Code. Your project files will not be changed." confirmLabel="Remove workspace" busy={deleting} onCancel={() => setDeleteOpen(false)} onConfirm={remove} />}</div>;
+  </div>;
 }
 
-// Moving these reads into the disclosure children keeps the project overview
-// independent of analyzer probes, exclusion lists and trend history.
+function OverviewDialog({title,onClose,busy,children}: {title:string; onClose:()=>void; busy?:boolean; children:ReactNode}) {
+  const {dialogRef} = useDialogA11y({onClose,busy});
+  return <dialog ref={dialogRef} className="modal-dialog overview-dialog" aria-label={title}>
+    <div className="confirmation-dialog">
+      <header><strong>{title}</strong><button type="button" className="icon-button" aria-label="Close" disabled={busy} onClick={onClose}><X size={17}/></button></header>
+      {children}
+    </div>
+  </dialog>;
+}
+
+function scanSummary({ profile, total_findings: total, state }: Scan) {
+  const local = profile === 'local';
+  const scope = local ? 'local checks' : (profile ?? 'standard') + ' scan';
+  if (state === 'completed_with_warnings') return 'Partial results · ' + scope;
+  if (total === 0) return 'No findings in ' + scope;
+  if (!local) return scope;
+  if (total == null) return 'Local check';
+  return total.toLocaleString() + (total === 1 ? ' finding' : ' findings') + ' in local checks';
+}
+
+type Go = (route: Route) => void;
+
+function ProjectLink({route,go,children,className}: {route:Route; go:Go; children:ReactNode; className?:string}) {
+  return <a className={className} href={href(route)} onClick={event => navigateFromLink(event, () => go(route))}>{children}</a>;
+}
+
+function SeverityPlot({scan,go}: {scan:Scan;go:Go}) {
+  const counts = severityCountsFromSummary(scan);
+  const total = scan.total_findings ?? Object.values(counts).reduce((a,b) => a+b,0);
+  return <figure className="overview-severity" aria-label="Findings by severity">
+    <div className="finding-total"><strong>{total.toLocaleString()}</strong>{total === 1 ? 'finding' : 'findings'}</div>
+    <div className="severity-track" aria-hidden="true">
+      {SEVERITY_ORDER.map(key => counts[key] > 0 && <i key={key} style={{background:SEVERITY_COLOR[key],flex:counts[key]}}/>)}
+    </div>
+    <div className="severity-links">{SEVERITY_ORDER.map(key =>
+      <ProjectLink key={key} route={{page:'scan',id:scan.id,q:'severity='+key}} go={go}>
+        <span><i style={{background:SEVERITY_COLOR[key]}}/>{key}</span>
+        <strong>{counts[key].toLocaleString()}</strong>
+      </ProjectLink>
+    )}</div>
+  </figure>;
+}
+
+function HistoryPlot({scans,go}: {scans:Scan[];go:Go}) {
+  const max = Math.max(1,...scans.map(scan => scan.total_findings ?? 0));
+  return <figure className="overview-history" aria-label="Findings per scan">
+    <figcaption><strong>{scans[0].profile} · {scans.length} scans</strong></figcaption>
+    <div>{scans.map(scan => {
+      const when = date(scan.finished_at ?? scan.started_at);
+      const count = scan.total_findings ?? 0;
+      return <a className="scan-bar" key={scan.id} href={href({page:'scan',id:scan.id})}
+        onClick={event => navigateFromLink(event, () => go({page:'scan',id:scan.id}))}
+        title={when} aria-label={when + ', ' + count + ' findings'}>
+        {count.toLocaleString()}<i style={{height:count / max * 84 + 'px'}}/>
+        <small>{new Date(scanTime(scan)).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</small>
+      </a>;
+    })}</div>
+  </figure>;
+}
+
 function AdvancedSummary({ id, languages, profile }: { id: string; languages?: string[]; profile: string }) {
   const analyzers = useLoad(api.analyzers, []);
   const rules = useLoad((signal) => api.rules(id, { signal }), [id]);
@@ -403,103 +448,6 @@ function ProjectTrends({ id, scanHistory, latest, coverage }: { id: string; scan
   />;
 }
 
-/** Collapsed-by-default section; children mount on first open so lazy panels are never fetched for someone who does not look. */
-function Disclosure({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  const [mounted, setMounted] = useState(false);
-  return <details className="workspace-disclosure" onToggle={(event) => { if (event.currentTarget.open) setMounted(true); }}>
-    <summary className="workspace-disclosure-toggle"><ChevronDown className="workspace-disclosure-caret" aria-hidden="true" />{label}{hint && <small>{hint}</small>}</summary>
-    {mounted && <div className="workspace-disclosure-panel">{children}</div>}
-  </details>;
-}
-
-/** `AppShell.tsx:118:9` — the identifying part of a finding's location with the
- *  directory stripped. Two analyzers can flag the same rule family on the same
- *  line at different columns (semgrep at :8, the secrets detector at :33) and
- *  share a message, so the column stays in the label: without it those two rows
- *  render byte-identical and the list claims three problems where there were
- *  two. Falls back to the shared locator when the finding has no path at all. */
-function findingBasename(finding: { relative_path?: string; start_line?: number; start_column?: number }): string {
-  const path = finding.relative_path;
-  if (!path) return 'Project-level';
-  const base = path.split(/[\\/]/).pop() ?? path;
-  const line = finding.start_line ? `:${finding.start_line}` : '';
-  const column = finding.start_column ? `:${finding.start_column}` : '';
-  return `${base}${line}${column}`;
-}
-
-/** The three highest-severity findings of the effective scan — the page's
- *  answer to "what should I fix first?", kept out of the Insights tabs so it
- *  is never below the fold. Dense rows, not cards; a row opens the full
- *  report. Renders nothing for a clean (or unscanned) workspace. */
-function TopFindingsStrip({ scanId, go }: { scanId: string; go: (r: Route) => void }) {
-  const report = useLoad((signal) => api.report(scanId, { signal }), [scanId]);
-  const findings = report.data?.findings ?? [];
-  const severityRank: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-  const top = [...findings].sort((a, b) => (severityRank[a.severity] ?? 9) - (severityRank[b.severity] ?? 9)).slice(0, 3);
-  if (report.loading) return <div className="workspace-top-findings is-loading" aria-busy="true"><SkeletonLines lines={2} /></div>;
-  if (!top.length) return null;
-  return (
-    <section className="workspace-top-findings" aria-label="Highest severity findings">
-      <h2>Fix these first</h2>
-      <ul>
-        {top.map((finding) => (
-          <li key={finding.id || finding.fingerprint}>
-            <button type="button" className="workspace-top-findings-row" onClick={() => go({ page: 'scan', id: scanId, q: `finding=${encodeURIComponent(finding.id)}` })} title="Open this finding">
-              <span className={`severity ${finding.severity}`}>{finding.severity}</span>
-              {/* The location leads the message, and it is the BASENAME with the
-                  line, not the whole relative path.
-
-                  This strip is the page's answer to "what do I fix first", and
-                  the three rows it showed were three instances of the SAME rule
-                  in the SAME file, distinguished only by line number — which the
-                  old cell rendered as a 40%-width, ellipsised `relative_path`
-                  column. Two of the three rows came out visually identical, so
-                  a panel whose entire job is "these are different problems"
-                  presented three identical-looking lines.
-
-                  The basename never truncates and sits beside the severity, so
-                  the eye gets severity → where → what, and the what is where the
-                  rows genuinely differ. The full path stays on the title. */}
-              {finding.relative_path && (
-                <code title={findingLocation(finding)}>{findingBasename(finding)}</code>
-              )}
-              <span className="workspace-top-findings-message">{finding.message}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function MiniSparkline({ values }: { values: number[] }) {
-  if (!values.length) return null;
-  const max = Math.max(...values,1);
-  const min = Math.min(...values);
-  const range = Math.max(max-min,1);
-  const w=100,h=28;
-  const step = values.length>1 ? w/(values.length-1) : 0;
-  const pts = values.map((v,i)=> `${i*step},${h - ((v-min)/range)*h}`);
-  return <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} preserveAspectRatio="none" aria-hidden="true" className="premium-sparkline"><polyline vectorEffect="non-scaling-stroke" fill="none" stroke="var(--color-accent)" strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" points={pts.join(' ')} /></svg>;
-}
-
-/* `icon` is accepted for call-site compatibility but no longer drawn: the
-   icon-in-a-tinted-square stat card was a template tell; the number leads. */
-function PremiumSummaryCard({ label, value, tone, spark, delay, emptyLabel = 'no scan yet' }: { label: string; /** null = nothing has completed yet — the card reads "—" / "no scan yet" instead of a lying 0. */ value: number | null; tone?: string; icon?: ReactNode; spark?: number[] | null; delay: number; emptyLabel?: string }) {
-  const unscanned = value == null;
-  return <div className={`summary-card premium-card ${tone ?? ''}`} style={{ animationDelay: `${delay*40}ms` }}>
-    <strong>{unscanned ? '—' : value}</strong>
-    <span className="premium-card-label">{unscanned ? emptyLabel : label}</span>
-    {/* Only a real multi-scan trend draws a line (sparkSeries returns null below two
-        points). A flat series is a word, not a line glued to the card floor. */}
-    {spark && spark.length > 1 && (new Set(spark).size > 1 ? <MiniSparkline values={spark} /> : <small className="premium-card-steady">steady · {spark.length} scans</small>)}
-  </div>;
-}
-
-/** Analyzer status for the latest scan: one summary line (ran / not installed
- *  / failed, with a Set up tools action), then the per-analyzer rows grouped
- *  by category. The grid used to hide inside a <details> disclosure — users
- *  read the analyzer breakdown as normal status content, so it renders inline. */
 export function AnalyzerStatuses({ runs, go }: { runs?: AnalyzerRun[]; go?: (r: Route) => void }) {
   if (!runs?.length) return <div className="analyzers"><h3>Analyzer status</h3><p className="muted">Analyzer detail appears after a scan.</p></div>;
   const grouped = new Map<string, typeof runs>();
@@ -519,7 +467,7 @@ export function AnalyzerStatuses({ runs, go }: { runs?: AnalyzerRun[]; go?: (r: 
   if (skipped.length) parts.push(`${skipped.length} not needed`);
   return <div className="analyzers"><h3>Analyzer status</h3>
     <p className="analyzer-summary" role="note">{parts.join(' · ')}{missing.length > 0 && go && <> <button type="button" className="text-button" onClick={() => go({ page: 'tools' })}>Set up tools →</button></>}</p>
-    <div className="analyzer-grid">{[...grouped.entries()].map(([cat, items]) => <div key={cat} className="analyzer-group"><span className="analyzer-group-label" style={{ borderLeftColor: categoryColor(cat as never) }}>{(CATEGORY_LABELS as Record<string, string>)[cat] ?? cat}</span>{items.map((run) => {
+    <div className="analyzer-grid">{[...grouped.entries()].map(([cat, items]) => <div key={cat} className="analyzer-group">{items.length > 1 && <span className="analyzer-group-label" style={{ borderLeftColor: categoryColor(cat as never) }}>{(CATEGORY_LABELS as Record<string, string>)[cat] ?? cat}</span>}{items.map((run) => {
     const isSkipped = run.status === 'skipped';
     const notInstalled = run.status === 'failed' && isMissingToolMessage(run.message);
     // Display names read like products ("Gitleaks", not "gitleaks-secrets"); an

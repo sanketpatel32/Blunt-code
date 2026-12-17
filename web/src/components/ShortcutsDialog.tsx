@@ -12,8 +12,6 @@ const SHORTCUT_GROUPS: Array<{ title: string; entries: ShortcutEntry[] }> = [
     title: 'Navigation',
     entries: [
       { keys: ['Ctrl', 'K'], description: 'Open the command palette' },
-      { keys: ['g', 'h'], description: 'Go to Home' },
-      { keys: ['g', 'w'], description: 'Go to Workspaces' },
       { keys: ['g', 't'], description: 'Go to Tools' },
       { keys: ['g', 's'], description: 'Go to Settings' },
       { keys: ['g', 'c'], description: 'Go to CLI docs' },

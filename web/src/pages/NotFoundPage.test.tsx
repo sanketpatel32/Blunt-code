@@ -40,8 +40,7 @@ describe('NotFoundPage', () => {
     expect(host.textContent).toContain('Nothing here');
     expect(host.textContent).toContain('The link may be mistyped or out of date.');
     expect(host.textContent).not.toContain('may have been removed');
-    expect(button(host, 'Go to Home')).toBeInstanceOf(HTMLElement);
-    expect(button(host, 'Open Workspaces')).toBeInstanceOf(HTMLElement);
+    expect(button(host, 'Open project')).toBeInstanceOf(HTMLElement);
   });
 
   it('offers the removed-content suggestion for a workspace-shaped address', async () => {
@@ -54,12 +53,10 @@ describe('NotFoundPage', () => {
     expect(host.textContent).toContain('This workspace or scan may have been removed');
   });
 
-  it('navigates through the go prop from both action buttons', async () => {
+  it('navigates through the go prop from the recovery button', async () => {
     const { host, go } = await renderPage('/');
-    await act(async () => { button(host, 'Go to Home').click(); });
-    expect(go).toHaveBeenCalledWith({ page: 'home' });
-    await act(async () => { button(host, 'Open Workspaces').click(); });
-    expect(go).toHaveBeenCalledWith({ page: 'workspaces' });
-    expect(go).toHaveBeenCalledTimes(2);
+    await act(async () => { button(host, 'Open project').click(); });
+    expect(go).toHaveBeenCalledWith({ page: 'start' });
+    expect(go).toHaveBeenCalledTimes(1);
   });
 });

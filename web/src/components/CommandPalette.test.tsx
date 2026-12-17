@@ -101,6 +101,19 @@ describe('CommandPalette interactions', () => {
     expect((commands[2].run as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1);
   });
 
+  it('runs the visible selection when commands from different groups interleave', () => {
+    const items = ['Navigation', 'Actions', 'Navigation'].map((group, i) => ({
+      group, id: String(i), label: 'Item ' + i, run: vi.fn(),
+    }));
+    const dom = render(<Harness items={items} />);
+    const input = dom.querySelector('input')!;
+    press(input, 'ArrowDown');
+    const selected = dom.querySelector('[aria-selected="true"]')!;
+    expect(input.getAttribute('aria-activedescendant')).toBe(selected.id);
+    press(input, 'Enter');
+    expect(items.find(item => item.label === selected.textContent)!.run).toHaveBeenCalledOnce();
+  });
+
   it('shows a live empty message when nothing matches', () => {
     const dom = render(<Harness items={commands} />);
     const input = dom.querySelector<HTMLInputElement>('input')!;

@@ -3,7 +3,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Notice } from '../lib/notice';
 import { buttonVariants } from '../components/ui/button';
-import { FilesPage } from './FilesPage';
+import { FilesPage as Files } from './FilesPage';
+import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
+
+function FilesPage(props: Omit<React.ComponentProps<typeof Files>, 'workspace'>) {
+  const workspace = useWorkspaceContext({page:'files', id:props.id});
+  return <Files workspace={workspace} {...props} />;
+}
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
@@ -204,12 +210,12 @@ describe('FilesPage bulk selection', () => {
 
   it('selects, excludes, and inverts every shown path in one click', async () => {
     const host = await render();
-    expect(host.querySelector('.tree-bulkbar-count')!.textContent).toContain('2 of 2 shown included');
+    expect(host.querySelector('.tree-bulkbar-count')!.textContent).toContain('2 of 2 paths included');
     expect(checkedCount(host)).toBe(2); // both top-level dirs start included
 
     await act(async () => { bulkButton(host, 'Exclude all').click(); await flush(); });
     expect(checkedCount(host)).toBe(0);
-    expect(host.querySelector('.tree-bulkbar-count')!.textContent).toContain('0 of 2 shown included');
+    expect(host.querySelector('.tree-bulkbar-count')!.textContent).toContain('0 of 2 paths included');
 
     await act(async () => { bulkButton(host, 'Select all').click(); await flush(); });
     expect(checkedCount(host)).toBe(2);
@@ -300,19 +306,10 @@ describe('FilesPage save', () => {
 });
 
 describe('FilesPage tree helpers', () => {
-  it('shows the workspace root path once, with the full path reachable, and a loaded-path count', async () => {
+  it('shows the loaded-path count without repeating the workspace root', async () => {
     enqueueChild('src', [{ path: 'src/main.py', name: 'main.py', type: 'file', included: true }]);
     const host = await render();
-    // The path is rendered once, by PathCopy, which also carries the full path
-    // in a title and the copy button. It used to be printed twice — once raw in
-    // a bordered box that read as an editable field, once by PathCopy.
-    const roots = host.querySelectorAll('.workspace-root');
-    expect(roots).toHaveLength(1);
-    const code = roots[0].querySelector('code');
-    expect(code).not.toBeNull();
-    // The truncated tail is shown; the full absolute path stays in the title.
-    expect(code!.getAttribute('title')).toBeTruthy();
-    expect(host.querySelector('.path-copy-button')).not.toBeNull();
+    expect(host.querySelector('.workspace-root, .page-heading-main')).toBeNull();
     await act(async () => { toggle(host, 'Expand src')!.click(); await flush(); });
     expect(host.textContent).toContain('3 paths loaded'); // 2 top-level + 1 fetched child
     expect(host.textContent).toContain('Collapse all');
@@ -396,13 +393,14 @@ describe('FilesPage language filter', () => {
     expect(rows.every((row) => row.style.animationDelay === '')).toBe(true);
   });
 
-  it('labels the summary count as saved path choices, distinct from the bulk bar’s shown-included count', async () => {
+  it('counts both include and exclude choices without calling unsaved changes saved', async () => {
     enqueueChild('src', { items: [py] });
     const host = await render();
-    expect(host.querySelector('.tree-summary-bar')!.textContent).toContain('0 saved path choices');
+    expect(host.querySelector('.tree-summary-bar')!.textContent).toContain('Using project defaults');
     await act(async () => { toggle(host, 'Include docs')!.click(); await flush(); }); // exclude docs
+    expect(host.querySelector('.tree-summary-bar')!.textContent).toContain('1 custom path selection');
     await act(async () => { toggle(host, 'Include docs')!.click(); await flush(); }); // back to include — one include override
-    expect(host.querySelector('.tree-summary-bar')!.textContent).toContain('1 saved path choice');
+    expect(host.querySelector('.tree-summary-bar')!.textContent).toContain('1 custom path selection');
   });
 });
 

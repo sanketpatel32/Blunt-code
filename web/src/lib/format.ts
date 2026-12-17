@@ -93,6 +93,7 @@ export function elapsed(start?: string | null, end?: string | null) {
 
 /** Display labels for the languages discovery classifies (see internal/discovery). Keys mirror the Go extension table. */
 export const languageNames: Record<string, string> = {
+  fsharp: 'F#', ocaml: 'OCaml', 'objective-c': 'Objective-C',
   go: 'Go', golang: 'Go', mod: 'Go Module',
   javascript: 'JavaScript', jsx: 'JSX', mjs: 'JavaScript', cjs: 'JavaScript',
   typescript: 'TypeScript', tsx: 'TSX', mts: 'TypeScript', cts: 'TypeScript',
@@ -246,7 +247,7 @@ export function shortFindingLocation(finding: Finding): string {
  * volume + two segments, only its last two segments remain, behind an
  * ellipsis. Anything shallower stays whole — an ellipsis must not cost more
  * length than it saves. The full value lives in the title attribute and the
- * copy button next to it (see components/PathCopy.tsx).
+ * copy button next to it.
  */
 export function shortPath(path: string): string {
   const separator = path.includes('\\') ? '\\' : '/';

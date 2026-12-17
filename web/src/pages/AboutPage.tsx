@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode, type SVGProps } from 'reac
 import { api } from '../api';
 import { copyToClipboard } from '../lib/clipboard';
 import { useLoad } from '../hooks/useLoad';
-import { LanguageCoverage } from '../components/LanguageCoverage';
 import { PageHeader } from '../components/PageHeader';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -31,8 +30,7 @@ function EyeOffIcon(props: SVGProps<SVGSVGElement>) {
   return <PointIcon {...props}><path d="M3 12s3.2-6.5 9-6.5S21 12 21 12s-3.2 6.5-9 6.5S3 12 3 12z" /><circle cx="12" cy="12" r="2.75" /><path d="m5 5 14 14" /></PointIcon>;
 }
 
-// Hallmark polished
- export function AboutPage({ onUpdateHandoff }: { onUpdateHandoff?: (version: string) => void }) {
+export function AboutPage({ onUpdateHandoff }: { onUpdateHandoff?: (version: string) => void }) {
   const meta = useLoad(api.meta, []); const health = useLoad(api.health, []);
   const [copied, setCopied] = useState(false);
   const revert = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -49,18 +47,14 @@ function EyeOffIcon(props: SVGProps<SVGSVGElement>) {
     revert.current = setTimeout(() => setCopied(false), 1500);
   }
   return (
-    <div className="page narrow">
-      <PageHeader
-        title="Blunt Code"
-        badge={meta.data?.version ? <Badge variant="secondary" className="text-xs font-mono">v{meta.data.version}</Badge> : undefined}
-      />
+    <div className="page narrow about-page">
+      <div className="about-header">
+        <PageHeader title="Blunt Code"
+          badge={meta.data?.version ? <Badge variant="secondary" className="text-xs font-mono">v{meta.data.version}</Badge> : undefined}
+        />
+      </div>
       <section className="about-card">
-        {/* No version badge here. The page title right above already carries it,
-            and the Updates card below says "v0.26.0 installed" - the same
-            number was on screen three times plus the footer. This card is about
-            what Blunt Code does locally, not what version it is. */}
-        <h2>Local by default</h2>
-        <ul className="about-points" style={{ display: 'grid', gap: 'var(--space-xs)', margin: 'var(--space-lg) 0 0', padding: 0, listStyle: 'none' }}>
+        <ul className="about-points">
           <li className="local-signal"><MonitorIcon />Local-only analysis</li>
           <li className="local-signal"><PersonSlashIcon />No account required</li>
           <li className="local-signal"><EyeOffIcon />No telemetry</li>
@@ -77,9 +71,6 @@ function EyeOffIcon(props: SVGProps<SVGSVGElement>) {
         </p>
       </section>
       <UpdateCard version={meta.data?.version ?? ''} onUpdateHandoff={onUpdateHandoff} />
-      <section className="about-card" style={{ marginTop: 'var(--space-lg)' }}>
-        <LanguageCoverage />
-      </section>
     </div>
   );
 }
@@ -129,7 +120,6 @@ function UpdateCard({ version, onUpdateHandoff }: { version: string; onUpdateHan
     }
   }
   return <section className="about-card" aria-label="Updates" style={{ marginTop: 'var(--space-lg)' }}>
-    <h2>Updates {version ? <span className="badge">v{version} installed</span> : null}</h2>
     <div aria-live="polite">
       {state.phase === 'idle' && <p style={{ margin: 'var(--space-md) 0 0' }}><Button onClick={() => void check()} disabled={!version}>Check for updates</Button></p>}
       {state.phase === 'checking' && <p className="muted" style={{ margin: 'var(--space-md) 0 0' }}>Checking GitHub releases…</p>}

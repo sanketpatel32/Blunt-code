@@ -50,7 +50,7 @@ describe('ErrorBoundary', () => {
     expect(button).toBeInstanceOf(HTMLElement);
     await act(async () => { button!.click(); });
     expect(reload).toHaveBeenCalled();
-    expect(errorSpy.mock.calls.some((call) => call[0] === 'Blunt Code view crashed')).toBe(true);
+    expect(errorSpy.mock.calls.some((call: unknown[]) => call[0] === 'Blunt Code view crashed')).toBe(true);
   });
 
   it('recovers without a reload when the resetKey changes', async () => {

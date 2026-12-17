@@ -1,12 +1,15 @@
+import { useLoad } from './hooks/useLoad';
+import { Loading, ErrorPanel } from './components/ui';
 import { useWorkspaceContext } from './hooks/useWorkspaceContext';
-import { DesignTopbar } from './components/DesignTopbar';
+import { workspaceSections } from './components/WorkspaceContext';
+import { FolderOpen, Keyboard, HardDrive, SlidersHorizontal, Terminal, Info, Settings, ShieldAlert, Sun, Moon, FolderPlus, Settings2 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import type { Workspace } from './types';
 import { href, parseRoute, type Route } from './lib/router';
 import { isTextEntryTarget, parseShortcut } from './lib/shortcuts';
 import { isActiveScanState } from './lib/scanEvents';
-import type { Notice } from './lib/notice';
+import { message, type Notice } from './lib/notice';
 import { AppShell } from './components/AppShell';
 import { AppClosedScreen } from './components/AppClosedScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -15,19 +18,16 @@ import { AddWorkspaceDialog, ConfirmationDialog } from './components/dialogs';
 import { CommandPalette, type Command } from './components/CommandPalette';
 import { ShortcutsDialog } from './components/ShortcutsDialog';
 import { useTheme } from './hooks/useTheme';
-import { I18nProvider } from './lib/i18n';
-import { HomePage } from './pages/HomePage';
-import { WorkspacesPage } from './pages/WorkspacesPage';
+import { I18nProvider, useT } from './lib/i18n';
 import { WorkspacePage } from './pages/WorkspaceDetailPage';
 import { FilesPage } from './pages/FilesPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { PullRequestsPage } from './pages/PullRequestsPage';
 import { ScanPage } from './pages/ScanPage';
-import { SearchPage } from './pages/SearchPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SkeletonCards } from './components/skeletons';
-import { LazyMotion, MotionConfig, m } from 'motion/react';
+import { LazyMotion, MotionConfig } from 'motion/react';
 
 // Motion's animation features load after first paint; until then `m.*`
 // elements render statically at their final state.
@@ -43,21 +43,19 @@ import { NotFoundPage } from './pages/NotFoundPage';
 import { FEATURES } from './lib/features';
 
 /** Keys that complete a "g" navigation sequence: g h/w/t/s/c/a -> the matching page. */
-const SEQUENCE_TARGETS: Partial<Record<string, Route['page']>> = { h: 'home', w: 'workspaces', t: 'tools', s: 'settings', c: 'cli', a: 'about' };
+const SEQUENCE_TARGETS: Partial<Record<string, Route['page']>> = { t: 'tools', s: 'settings', c: 'cli', a: 'about' };
 /** How long "g" stays armed waiting for its second key. */
 const SEQUENCE_ARM_MS = 800;
 
 /** Per-page document.title. Route-level only: ids are opaque UUIDs and are
  *  never fetched into titles. */
 const PAGE_TITLES: Record<Route['page'], string> = {
-  home: 'Home',
-  workspaces: 'Workspaces',
+  start: 'Open project',
   workspace: 'Workspace',
   files: 'Files',
   history: 'Scan history',
   pulls: 'Pull requests',
   scan: 'Scan',
-  search: 'Search',
   tools: 'Tools',
   pentest: 'Pentest',
   rules: 'Rules',
@@ -87,6 +85,32 @@ export function App() {
   const { toasts, notify, dismiss } = useToasts();
   const { theme, toggleTheme } = useTheme();
   const go = useCallback((next: Route) => { window.history.pushState({}, '', href(next)); setRoute(next); }, []);
+  const resume = useCallback((id: string) => {
+    if (parseRoute().page !== 'start') return;
+    const next: Route = {page:'workspace', id};
+    window.history.replaceState({}, '', href(next));
+    setRoute(next);
+  }, []);
+  const [choosingFolder, setChoosingFolder] = useState(false);
+  const pickerBusy = useRef(false);
+  const chooseFolder = useCallback(async () => {
+    if (pickerBusy.current) return;
+    pickerBusy.current = true;
+    setChoosingFolder(true);
+    try {
+      const folder = await api.selectFolder();
+      if (folder.cancelled || !folder.path) return;
+      const project = await api.createWorkspace({ root_path: folder.path });
+      if (project.existing) notify({ kind: 'info', text: 'Workspace already registered — opening it' });
+      go({ page: 'workspace', id: project.id });
+    } catch (error) {
+      notify({ kind: 'error', text: message(error) });
+      setAddOpen(true);
+    } finally {
+      pickerBusy.current = false;
+      setChoosingFolder(false);
+    }
+  }, [go, notify]);
   const stopApp = useCallback(async () => {
     try {
       await api.stopServer();
@@ -149,11 +173,13 @@ export function App() {
   // or record id changes; query-only filter rewrites are not navigation. A
   // still-open modal owns focus, so navigation underneath it does not steal it.
   const routeFocusKey = `${route.page}:${'id' in route ? route.id ?? '' : ''}`;
-  const initialRouteFocusKey = useRef(routeFocusKey);
+  const previousRouteFocusKey = useRef(routeFocusKey);
   useEffect(() => {
-    if (initialRouteFocusKey.current === routeFocusKey) return;
+    if (previousRouteFocusKey.current === routeFocusKey) return;
+    previousRouteFocusKey.current = routeFocusKey;
     if (document.querySelector('dialog[open], [role="dialog"][data-state="open"]')) return;
-    mainRef.current?.focus();
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    mainRef.current?.focus({ preventScroll: true });
   }, [routeFocusKey]);
   const disarmSequence = useCallback(() => { if (seqTimer.current) { window.clearTimeout(seqTimer.current); seqTimer.current = 0; } setSeqArmed(false); }, []);
   const armSequence = useCallback(() => { if (seqTimer.current) window.clearTimeout(seqTimer.current); seqTimer.current = window.setTimeout(() => { seqTimer.current = 0; setSeqArmed(false); }, SEQUENCE_ARM_MS); setSeqArmed(true); }, []);
@@ -205,57 +231,66 @@ export function App() {
   }, [go, armSequence, disarmSequence]);
   // Memoized so the palette's filtered results only recompute when a command actually changes.
   const paletteCommands = useMemo<Command[]>(() => [
-    { id: 'nav-home', label: 'Go to Home', keywords: 'dashboard start', hint: 'g h', group: 'Navigation', run: () => go({ page: 'home' }) },
-    { id: 'nav-workspaces', label: 'Go to Workspaces', keywords: 'projects', hint: 'g w', group: 'Navigation', run: () => go({ page: 'workspaces' }) },
-    { id: 'nav-tools', label: 'Go to Tools', keywords: 'analyzers ruff biome semgrep sonar', hint: 'g t', group: 'Navigation', run: () => go({ page: 'tools' }) },
-    { id: 'nav-cli', label: 'Go to CLI Docs', keywords: 'cli terminal commands headless manual reference automation ci cd', hint: 'g c', group: 'Navigation', run: () => go({ page: 'cli' }) },
-    { id: 'nav-settings', label: 'Go to Settings', keywords: 'preferences', hint: 'g s', group: 'Navigation', run: () => go({ page: 'settings' }) },
-    { id: 'nav-about', label: 'Go to About', keywords: 'version info', hint: 'g a', group: 'Navigation', run: () => go({ page: 'about' }) },
-    { id: 'nav-search', label: 'Go to Findings', keywords: 'search findings', group: 'Navigation', run: () => go({ page: 'search' }) },
-    { id: 'nav-pentest', label: 'Go to Pentest', keywords: FEATURES.pentestTemplateLibraries ? 'pentest zap nuclei burp hacking' : 'pentest dast owasp hacking', group: 'Navigation', run: () => go({ page: 'pentest' }) },
-    { id: 'filter-critical', label: 'Filter critical findings', keywords: 'severity critical', group: 'Filters', run: () => go({ page: 'search', q: 'severity=critical' }) },
-    { id: 'action-add-workspace', label: 'Add workspace', keywords: 'new project folder scan', hint: 'N', group: 'Navigation', run: () => setAddOpen(true) },
-    { id: 'action-theme', label: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', keywords: 'dark light mode appearance', group: 'Navigation', run: toggleTheme },
-    { id: 'action-shortcuts', label: 'Show keyboard shortcuts', keywords: 'help keys', hint: '?', group: 'Navigation', run: () => setShortcutsOpen(true) },
-  ], [go, theme, toggleTheme]);
+    { id: 'nav-tools', icon: <SlidersHorizontal/>, label: 'Tools', keywords: 'analyzers ruff biome semgrep sonar', hint: 'g t', group: 'Navigation', run: () => go({ page: 'tools' }) },
+    { id: 'nav-cli', icon: <Terminal/>, label: 'CLI Docs', keywords: 'cli terminal commands headless manual reference automation ci cd', hint: 'g c', group: 'Navigation', run: () => go({ page: 'cli' }) },
+    { id: 'nav-settings', icon: <Settings/>, label: 'Settings', keywords: 'preferences', hint: 'g s', group: 'Navigation', run: () => go({ page: 'settings' }) },
+    { id: 'nav-about', icon: <Info/>, label: 'About', keywords: 'version info', hint: 'g a', group: 'Navigation', run: () => go({ page: 'about' }) },
+    { id: 'nav-pentest', icon: <ShieldAlert/>, label: 'Pentest', keywords: FEATURES.pentestTemplateLibraries ? 'pentest zap nuclei burp hacking' : 'pentest dast owasp hacking', group: 'Navigation', run: () => go({ page: 'pentest' }) },
+    { id: 'action-add-workspace', icon: <FolderPlus/>, label: 'Add workspace', keywords: 'new project folder scan', group: 'Actions', run: chooseFolder },
+    { id: 'action-theme', icon: theme === 'dark' ? <Sun/> : <Moon/>, label: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', keywords: 'dark light mode appearance', group: 'Actions', run: toggleTheme },
+    { id: 'action-shortcuts', icon: <Keyboard/>, label: 'Show keyboard shortcuts', keywords: 'help keys', hint: '?', group: 'Actions', run: () => setShortcutsOpen(true) },
+  ], [go, theme, toggleTheme, chooseFolder]);
   // Dynamic workspace entries load lazily the first time the palette opens;
   // failures degrade to the static list silently (the palette is navigation
   // sugar, not a report), and no request fires on routes that never open it.
   const [workspacesForPalette, setWorkspacesForPalette] = useState<Workspace[]>([]);
   useEffect(() => {
-    if (!paletteOpen || workspacesForPalette.length) return;
+    if (!paletteOpen) return;
     let cancelled = false;
     api.workspaces().then((items) => { if (!cancelled) setWorkspacesForPalette(items); }).catch(() => { });
     return () => { cancelled = true; };
-  }, [paletteOpen, workspacesForPalette.length]);
+  }, [paletteOpen]);
   const workspaceCommands = useMemo<Command[]>(() => workspacesForPalette.map((workspace) => ({
     id: `nav-workspace-${workspace.id}`,
-    label: `Go to ${workspace.name || 'Untitled workspace'}`,
+    icon: <FolderOpen/>,
+    label: workspace.name || 'Untitled workspace',
     keywords: `${workspace.name} project open`,
     group: 'Workspaces',
     run: () => go({ page: 'workspace', id: workspace.id }),
   })), [workspacesForPalette, go]);
-  const allPaletteCommands = useMemo(() => [...paletteCommands, ...workspaceCommands], [paletteCommands, workspaceCommands]);
+  const currentProject = workspaceContext.railWorkspace;
+  const allPaletteCommands = useMemo(() => {
+    if (!currentProject) return [...paletteCommands, ...workspaceCommands];
+    const { id, pr_repository } = currentProject;
+    const sections = workspaceSections(id, { pullRequests: Boolean(pr_repository) });
+    const projectCommands: Command[] = sections.map(({ key, icon, label, route }) => ({
+      id: 'current-' + key, icon, label, group: 'Current project', run: () => go(route),
+    }));
+    projectCommands.push({
+      id: 'current-actions', icon: <Settings2/>, label: 'Project actions', group: 'Current project',
+      keywords: 'scan setup workspace settings', run: () => go({ page: 'workspace', id, q: 'actions' }),
+    });
+    return [
+      ...paletteCommands.filter(command => command.id !== 'nav-pentest'),
+      ...projectCommands,
+      ...workspaceCommands,
+    ];
+  }, [currentProject, paletteCommands, workspaceCommands, go]);
   // The backend is gone once the farewell screen shows; render it instead of
   // the app frame so no dead buttons or error states can be clicked.
   if (farewell) return <div className="app-frame"><AppClosedScreen mode={farewell.mode} version={farewell.mode === 'updating' ? farewell.version : undefined} /></div>;
   return <I18nProvider><MotionConfig reducedMotion="user"><LazyMotion features={loadMotionFeatures}><div className="app-frame">
     <a href="#main-content" className="skip-link">Skip to main content</a>
-    {/* The shell is a grid: the rail is the first column and everything else
-        flows beside it. Previously the nav was a horizontal band and this
-        wrapper did not exist - which is exactly why the app read as a web page
-        rather than an application. */}
-    <div className="app-shell">
-      <AppShell workspace={workspaceContext.data} route={route} onNavigate={go} onAdd={() => setAddOpen(true)} onClose={() => setCloseOpen(true)} theme={theme} onToggleTheme={toggleTheme} onShowShortcuts={() => setShortcutsOpen(true)} seqArmed={seqArmed} />
+    <div className="studio">
+      <AppShell notify={notify} workspace={workspaceContext.railWorkspace} route={route} onNavigate={go} onAdd={chooseFolder} choosingFolder={choosingFolder} onClose={() => setCloseOpen(true)} theme={theme} onToggleTheme={toggleTheme} onShowShortcuts={() => setShortcutsOpen(true)} seqArmed={seqArmed} />
       <div className="app-content">
-        <DesignTopbar workspace={workspaceContext.data} route={route} go={go} />
     <main ref={mainRef} className="main" id="main-content" tabIndex={-1} aria-label={PAGE_TITLES[route.page]}>
       <ErrorBoundary resetKey={href(route)}>
         {/* Keyed by page + id (never the query string), so filter changes
             that rewrite ?severity= never remount or re-animate the page. */}
-        <m.div key={`${route.page}:${'id' in route ? route.id : ''}`} className="route-motion" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
-          <Page route={route} go={go} notify={notify} onAdd={() => setAddOpen(true)} onUpdateHandoff={updateHandoff} />
-        </m.div>
+        <div key={routeFocusKey} className="route-motion">
+          <Page workspace={workspaceContext} resume={resume} route={route} go={go} notify={notify} onAdd={chooseFolder} pickingFolder={choosingFolder} onManualAdd={() => setAddOpen(true)} onUpdateHandoff={updateHandoff} />
+        </div>
       </ErrorBoundary>
     </main>
       </div>
@@ -264,25 +299,44 @@ export function App() {
     {closeOpen && <ConfirmationDialog title="Close Blunt Code?" description={activeScanWorkspaces.length ? `A scan is still running on ${activeScanWorkspaces.join(', ')} — closing now cancels it. Your workspaces and reports stay saved on this computer.` : 'This ends the local app. Any active scan will be cancelled; your workspaces and reports stay saved on this computer.'} confirmLabel="Close app" busy={closing} onCancel={() => setCloseOpen(false)} onConfirm={() => void closeApp()} />}
     {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
     {/* Mounted only while open so useDialogA11y's mount-time focus move/restore actually runs — an always-mounted palette never receives keyboard focus. */}
-    {paletteOpen && <CommandPalette open onClose={() => setPaletteOpen(false)} commands={allPaletteCommands} note={workspacesForPalette.length ? `${workspacesForPalette.length} workspace${workspacesForPalette.length === 1 ? '' : 's'} indexed` : undefined} />}
+    {paletteOpen && <CommandPalette open onClose={() => setPaletteOpen(false)} commands={allPaletteCommands} />}
     <ToastStack toasts={toasts} onDismiss={dismiss} />
   </div></LazyMotion></MotionConfig></I18nProvider>;
 }
 
-function Page({ route, go, notify, onAdd, onUpdateHandoff }: { route: Route; go: (r: Route) => void; notify: (n: Notice) => void; onAdd: () => void; onUpdateHandoff: (version: string) => void }) {
+function OpenProject({ resume, onAdd, busy, manual }: { resume: (id:string)=>void; onAdd: () => void; busy: boolean; manual: () => void }) {
+  const { t } = useT();
+  const recent = useLoad(signal => api.workspacesPage({page: 1, page_size: 1, sort: 'last_opened', order: 'desc'}, {signal}), []);
+  const id = recent.data?.items?.[0]?.id;
+  useEffect(() => {
+    if (parseRoute().page !== 'start') return;
+    if (id) resume(id);
+    else if (!recent.loading) window.history.replaceState({}, '', '/');
+  }, [id, recent.loading, resume]);
+  if (recent.loading || id) return <Loading />;
+  return <div className="launchpad">
+    <h1>{t('project.title')}</h1>
+    {recent.error && <ErrorPanel error={recent.error} retry={recent.reload} />}
+    <div className="launch-actions">
+      <button className="button primary" disabled={busy} onClick={onAdd}><FolderOpen size={18}/>{t(busy ? 'project.choosing' : 'project.choose')}</button>
+      <button className="button secondary" disabled={busy} onClick={manual}><Keyboard size={18}/>{t('project.enter')}</button>
+    </div>
+    <small><HardDrive size={15}/> {t('project.local')}</small>
+  </div>;
+}
+
+function Page({ workspace, resume, route, go, notify, onAdd, pickingFolder, onManualAdd, onUpdateHandoff }: { workspace: ReturnType<typeof useWorkspaceContext>; resume: (id:string)=>void; route: Route; go: (r: Route) => void; notify: (n: Notice) => void; onAdd: () => void; pickingFolder: boolean; onManualAdd: () => void; onUpdateHandoff: (version: string) => void }) {
   // parseRoute guarantees these routes always carry an id; the fallback keeps
   // the type honest if a malformed URL ever slips through.
   const id = 'id' in route ? route.id : undefined;
   switch (route.page) {
-    case 'home': return <HomePage go={go} onAdd={onAdd} notify={notify} />;
-    case 'workspaces': return <WorkspacesPage go={go} onAdd={onAdd} notify={notify} />;
-    case 'workspace': return id ? <WorkspacePage key={id} id={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
-    case 'files': return id ? <FilesPage id={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
+    case 'start': return <OpenProject resume={resume} onAdd={onAdd} busy={pickingFolder} manual={onManualAdd} />;
+    case 'workspace': return id ? <WorkspacePage workspace={workspace} actionsOpen={route.q === "actions"} key={id} id={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
+    case 'files': return id ? <FilesPage workspace={workspace} id={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
     case 'history': return id ? <HistoryPage workspaceId={id} go={go} /> : <NotFoundPage go={go} />;
     case 'pulls': return id ? <PullRequestsPage key={id} workspaceId={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
     case 'scan': return id ? <ScanPage key={id} id={id} go={go} notify={notify} /> : <NotFoundPage go={go} />;
-    case 'search': return <SearchPage go={go} />;
-    case 'tools': return <ToolsPage notify={notify} go={go} />;
+    case 'tools': return <ToolsPage notify={notify} />;
     case 'cli': return <CLIPage />;
     // The key remounts the page when the workspace id in the URL changes, so
     // per-workspace state never survives into another workspace's view.

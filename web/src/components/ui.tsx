@@ -4,7 +4,7 @@ import { count, languageNames, languageColor } from '../lib/format';
 import { Card, CardContent } from './ui/card';
 import { Button } from './ui/button';
 import { SkeletonTable } from './skeletons';
-import { ShieldCheck, AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 
 /** Friendly sentences for the API error codes people actually hit; the raw code
  *  stays visible as a small detail line so bug reports keep the precise cause. */
@@ -95,20 +95,6 @@ export function Empty({ title, children, action, icon, tone = 'neutral' }: { tit
         <p className="mt-1.5 text-sm text-[var(--color-ink-soft)] max-w-[38rem]">{children}</p>
         {action && <div className="mt-5">{action}</div>}
       </CardContent>
-    </Card>
-  );
-}
-
-export function PrivacyNotice() {
-  return (
-    <Card className="privacy flex items-center gap-3 border-[var(--color-rule)] bg-[var(--color-surface-muted)] p-4">
-      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-accent-soft)] text-[var(--color-accent-strong)]">
-        <ShieldCheck className="h-4 w-4" />
-      </span>
-      <div className="text-sm">
-        <strong className="font-semibold">Private by design</strong>
-        <span className="ml-2 text-[var(--color-ink-soft)]">Your source code stays on this computer. No account or telemetry required.</span>
-      </div>
     </Card>
   );
 }

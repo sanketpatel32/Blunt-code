@@ -69,7 +69,7 @@ describe('PullRequestsPage', () => {
   it('renders the empty state with the paste box still usable', async () => {
     const { host } = await renderPage(mockFetch(() => json({ repository: 'github.com/acme/app', items: [], omitted: 0 } satisfies PRList)));
     expect(host.textContent).toContain('No open pull requests');
-    expect(host.querySelector('input[placeholder*="pull"]')).toBeTruthy();
+    expect(host.querySelector('form.pr-paste input')).toBeTruthy();
   });
 
   it('explains offline mode and links to Settings', async () => {
@@ -151,21 +151,20 @@ describe('PullRequestsPage', () => {
   });
 
   it('locks only the starting row while a scan POST is in flight', async () => {
-    let resolvePost: ((response: Response) => void) | undefined;
+    const post = vi.fn(() => json({ id: 'scan-new', workspace_id: 'w1', state: 'queued' }, 202));
     const items = [pr({ number: 1 }), pr({ number: 2 })];
     const { host } = await renderPage(mockFetch(
       () => json({ repository: 'github.com/acme/app', items, omitted: 0, identity_available: false }),
-      () => json({ id: 'scan-new', workspace_id: 'w1', state: 'queued' }, 202),
+      post,
     ));
     const rows = [...host.querySelectorAll('tbody tr')];
     const firstScan = rows[0].querySelector('td.rtable-actions button') as HTMLButtonElement;
-    const secondScan = rows[1].querySelector('td.rtable-actions button') as HTMLButtonElement;
     await act(async () => { firstScan.click(); });
     // Only the triggered row shows the in-flight state; every other row stays usable.
     expect((rows[0].querySelector('td.rtable-actions button') as HTMLButtonElement).disabled).toBe(true);
     expect((rows[0].querySelector('td.rtable-actions button') as HTMLButtonElement).textContent).toBe('Starting…');
     expect((rows[1].querySelector('td.rtable-actions button') as HTMLButtonElement).disabled).toBe(false);
-    expect(resolvePost).toBeUndefined(); // the mock resolves immediately; state clears after navigation
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it('offers Mine / Review requested when an identity exists and refetches with the filter', async () => {
@@ -199,7 +198,7 @@ describe('PullRequestsPage', () => {
     let sent: unknown;
     const fetchMock = mockFetch(() => json({ repository: 'github.com/acme/app', items: [], omitted: 0 }), (body) => { sent = body; return json({ id: 'scan-9', workspace_id: 'w1', state: 'queued' }, 202); });
     const { host, go } = await renderPage(fetchMock);
-    const input = host.querySelector('input[placeholder*="pull"]') as HTMLInputElement;
+    const input = host.querySelector('form.pr-paste input') as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, ' https://github.com/acme/app/pull/9 ');
       input.dispatchEvent(new Event('input', { bubbles: true }));

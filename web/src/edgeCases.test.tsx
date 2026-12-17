@@ -62,70 +62,10 @@ afterEach(async () => {
 });
 
 describe('hostile API fixtures', () => {
-  it('HomePage survives the backend-empty scans payload (null scans/summary)', async () => {
-    const fetchMock = routeMock([
-      [/^\/api\/v1\/scans/, { scans: null, total: 0, summary: null }],
-      ['/api/v1/tools', { tools: null }],
-      [/^\/api\/v1\/workspaces(?:\?|$)/, { workspaces: null }],
-      ['/api/v1/stats', {
-        workspaces: 0,
-        scanned_workspaces: 0,
-        partial_assessments: 0,
-        last_assessment_at: '',
-        scans: { total: 0, completed: 0, running: 0 },
-        findings: { severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, total: 0 },
-        suppressions: 0,
-        scans_by_day: Array.from({ length: 7 }, (_, i) => ({ date: `2026-01-${i + 1}`, total: 0, completed: 0 })),
-        generated_at: '2026-01-07T12:00:00Z',
-      }],
-    ]);
-    const host = await renderAt('/', fetchMock);
+  it('offers folder selection for an empty project payload', async () => {
+    const host = await renderAt('/', routeMock([['/api/v1/workspaces', {items:null}]]));
     expectClean(host);
-    // Null workspaces + null scans is the first-run state: the dashboard shows
-    // its onboarding hero instead of the stats/activity sections.
-    expect(host.textContent).toContain('Point Blunt Code at a project');
-    expect(host.textContent).toContain('Add your first workspace');
-  });
-
-  it('HomePage renders zeros, never NaN, for a summary with missing fields', async () => {
-    const fetchMock = routeMock([
-      [/^\/api\/v1\/scans/, { scans: [{ id: 'scan-1', workspace_id: 'ws-1', state: 'running' }], total: 1, summary: { active_scans: 1 } }],
-      ['/api/v1/tools', { items: [] }],
-      [/^\/api\/v1\/workspaces(?:\?|$)/, { items: [], total: 0, page: 1, page_size: 100, has_next: false }],
-      ['/api/v1/stats', { workspaces: 0, scans: { total: 0, completed: 0, running: 1 }, findings: { severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, total: 0 }, suppressions: 0, scans_by_day: Array.from({ length: 7 }, (_, i) => ({ date: `2026-01-${i + 1}`, total: 0, completed: 0 })), generated_at: '2026-01-07T12:00:00Z' }],
-    ]);
-    const host = await renderAt('/', fetchMock);
-    expectClean(host);
-    expect(host.textContent).toContain('1 scan running');
-    expect(host.textContent).toContain('Scans · 7 days');
-    expect(host.textContent).toContain('0/0');
-  });
-
-  it('HomePage survives feed rows with invalid dates, missing counts, unknown states', async () => {
-    const fetchMock = routeMock([
-      [/^\/api\/v1\/scans/, { scans: [{ id: 'scan-x', workspace_id: 'ws-1', workspace_name: '', state: 'archiving_artifacts', started_at: 'not-a-date', finished_at: 'not-a-date' }], total: 1, summary: null }],
-      [/^\/api\/v1\/workspaces(?:\?|$)/, { items: [{ id: 'ws-1', name: '', root_path: '', languages: null, latest_scan: null }], total: 1, page: 1, page_size: 100, has_next: false }],
-      ['/api/v1/tools', { items: [] }],
-      ['/api/v1/stats', { workspaces: 1, scans: { total: 1, completed: 0, running: 0 }, findings: { severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, total: 0 }, suppressions: 0, scans_by_day: Array.from({ length: 7 }, (_, i) => ({ date: `2026-01-${i + 1}`, total: 0, completed: 0 })), generated_at: '2026-01-07T12:00:00Z' }],
-    ]);
-    const host = await renderAt('/', fetchMock);
-    expectClean(host);
-    expect(host.textContent).toContain('Not analyzed yet');
-    expect(host.textContent).toContain('Workspace'); // empty workspace_name falls back
-  });
-
-  it('WorkspacesPage survives null latest_scan/languages and empty name/path', async () => {
-    const fetchMock = routeMock([
-      [/^\/api\/v1\/workspaces(?:\?|$)/, { items: [
-        { id: 'ws-1', name: '', root_path: '', languages: null, latest_scan: null },
-        { id: 'ws-2', name: 'Hostile', root_path: 'C:\\hostile', languages: [], latest_scan: { id: 'scan-2', state: 'halfway_done', analyzer_runs: null, duration_ms: null, finished_at: 'not-a-date', started_at: 'not-a-date', error_summary: null } },
-      ], total: 2, page: 1, page_size: 25, has_next: false }],
-    ]);
-    const host = await renderAt('/workspaces', fetchMock);
-    expectClean(host);
-    expect(host.textContent).toContain('Not detected');
-    // Unknown states still render — sentence-cased and neutral-toned by scanStateDisplay.
-    expect(host.textContent).toContain('Halfway done');
+    expect(host.textContent).toContain('Choose folder');
   });
 
   it('WorkspaceDetailPage survives a null scans payload plus a hostile latest scan', async () => {
@@ -177,7 +117,8 @@ describe('hostile API fixtures', () => {
     const host = await renderAt('/scans/scan-1', fetchMock);
     expectClean(host);
     expect(host.textContent).toContain('Unknown profile');
-    expect(host.textContent).toContain('All clear'); // zero findings, no filters
+    expect(host.textContent).toContain('coverage incomplete');
+    expect(host.textContent).not.toContain('All clear');
     expect(host.textContent).toContain('0 findings fixed'); // fixed: null stays at zero
   });
 
@@ -228,8 +169,8 @@ describe('hostile API fixtures', () => {
     ]);
     const host = await renderAt('/tools', fetchMock);
     expectClean(host);
-    expect(host.textContent).toContain('ghost'); // missing display_name falls back to id
-    expect(host.textContent).toContain('Managed'); // source column degrades without version/profiles fields
+    expect(host.textContent).not.toContain('ghost');
+    expect(host.textContent).toContain('Nothing to set up');
   });
 
   it('ToolsPage treats a null analyzers response as an empty list', async () => {

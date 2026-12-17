@@ -47,7 +47,7 @@ function findingsPage() {
 }
 
 const fetchMock = vi.fn((input: string, _init?: RequestInit) => {
-  if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, comparison: { new_count: 1, fixed_count: 0, persistent_count: 0 }, warnings: [], severity_counts: { critical: 0, high: 2, medium: 1, low: 0, info: 0 }, status_counts: { new: 1, persistent: 0, suppressed: 0 }, facets: { category: { correctness: 1 }, analyzer: { ruff: 1 } }, suppressions: [] }));
+  if (input.includes('/scans/scan-1/report')) return Promise.resolve(json({ scan, comparison: { new_count: 1, fixed_count: 0, persistent_count: 0 }, warnings: [], severity_counts: { critical: 0, high: 2, medium: 1, low: 0, info: 0 }, status_counts: { new: 3, persistent: 0, suppressed: 0 }, facets: { category: { correctness: 1 }, analyzer: { ruff: 1 } }, suppressions: [] }));
   if (input.includes('/preview')) return Promise.resolve(json(previewBody));
   if (input.includes('/scans/scan-1/findings')) return Promise.resolve(json(findingsPage()));
   return Promise.resolve(json({ items: [] }));
@@ -272,7 +272,7 @@ describe('ReportView toolbar filters', () => {
 
       await click(chips[0]);
       expect(findingUrls().at(-1)).toContain('category=correctness');
-      expect(host.querySelector('.filter-chips')).toBeNull(); // the pressed rail chip is the indicator; no duplicate summary chip
+      expect(host.querySelector('.filter-chips')?.textContent).toContain('Correctness');
     });
   });
 
@@ -289,14 +289,17 @@ describe('ReportView toolbar filters', () => {
     expect(host.querySelector('.filter-chips')).toBeNull();
   });
 
-  it('keeps toolbar-only filters out of the summary chip row', async () => {
+  it('shows filters from the closed popover and leaves visible toolbar controls out of the summary', async () => {
     const host = await render();
     await type(host.querySelector<HTMLInputElement>('[placeholder="Search message, rule, or file"]')!, 'eval');
     await click(chipIn(host, 'Severity', 'High'));
     await click(chipIn(host, 'Tool', 'Ruff'));
     await click(chipIn(host, 'Status', 'New'));
     await settle();
-    expect(host.querySelector('.filter-chips')).toBeNull(); // pressed chips + the search box already show this state
+    const applied = host.querySelector('.filter-chips')!;
+    expect(applied.querySelectorAll('li')).toHaveLength(2);
+    expect(applied.textContent).toContain('New');
+    expect(applied.textContent).toContain('Ruff');
     expect(findingUrls().at(-1)).toContain('severity=high');
     expect(findingUrls().at(-1)).toContain('analyzer=ruff');
     expect(findingUrls().at(-1)).toContain('status=new');
@@ -320,7 +323,7 @@ describe('ReportView toolbar filters', () => {
     await click([...host.querySelectorAll('button')].find((button) => button.textContent === 'Compact')!);
     expect(host.querySelector('.finding-list')!.className).toContain('finding-dense');
     expect(window.localStorage.getItem('bluntcode.findingsDensity')).toBe('compact');
-    expect([...host.querySelectorAll('button')].some((button) => button.textContent === 'Comfortable')).toBe(true);
+    expect(host.querySelector('.density-toggle')?.getAttribute('aria-pressed')).toBe('true');
   });
 });
 
@@ -553,7 +556,7 @@ describe('ReportView split pane', () => {
       const docs = pane.querySelector<HTMLAnchorElement>('a[title="Opens the rule\'s documentation"]')!;
       expect(docs.textContent).toBe('Rule docs');
       expect(docs.getAttribute('href')).toBe('https://rules.sonarsource.com/typescript/RSPEC-3776/');
-      expect(pane.querySelector('.context-row strong')!.textContent).toBe('Cognitive Complexity of functions should not be too high'); // heading, not the rule id
+      expect(pane.querySelector('h2.source-title')!.textContent).toBe('Cognitive Complexity of functions should not be too high'); // heading, not the rule id
       expect(pane.querySelector('.context-row code')!.textContent).toBe('typescript:S3776'); // the rule id moves to its chip
     });
   });
@@ -900,10 +903,11 @@ describe('ReportView export foot', () => {
     expect(open.rel).toContain('noopener');
   });
 
-  it('the foot counts findings and analyzers from the report payload', async () => {
+  it('keeps the result count accessible and omits pagination for a single finding', async () => {
     const host = await render();
-    expect(host.querySelector('.report-foot-count')!.textContent).toContain('1 finding');
-    expect(host.querySelector('.report-foot-count')!.textContent).toContain('1 analyzer');
+    expect(host.querySelector('.toolbar-top [aria-live]')?.textContent).toContain('1 finding');
+    expect(host.querySelector('.load-more')).toBeNull();
+    expect(host.querySelector('.findings-table tbody input')?.getAttribute('aria-label')).toContain(' at ');
   });
 
   it('explains full, filtered and loaded scopes before downloading', async () => {
@@ -1044,7 +1048,7 @@ describe('ReportView states and guards', () => {
       return Promise.resolve(json({ items: [] }));
     }, async () => {
       const host = await render();
-      expect(host.textContent).toContain('All clear — no findings');
+      expect(host.textContent).toContain('No findings were reported by the checks that ran.');
       expect(host.querySelector('.findings-table tbody tr')).toBeNull();
     });
   });

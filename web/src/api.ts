@@ -1,5 +1,5 @@
 import { authHeaders } from './session';
-import type { AnalyzerStatus, ScanPlan, CompareResult, DiffSummary, PRList, FindingPage, FindingsQuery, FixedFindingsResponse, GlobalStats, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, PRCommentResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SearchFindingsPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
+import type { AnalyzerStatus, ScanPlan, CompareResult, DiffSummary, PRList, FindingPage, FindingsQuery, FixedFindingsResponse, IntegrationHost, IntegrationStatus, IntegrationTokenInput, PathOverride, PentestProbeResult, PRCommentResult, RecentScansResponse, Report, RiskProfile, Scan, ScanPage, SeverityTrendPoint, SourcePreview, Suppression, Tool, TreeNode, Workspace, WorkspaceListPage } from './types';
 
 const PREFIX = '/api/v1';
 
@@ -155,7 +155,10 @@ export const api = {
     const { data, status } = await requestWithStatus<Workspace>('/workspaces', { method: 'POST', body: JSON.stringify(input) });
     return { ...data, existing: status === 200 };
   },
-  deleteWorkspace: (id: string) => request<void>(`/workspaces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteWorkspace: async (id: string) => {
+    await request<void>(`/workspaces/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    window.dispatchEvent(new CustomEvent('blunt:workspace-removed', { detail: id }));
+  },
   /** Rename a workspace and/or change its default scan profile (PATCH). */
   updateWorkspace: (id: string, patch: { name?: string; default_profile?: string; trust_repo_analyzer_config?: boolean }) => request<Workspace>(`/workspaces/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   discover: (id: string) => request<Workspace>(`/workspaces/${encodeURIComponent(id)}/discover`, { method: 'POST' }),
@@ -185,11 +188,6 @@ export const api = {
     if (opts?.date_to) q.set('date_to', opts.date_to);
     return request<ScanPage>(`/workspaces/${encodeURIComponent(id)}/scans?${q}`, { signal: opts?.signal });
   },
-  /** Cross-workspace findings search; empty param values are dropped exactly like the per-scan findings query. */
-  searchFindings: (params: FindingsQuery, opts?: ReadOptions) => {
-    const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
-    return request<SearchFindingsPage>(`/findings/search?${query}`, opts);
-  },
   /** Weighted risk profile for one workspace from its latest completed scans. */
   risk: (id: string, opts?: ReadOptions) => request<RiskProfile>(`/workspaces/${encodeURIComponent(id)}/risk`, opts),
   /** Delete every terminal scan beyond the newest `keep` (1..100). Running scans are never touched. */
@@ -209,8 +207,6 @@ export const api = {
     const s = q.toString();
     return request<RecentScansResponse>(`/scans${s ? `?${s}` : ''}`, opts);
   },
-  /** Cross-workspace overview for the dashboard: counters plus the latest-completed-per-workspace severity rollup. */
-  stats: () => request<GlobalStats>('/stats'),
   /** `targetUrl` (pentest profile only) is the running app the dast-probe analyzer requests; omitted keeps the scan static-only. */
   startScan: (id: string, profile?: string, targetUrl?: string, opts?: { jobs?: number; incremental?: boolean }) => request<Scan>(`/workspaces/${encodeURIComponent(id)}/scans`, { method: 'POST', body: JSON.stringify({ ...(profile ? { profile } : {}), ...(targetUrl ? { target_url: targetUrl } : {}), ...(opts?.jobs ? { jobs: opts.jobs } : {}), ...(opts?.incremental ? { incremental: true } : {}) }) }),
   scan: (id: string, opts?: ReadOptions) => {

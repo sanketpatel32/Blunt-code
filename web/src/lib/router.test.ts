@@ -3,12 +3,12 @@ import { href, parseRoute } from './router';
 
 /** parseRoute is pure: every case below runs without touching window.location. */
 describe('parseRoute', () => {
-  it('maps the empty root to home', () => {
-    expect(parseRoute('/')).toEqual({ page: 'home' });
+  it('maps the empty root to project startup', () => {
+    expect(parseRoute('/')).toEqual({ page: 'start' });
   });
 
   it('parses every documented page shape', () => {
-    expect(parseRoute('/workspaces')).toEqual({ page: 'workspaces' });
+    expect(parseRoute('/workspaces')).toEqual({ page: 'start' });
     expect(parseRoute('/workspaces/ws-1')).toEqual({ page: 'workspace', id: 'ws-1' });
     expect(parseRoute('/workspaces/ws-1/files')).toEqual({ page: 'files', id: 'ws-1' });
     expect(parseRoute('/workspaces/ws-1/scans')).toEqual({ page: 'history', id: 'ws-1' });
@@ -16,7 +16,7 @@ describe('parseRoute', () => {
     expect(parseRoute('/workspaces/ws-1/pull-requests')).toEqual({ page: 'pulls', id: 'ws-1' });
     expect(href({ page: 'pulls', id: 'ws-1' })).toBe('/workspaces/ws-1/pull-requests');
     expect(parseRoute('/scans/scan-9')).toEqual({ page: 'scan', id: 'scan-9' });
-    expect(parseRoute('/search')).toEqual({ page: 'search' }); // canonical: href() builds /search, so parseRoute must accept it back
+    expect(parseRoute('/search')).toEqual({ page: 'start' });
     expect(parseRoute('/tools')).toEqual({ page: 'tools' });
     expect(parseRoute('/settings')).toEqual({ page: 'settings' });
     expect(parseRoute('/about')).toEqual({ page: 'about' });
@@ -28,8 +28,8 @@ describe('parseRoute', () => {
 
   it('supports the documented aliases and tolerates trailing separators', () => {
     expect(parseRoute('/docs')).toEqual({ page: 'cli' });
-    expect(parseRoute('/findings')).toEqual({ page: 'search' });
-    expect(parseRoute('//workspaces//')).toEqual({ page: 'workspaces' });
+    expect(parseRoute('/findings')).toEqual({ page: 'start' });
+    expect(parseRoute('//workspaces//')).toEqual({ page: 'start' });
     expect(parseRoute('/scans/scan-9/')).toEqual({ page: 'scan', id: 'scan-9' });
   });
 
@@ -61,15 +61,14 @@ describe('parseRoute', () => {
   it('carries the raw query string (no leading ?) and omits it when absent', () => {
     expect(parseRoute('/workspaces/ws-1/files')).toEqual({ page: 'files', id: 'ws-1' });
     expect(parseRoute('/workspaces/ws-1/files', '?lang=typescript')).toEqual({ page: 'files', id: 'ws-1', q: 'lang=typescript' });
-    expect(parseRoute('/search', '?query=eval')).toEqual({ page: 'search', q: 'query=eval' });
-    expect(parseRoute('/', '?query=x')).toEqual({ page: 'home', q: 'query=x' });
+    expect(parseRoute('/search', '?query=eval')).toEqual({ page: 'start' });
+    expect(parseRoute('/', '?query=x')).toEqual({ page: 'start' });
   });
 });
 
 describe('href', () => {
   it('rebuilds the URL for every route that carries an id', () => {
-    expect(href({ page: 'home' })).toBe('/');
-    expect(href({ page: 'workspaces' })).toBe('/workspaces');
+    expect(href({ page: 'start' })).toBe('/');
     expect(href({ page: 'workspace', id: 'ws-1' })).toBe('/workspaces/ws-1');
     expect(href({ page: 'files', id: 'ws-1' })).toBe('/workspaces/ws-1/files');
     expect(href({ page: 'history', id: 'ws-1' })).toBe('/workspaces/ws-1/scans');
@@ -80,7 +79,5 @@ describe('href', () => {
 
   it('appends the raw query for deep links only when present', () => {
     expect(href({ page: 'files', id: 'ws-1', q: 'lang=typescript' })).toBe('/workspaces/ws-1/files?lang=typescript');
-    expect(href({ page: 'search', q: 'query=eval' })).toBe('/search?query=eval');
-    expect(href({ page: 'search' })).toBe('/search');
   });
 });

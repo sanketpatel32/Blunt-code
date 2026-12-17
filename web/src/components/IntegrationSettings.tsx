@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import { KeyRound } from 'lucide-react';
 import { api, ApiError } from '../api';
 import type { IntegrationHost, IntegrationStatus } from '../types';
 import type { Notice } from '../lib/notice';
@@ -22,8 +21,7 @@ export function IntegrationSettings({ notify }: { notify: (notice: Notice) => vo
   const integrations = useLoad((signal) => api.integrations(workspaceID || undefined, { signal }), [workspaceID]);
 
   return (
-    <section aria-labelledby="integrations-heading">
-      <h2 id="integrations-heading"><KeyRound className="settings-h2-icon" aria-hidden="true" />Integrations</h2>
+    <section tabIndex={-1} id="pref-integrations" aria-label="Integrations">
       <div className="integration-scope">
         <div>
           <h3>Repository validation scope</h3>

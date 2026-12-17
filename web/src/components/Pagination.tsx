@@ -33,7 +33,7 @@ export function Pagination({
     currentPage !== undefined && pageCount !== undefined;
 
   return (
-    <nav className={cn('flex flex-wrap items-center gap-1', className)} aria-label={ariaLabel}>
+    <nav hidden={!hasPrevious && !hasNext} className={cn('flex flex-wrap items-center gap-1', className)} aria-label={ariaLabel}>
       <Button
         type="button"
         variant={variant}

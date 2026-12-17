@@ -63,9 +63,9 @@ describe('global keyboard shortcuts', () => {
     await act(async () => { key('g'); key('t'); });
     expect(window.location.pathname).toBe('/tools');
     await act(async () => { key('g'); key('w'); });
-    expect(window.location.pathname).toBe('/workspaces');
+    expect(window.location.pathname).toBe('/tools');
     await act(async () => { key('h'); }); // sequence targets only act when armed
-    expect(window.location.pathname).toBe('/workspaces');
+    expect(window.location.pathname).toBe('/tools');
   });
 
   it('opens the add-workspace dialog with n and suspends shortcuts while it is open', async () => {
@@ -74,13 +74,12 @@ describe('global keyboard shortcuts', () => {
     expect(window.location.pathname).toBe('/tools');
     await act(async () => { key('n'); });
     expect(host.textContent).toContain('Choose a project folder.');
-    await act(async () => { key('g'); key('h'); });
+    await act(async () => { key('g'); key('a'); });
     expect(window.location.pathname).toBe('/tools'); // dialog owns the keyboard
     await act(async () => { escape(); });
     expect(host.textContent).not.toContain('Choose a project folder.');
-    await act(async () => { key('g'); key('h'); });
-    expect(window.location.pathname).toBe('/');
-    expect(host.textContent).toContain('Point Blunt Code at a project');
+    await act(async () => { key('g'); key('a'); });
+    expect(window.location.pathname).toBe('/about');
   });
 
   it('opens the shortcuts help with ? and closes it with Escape', async () => {
@@ -89,7 +88,7 @@ describe('global keyboard shortcuts', () => {
     const dialog = host.querySelector('dialog[data-shortcuts-dialog]');
     expect(dialog).not.toBeNull();
     expect(dialog?.getAttribute('aria-labelledby')).toBe('shortcuts-title');
-    expect(host.textContent).toContain('Go to Home');
+    expect(host.textContent).toContain('Go to Tools');
     expect(host.querySelector('.seq-hint')).toBeNull();
     await act(async () => { key('g'); }); // help dialog does not suspend shortcuts
     expect(host.querySelector('.seq-hint')?.textContent).toBe('g…');

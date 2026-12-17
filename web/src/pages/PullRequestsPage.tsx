@@ -13,7 +13,7 @@ import { VERDICT_DISPLAY } from '../lib/prVerdict';
 import { useLoad } from '../hooks/useLoad';
 import { Empty, ErrorPanel } from '../components/ui';
 import { SkeletonTable } from '../components/skeletons';
-import { PageHeader, TitleName } from '../components/PageHeader';
+import { PageHeader } from '../components/PageHeader';
 import { DataTableShell } from '../components/DataTableShell';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -36,7 +36,7 @@ function errorCode(error: string) {
 }
 
 export function PullRequestsPage({ workspaceId, go, notify }: { workspaceId: string; go: (r: Route) => void; notify: (n: Notice) => void }) {
-  const workspace = useLoad((signal) => api.workspace(workspaceId, { signal }), [workspaceId]);
+  const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const list = useLoad((signal) => api.pullRequests(workspaceId, filter === 'all' ? undefined : filter, { signal }), [workspaceId, filter]);
   // Remembered across filter switches so the filter bar does not blink out
@@ -58,20 +58,18 @@ export function PullRequestsPage({ workspaceId, go, notify }: { workspaceId: str
       setStartingPR(undefined);
     }
   }
-  const name = workspace.data?.name;
-  const repository = list.data?.repository ?? workspace.data?.pr_repository;
   return <div className="page workspace-page pr-inbox">
     <div className="workspace-page-body">
-      <PageHeader
-        title={name ? <><TitleName>{name}</TitleName> — Pull requests</> : 'Pull requests'}
-        meta={repository ? <code className="pr-inbox-repo">{repository}</code> : undefined}
-        actions={<Button variant="outline" size="sm" onClick={() => void list.reload()} disabled={list.loading}><RefreshCw aria-hidden="true" />Refresh</Button>}
-      />
+      <PageHeader title="Pull requests" />
       <PasteBox scanning={startingPR} profile={profile} onProfile={setProfile} onScan={(pr) => void scan(pr)} />
+      <div className="pr-list-tools">
+        <Input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Filter pull requests" aria-label="Filter pull requests" />
       {hasIdentity && <fieldset className="segmented pr-inbox-filters" aria-label="Show pull requests">
         {(Object.keys(FILTER_LABELS) as Filter[]).map((value) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{FILTER_LABELS[value]}</button>)}
       </fieldset>}
-      <InboxBody list={list} filter={filter} go={go} onScan={(pr) => void scan(pr)} startingPR={startingPR} />
+      <Button variant="outline" size="sm" onClick={() => void list.reload()} disabled={list.loading}><RefreshCw aria-hidden="true" />Refresh</Button>
+      </div>
+      <InboxBody query={query} setQuery={setQuery} list={list} filter={filter} go={go} onScan={(pr) => void scan(pr)} startingPR={startingPR} />
     </div>
   </div>;
 }
@@ -90,19 +88,19 @@ function PasteBox({ scanning, profile, onProfile, onScan }: { scanning?: string;
     if (pr) { setPending(pr); onScan(pr); }
   };
   return <form className="pr-paste" onSubmit={submit} aria-label="Scan a pull request">
-    <label htmlFor={inputId} className="pr-paste-label">Pull request number or URL</label>
+    <label htmlFor={inputId} className="sr-only">Pull request number or URL</label>
     <div className="pr-paste-row">
-      <Input id={inputId} value={value} onChange={(event) => setValue(event.target.value)} placeholder="123 or https://github.com/owner/repo/pull/123" autoComplete="off" spellCheck={false} aria-describedby={hintId} className="pr-paste-input" />
+      <Input id={inputId} value={value} onChange={(event) => setValue(event.target.value)} placeholder="Pull request number or URL" autoComplete="off" spellCheck={false} aria-describedby={hintId} className="pr-paste-input" />
       <Button type="submit" disabled={busy || !value.trim()}>{busy ? 'Starting…' : 'Scan'}</Button>
     </div>
     <div className="pr-paste-foot">
       <fieldset className="segmented profile-picker" aria-label="Scan profile"><span className="profile-picker-label">Profile</span>{PROFILES.map(([id, label]) => <button key={id || 'default'} type="button" aria-pressed={profile === id} onClick={() => onProfile(id)}>{label}</button>)}</fieldset>
-      <p id={hintId} className="muted pr-paste-hint">The PR is fetched into an app-owned copy and scanned as untrusted code. Your checkout is not touched.</p>
+      <p id={hintId} className="sr-only">The PR is fetched into an app-owned copy and scanned as untrusted code. Your checkout is not touched.</p>
     </div>
   </form>;
 }
 
-function InboxBody({ list, filter, go, onScan, startingPR }: { list: { data?: PRList; error?: string; loading: boolean; reload: () => Promise<void> }; filter: Filter; go: (r: Route) => void; onScan: (pr: string) => void; startingPR?: string }) {
+function InboxBody({ query, setQuery, list, filter, go, onScan, startingPR }: { query:string; setQuery:(value:string)=>void; list: { data?: PRList; error?: string; loading: boolean; reload: () => Promise<void> }; filter: Filter; go: (r: Route) => void; onScan: (pr: string) => void; startingPR?: string }) {
   if (list.loading && !list.data) return <SkeletonTable rows={5} cols={6} />;
   if (list.error && !list.data) {
     const code = errorCode(list.error);
@@ -116,7 +114,6 @@ function InboxBody({ list, filter, go, onScan, startingPR }: { list: { data?: PR
     return <ErrorPanel error={list.error} retry={list.reload} />;
   }
   const data = list.data;
-  const [query, setQuery] = useState('');
   const allItems = data?.items ?? [];
   // Client-side text filter over the already-fetched page: matches the PR
   // number, title, author, or either branch name.
@@ -131,10 +128,7 @@ function InboxBody({ list, filter, go, onScan, startingPR }: { list: { data?: PR
   }
   return <>
     {omittedNote}
-    <div className="pr-inbox-search">
-      <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter by title, number, author, or branch" aria-label="Filter pull requests" className="pr-inbox-search-input" />
-      {needle && <span className="muted pr-inbox-search-count">{items.length} of {allItems.length}</span>}
-    </div>
+    {needle && <span className="muted pr-inbox-search-count">{items.length} of {allItems.length}</span>}
     {!items.length && <Empty title="No pull requests match" icon={<GitPullRequest />} action={<Button variant="outline" size="sm" onClick={() => setQuery('')}>Clear filter</Button>}>Nothing in this list matches “{query.trim()}”.</Empty>}
     {items.length > 0 && <DataTableShell label="Pull requests table" className="pr-inbox-table overflow-x-auto rounded-[var(--radius-card)] border border-[var(--color-rule-faint)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]">
       <table className="table-dense rtable">

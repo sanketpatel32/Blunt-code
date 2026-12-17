@@ -119,6 +119,15 @@ describe('SettingsPage toggles', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/settings', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ open_browser: false }) }));
   });
 
+  it('keeps just the selected category visible', async () => {
+    const { host } = await renderPage(settingsMock());
+    const active = () => [...host.querySelectorAll('.settings-list section')].filter(el => !el.closest('[hidden]')).map(el => el.id);
+    expect(active()).toEqual(['pref-general']);
+    await act(async () => host.querySelector<HTMLButtonElement>('#choose-privacy')!.click());
+    expect(active()).toEqual(['pref-privacy']);
+    expect(host.querySelector('.preferences-nav [aria-current]')?.textContent).toBe('Privacy');
+  });
+
   it('keeps the automatic update check off by default and saves the opt-in', async () => {
     const fetchMock = settingsMock();
     const { host } = await renderPage(fetchMock);
@@ -211,7 +220,7 @@ describe('SettingsPage local AI', () => {
     let release!: (response: Response) => void;
     const pending = new Promise<Response>((resolve) => { release = resolve; });
     const fetchMock = vi.fn((input: string, init?: RequestInit) => {
-      if (input.endsWith('/meta')) return Promise.resolve(json({ data_directory: 'C:\Users\you\BluntCode' }));
+      if (input.endsWith('/meta')) return Promise.resolve(json({ data_directory: 'C:\\Users\\you\\BluntCode' }));
       if (input.endsWith('/settings') && init?.method === 'PATCH') return pending;
       if (input.endsWith('/settings')) return Promise.resolve(json({ offline: false, open_browser: true }));
       return Promise.resolve(json({}));
@@ -233,7 +242,7 @@ describe('SettingsPage local AI', () => {
     expect(host.textContent).toContain('Datenschutz');
     expect(host.textContent).toContain('Datenordner');
     expect(host.textContent).toContain('detaillierte Einstellungen und Analyzer-Ausgaben bleiben auf Englisch');
-    expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toBe('DE');
+    expect(host.querySelector<HTMLSelectElement>('#pref-general select')?.value).toBe('de');
   });
 });
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FolderOpen, HardDrive, Power, ScanSearch, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { FolderOpen, HardDrive, KeyRound, Power, ScanSearch, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { api, ApiError, type AppSettings } from '../api';
 import type { Notice } from '../lib/notice';
 import { message } from '../lib/notice';
@@ -14,6 +14,10 @@ import { Button } from '../components/ui/button';
 import { formatBytes } from '../lib/format';
 
 /** Local folders the backend can reveal in the OS file browser, each with the notice for "not created yet". */
+const sections = {
+  general: SlidersHorizontal, analysis: ScanSearch, integrations: KeyRound, privacy: ShieldCheck,
+  dataFolders: FolderOpen, storageCleanup: HardDrive, server: Power,
+};
 const DATA_FOLDERS = [
   { kind: 'reports', label: 'Reports', missing: 'The reports folder is created after your first scan.' },
   { kind: 'logs', label: 'Logs', missing: 'The logs folder is created when Blunt Code writes its first log.' },
@@ -44,6 +48,7 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
   const meta = useLoad(api.meta, []);
   const settings = useLoad(api.settings, []);
   const [saving, setSaving] = useState(false);
+  const [activeSection, setActiveSection] = useState<keyof typeof sections>('general');
   const [stopOpen, setStopOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [cleanOpen, setCleanOpen] = useState(false);
@@ -161,21 +166,32 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
   }
 
   return (
-    <div className="page">
+    <div className="page preferences">
       <PageHeader
         title={t('settings.title')}
+        meta={saving && <span className="settings-saving" role="status">{t('settings.saving')}</span>}
       />
       {/* A failed GET must not pass hardcoded defaults off as the stored config. */}
       {settings.error && <ErrorPanel error={settings.error} retry={settings.reload} />}
       {meta.error && <ErrorPanel error={meta.error} retry={meta.reload} />}
+      <div className="preferences-layout">
+        <nav aria-label="Settings sections" className="preferences-nav">
+          {(Object.keys(sections) as Array<keyof typeof sections>).map(key => {
+            const Icon = sections[key];
+            return (
+            <button key={key} id={'choose-' + key} type="button" aria-current={activeSection === key ? 'true' : undefined}
+              aria-controls={'pref-' + key} onClick={() => setActiveSection(key)}>
+              <Icon size={17} aria-hidden="true"/>{key === 'integrations' ? 'Integrations' : t(`settings.${key}`)}
+            </button>
+          );})}
+        </nav>
       <div className="settings-list">
-        <section>
-          <h2><SlidersHorizontal className="settings-h2-icon" aria-hidden="true" />{t('settings.general')}</h2>
-          {saving && <p className="settings-saving" role="status"><span className="spinner" aria-hidden="true" />{t('settings.saving')}</p>}
+        <section id="pref-general" aria-labelledby="choose-general" hidden={activeSection !== 'general'}>
+
           <div className="setting">
             <div>
-              <h3>Open desktop window automatically</h3>
-              <p>Show the app window on Windows. Turn this off to run only the local server.</p>
+              <div className="setting-label">Open desktop window automatically</div>
+              <p>Turn off to run just the local server.</p>
             </div>
             {settings.data ? (
               <Toggle
@@ -190,8 +206,8 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
           </div>
           <div className="setting">
             <div>
-              <h3>Offline mode</h3>
-              <p>No network at all: no tool or vulnerability-database downloads, cloud AI requests, or update checks. Installed tools can still scan local workspaces.</p>
+              <div className="setting-label">Offline mode</div>
+              <p>Use installed tools only. Blocks downloads, cloud AI and update checks.</p>
             </div>
             {settings.data ? (
               <Toggle
@@ -206,8 +222,8 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
           </div>
           <div className="setting">
             <div>
-              <h3>Check for updates automatically</h3>
-              <p>Off by default. When on, each launch asks api.github.com for the latest release, which shares your IP address and app version with GitHub. You can always check manually on the About page.</p>
+              <div className="setting-label">Check for updates automatically</div>
+              <p>Checking api.github.com at startup shares your IP address and app version with GitHub.</p>
             </div>
             {settings.data ? (
               <Toggle
@@ -222,29 +238,21 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
           </div>
           <div className="setting">
             <div>
-              <h3>{t('common.language')}</h3>
-              <p>Interface language. Analyzer output stays in the language the tool reports.</p>
+              <div className="setting-label">{t('common.language')}</div>
+              <p>{t('settings.translationScope')}</p>
             </div>
             <div className="setting-control">
-              <fieldset className="segmented" aria-label={t('common.language')}>
-                {LOCALES.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={locale === option.value}
-                    onClick={() => setLocale(option.value as never)}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </fieldset>
-              <p className="muted translation-note">{t('settings.translationScope')}</p>
+              <select aria-label={t('common.language')} value={locale} onChange={event => {
+                const choice = LOCALES.find(option => option.value === event.target.value);
+                if (choice) setLocale(choice.value);
+              }}>
+                {LOCALES.map(option => <option key={option.value} value={option.value}>{option.name}</option>)}
+              </select>
             </div>
           </div>
         </section>
 
-        <section>
-          <h2><ScanSearch className="settings-h2-icon" aria-hidden="true" />{t('settings.analysis')}</h2>
+        <section id="pref-analysis" aria-labelledby="choose-analysis" hidden={activeSection !== 'analysis'}>
           <Setting
             label="Default scan profile"
             description="Workspace scans use the saved profile unless you choose another profile."
@@ -257,13 +265,15 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
           />
         </section>
 
-        <IntegrationSettings notify={notify} />
+        <div hidden={activeSection !== 'integrations'}>
+          <IntegrationSettings notify={notify} />
+        </div>
 
-        <section>
-          <h2><ShieldCheck className="settings-h2-icon" aria-hidden="true" />{t('settings.privacy')}</h2>
-          <div className="setting local-ai-setting">
+        <section id="pref-privacy" aria-labelledby="choose-privacy" hidden={activeSection !== 'privacy'}>
+          <details className="ai-preferences">
+            <summary>Local AI remediation <span>{settings.data?.local_ai_enabled ? 'On' : 'Off'}</span></summary>
+            <div className="setting local-ai-setting">
             <div>
-              <h3>Local AI remediation</h3>
               <p>Off by default. When enabled and explicitly requested on one finding, Blunt Code sends only the rule, title, and a redacted excerpt of up to 20 lines before and after the finding to this loopback OpenAI-compatible endpoint. Secret findings are never sent; responses are read-only.</p>
             </div>
             {settings.data ? (
@@ -288,10 +298,12 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
             ) : (
               <span className="muted" role="status">{settings.loading ? 'Loading…' : 'Unavailable'}</span>
             )}
-          </div>
-          <div className="setting local-ai-setting">
+            </div>
+          </details>
+          <details className="ai-preferences">
+            <summary>Cloud AI remediation (bring your own key) <span>{settings.data?.cloud_ai_enabled ? 'On' : 'Off'}</span></summary>
+            <div className="setting local-ai-setting">
             <div>
-              <h3>Cloud AI remediation (bring your own key)</h3>
               <p>Off by default. Before anything is sent, Blunt Code shows the exact redacted provider payload and its SHA256 values. You must explicitly confirm that preview for each finding; secret findings are never sent, offline mode refuses all cloud requests, and the response is read-only. The key is stored only in the encrypted Windows vault and never in settings.</p>
             </div>
             {settings.data ? (
@@ -320,7 +332,8 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
             ) : (
               <span className="muted" role="status">{settings.loading ? 'Loading…' : 'Unavailable'}</span>
             )}
-          </div>
+            </div>
+          </details>
           <Setting
             label="Telemetry"
             description="Blunt Code does not send usage analytics or repository data to a cloud service. Bundled analyzers run with their own telemetry and version checks disabled."
@@ -335,11 +348,10 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
             directory, and the section that *acts* on it is the right place to
             name it — a settings row that only reports a value is not worth its
             own heading. */}
-        <section>
-          <h2><FolderOpen className="settings-h2-icon" aria-hidden="true" />{t('settings.dataFolders')}</h2>
+        <section id="pref-dataFolders" aria-labelledby="choose-dataFolders" hidden={activeSection !== 'dataFolders'}>
           <div className="data-folders">
             <div>
-              <h3>Open local folders</h3>
+              <div className="setting-label">Open local folders</div>
               <p>Everything Blunt Code keeps (scan history, tool installs, reports) lives in one folder on this computer.</p>
               <code>{meta.data?.data_directory ?? (meta.loading ? 'Loading…' : 'Available from local metadata')}</code>
             </div>
@@ -360,11 +372,10 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
           </div>
         </section>
 
-        <section>
-          <h2><HardDrive className="settings-h2-icon" aria-hidden="true" />{t('settings.storageCleanup')}</h2>
+        <section id="pref-storageCleanup" aria-labelledby="choose-storageCleanup" hidden={activeSection !== 'storageCleanup'}>
           <div className="setting">
             <div>
-              <h3>Clean caches and compact database</h3>
+              <div className="setting-label">Clean caches and compact database</div>
               <p>Clear cached vulnerability databases (Trivy), prune logs older than 7 days, and compact the local SQLite database.</p>
             </div>
             <Button type="button" variant="outline" size="sm" disabled={cleaning} onClick={() => setCleanOpen(true)}>
@@ -373,11 +384,10 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
           </div>
         </section>
 
-        <section>
-          <h2><Power className="settings-h2-icon" aria-hidden="true" />{t('settings.server')}</h2>
+        <section id="pref-server" aria-labelledby="choose-server" hidden={activeSection !== 'server'}>
           <div className="setting danger-setting">
             <div>
-              <h3>Stop local server</h3>
+              <div className="setting-label">Stop local server</div>
               <p>End this Blunt Code session. Any active scan will be cancelled; your saved workspaces and reports stay on this computer.</p>
             </div>
             <Button type="button" variant="destructive" size="sm" onClick={() => setStopOpen(true)}>
@@ -385,6 +395,8 @@ export function SettingsPage({ notify }: { notify: (n: Notice) => void }) {
             </Button>
           </div>
         </section>
+      </div>
+
       </div>
 
       {cleanOpen && (
@@ -417,7 +429,7 @@ function Setting({ label, description, value, mono }: { label: string; descripti
   return (
     <div className="setting">
       <div>
-        <h3>{label}</h3>
+        <div className="setting-label">{label}</div>
         <p>{description}</p>
       </div>
       <span className={mono ? 'setting-value-mono' : undefined}>{value}</span>

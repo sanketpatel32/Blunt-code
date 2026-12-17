@@ -1,3 +1,4 @@
+import { useT } from '../lib/i18n';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { openSigned } from '../session';
@@ -10,12 +11,9 @@ import { Empty, ErrorPanel } from '../components/ui';
 import { ScanIcon } from '../components/icons';
 import { SkeletonTable } from '../components/skeletons';
 import { ComparePanel } from '../components/ComparePanel';
-import { PageHeader, TitleName } from '../components/PageHeader';
+import { PageHeader } from '../components/PageHeader';
 import { RowMenu, type RowMenuItem } from '../components/RowMenu';
 import { Badge } from '../components/ui/badge';
-import { Activity, Gauge, History as HistoryIcon } from 'lucide-react';
-import { StatTile } from '../components/viz/StatTile';
-import { Sparkline } from '../components/viz/Sparkline';
 import { ListFooter } from '../components/ListFooter';
 import { FilterBar } from '../components/FilterBar';
 import { DataTableShell } from '../components/DataTableShell';
@@ -65,6 +63,7 @@ export function isComparableScan(scan: Scan): boolean {
 }
 
 export function HistoryPage({ workspaceId, go }: { workspaceId: string; go: (r: Route) => void }) {
+  const { t } = useT();
   const [page, setPage] = useState(initialPageFromUrl);
   const dateFilter = useDateFilter();
   // Two-phase compare selection: `a` is the scan the user started from, `b` the
@@ -72,7 +71,6 @@ export function HistoryPage({ workspaceId, go }: { workspaceId: string; go: (r: 
   // cancelled (partial) scan waits in `pendingPartial` for an explicit accept.
   const [pair, setPair] = useState(initialCompareFromUrl);
   const [pendingPartial, setPendingPartial] = useState<Scan>();
-  const workspace = useLoad((signal) => api.workspace(workspaceId, { signal }), [workspaceId]);
   const dateOpts = dateFilter.hasFilter ? { date_from: dateFilter.from || undefined, date_to: dateFilter.to || undefined } : undefined;
   const state = useLoad((signal) => api.scansPage(workspaceId, page, historyPageSize, { ...dateOpts, signal }), [workspaceId, page, dateFilter.from, dateFilter.to]);
   const filtering = dateFilter.hasFilter;
@@ -178,11 +176,8 @@ export function HistoryPage({ workspaceId, go }: { workspaceId: string; go: (r: 
   const datesInverted = !!dateFilter.from && !!dateFilter.to && dateFilter.from > dateFilter.to;
   return (
     <div className="page workspace-page">
-      {/* No workspace sub-nav: the app rail lists this workspace's pages while
-          you are inside it. */}
       <div className="workspace-page-body">
-        <PageHeader title={workspace.data?.name ? <><TitleName>{workspace.data.name}</TitleName> — History</> : 'Scan history'} actions={compareAction} />
-        <HistoryTiles workspaceId={workspaceId} total={filtering ? (state.data?.total_unfiltered ?? state.data?.total) : state.data?.total} />
+        <PageHeader title={t('nav.history')} actions={compareAction} />
         {showDateControls && <FilterBar
           className="history-toolbar"
           liveRange
@@ -213,7 +208,7 @@ export function HistoryPage({ workspaceId, go }: { workspaceId: string; go: (r: 
         {showDateControls && datesInverted && <p className="history-filter-warning" role="status">The From date is after the To date, so no scan can match. Swap or clear the dates.</p>}
         {(pendingPartial || compareSelecting) && stripBaseId && <CompareStrip baseId={stripBaseId} baseScan={stripBaseScan} pendingScan={pendingPartial} onCancel={cancelCompare} onAccept={acceptPartial} />}
         {pair.a && pair.b && <ComparePanel aId={pair.a} bId={pair.b} onClose={cancelCompare} go={go} />}
-        {view.loading ? <SkeletonTable rows={6} cols={5} /> : view.error ? <ErrorPanel error={view.error} retry={view.reload} actions={view.error.includes('NOT_FOUND') && <button type="button" className="button secondary" onClick={() => go({ page: 'workspaces' })}>Back to Workspaces</button>} /> : <HistoryTable scans={state.data?.items ?? []} go={go} paging={{ page, pageSize: historyPageSize, total: state.data?.total ?? 0, hasNext: state.data?.has_next ?? false, onPage: gotoPage }} serverFiltered={filtering} dateFrom={dateFilter.from} dateTo={dateFilter.to} onClearDates={dateFilter.hasFilter ? clearDateFilters : undefined} unfilteredTotal={filtering ? (state.data?.total_unfiltered ?? state.data?.total) : undefined} {...tableCompareProps} />}
+        {view.loading ? <SkeletonTable rows={6} cols={5} /> : view.error ? <ErrorPanel error={view.error} retry={view.reload} actions={view.error.includes('NOT_FOUND') && <button type="button" className="button secondary" onClick={() => go({ page: 'start' })}>Open project</button>} /> : <HistoryTable scans={state.data?.items ?? []} go={go} paging={{ page, pageSize: historyPageSize, total: state.data?.total ?? 0, hasNext: state.data?.has_next ?? false, onPage: gotoPage }} serverFiltered={filtering} dateFrom={dateFilter.from} dateTo={dateFilter.to} onClearDates={dateFilter.hasFilter ? clearDateFilters : undefined} unfilteredTotal={filtering ? (state.data?.total_unfiltered ?? state.data?.total) : undefined} {...tableCompareProps} />}
       </div>
     </div>
   );
@@ -492,35 +487,4 @@ export function HistoryTable({ scans, go, paging, serverFiltered, dateFrom, date
     const menuItems = scanRowMenuItems(scan, compareBaseId, onComparePick);
     return <Fragment key={scan.id}><tr className={[tone, isOpen ? 'is-expanded' : ''].filter(Boolean).join(' ') || undefined}><td title={preciseDate(stampValue)}><span className="history-date"><button type="button" className="history-disclose" aria-expanded={isOpen} aria-controls={`history-detail-${scan.id}`} aria-label={`${isOpen ? 'Hide' : 'Show'} details for the scan from ${relativeTime(stampValue)}`} onClick={() => toggleExpanded(scan.id)}><span className="disclose-arrow" aria-hidden="true">▸</span></button><span className="history-when"><span className="history-relative">{when.relative}</span>{when.absolute && <><span className="history-abs-sep" aria-hidden="true">·</span><span className="history-abs">{when.absolute}</span></>}</span></span></td><td data-label="Status"><div className="history-status"><Badge variant={stateDisplay.variant} className="whitespace-nowrap">{stateDisplay.label}</Badge>{scan.profile && <span className="badge profile-badge">{scan.profile}</span>}</div></td><td data-label="Findings"><FindingsCell scan={scan} /></td><td data-label="Duration">{compactDuration(scan.duration_ms)}</td><td className="rtable-actions"><div className="table-actions history-actions"><button type="button" className="text-button" onClick={() => go({ page: 'scan', id: scan.id })}>Open report</button>{compareBaseId === scan.id && <span className="compare-base-tag">Base scan</span>}<RowMenu label={`Actions for scan ${scan.id}`} items={menuItems} /></div></td></tr>{isOpen && <tr className="history-detail-row rtable-sub"><td colSpan={5}><div className="history-detail" id={`history-detail-${scan.id}`}><dl className="history-detail-meta"><div><dt>Started</dt><dd>{preciseDate(scan.started_at)}</dd></div><div><dt>Finished</dt><dd>{preciseDate(scan.finished_at)}</dd></div>{scan.profile && <div><dt>Profile</dt><dd>{scan.profile}</dd></div>}</dl>{scan.snapshot && <p className="history-coverage">Selected {scan.snapshot.selected_file_count ?? 0} of {scan.snapshot.candidate_file_count ?? 0} candidate files{skipCoverageSummary(scan.snapshot.skip_counts) && <>, skipped {skipCoverageSummary(scan.snapshot.skip_counts)}</>}{(scan.snapshot.exclusions?.length ?? 0) > 0 && <> · {scan.snapshot.exclusions!.length} exclusion{scan.snapshot.exclusions!.length === 1 ? '' : 's'} in effect</>}</p>}{scan.error_summary && <div className="inline-warning">{scan.state === 'failed' || scan.state === 'interrupted' ? 'Failure reason' : 'Warning'}: {scan.error_summary}</div>}{!scan.error_summary && scan.state === 'failed' && <div className="inline-warning">Failure reason: not recorded — the scan did not finish, but no error detail was stored with it.</div>}{runs.length > 0 && <ul className="history-analyzers">{runs.map((run) => <li key={run.analyzer_id}><span>{analyzerName(run.analyzer_id)}</span><span className={`state ${run.status}`}>{run.status.replaceAll('_', ' ')}</span></li>)}</ul>}</div></td></tr>}</Fragment>;
   })}</Fragment>)}</tbody></table></DataTableShell>{scrollCue && <div aria-hidden="true" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, width: '2.25rem', pointerEvents: 'none', borderRadius: '0 var(--radius-card) var(--radius-card) 0', background: 'linear-gradient(to right, transparent, var(--color-surface))' }} />}</div><ListFooter variant="toolbar" className="history-pagination" liveRange={!paging} rangeClassName={!paging ? 'history-pagination-count tabular-nums' : undefined} rangeText={!paging ? <>Showing <strong>{shownFrom} to {shownTo}</strong> of <strong>{windowTotal}</strong> scans</> : undefined} pagination={{ 'aria-label': 'Scan history pagination', hasPrevious: serverMode ? paging!.page > 1 : currentPage > 0, hasNext: serverMode ? !!paging!.hasNext : currentPage < pageCount - 1, onPrevious: () => serverMode ? paging!.onPage(paging!.page - 1) : setClientPage(currentPage - 1), onNext: () => serverMode ? paging!.onPage(paging!.page + 1) : setClientPage(currentPage + 1), currentPage: serverMode ? paging!.page : currentPage + 1, pageCount, variant: 'outline' }} /></>;
-}
-
-/** Score trend at a glance: completed scans only (failed runs are not a score of 0). */
-function HistoryTiles({ workspaceId, total }: { workspaceId: string; total?: number }) {
-  const trends = useLoad((signal) => api.trends(workspaceId, undefined, { signal }), [workspaceId]);
-  const points = (trends.data ?? []).filter((point) => typeof point.score === 'number');
-  // While the trend request is in flight the tiles paint as placeholders so the
-  // toolbar and table below them do not jump when the real values land; a
-  // workspace with no completed scans at all still hides the row.
-  if (points.length === 0) {
-    if (!trends.loading || trends.data) return null;
-    return (
-      <div className="stat-tiles history-tiles" aria-busy="true">
-        <StatTile icon={Gauge} value="—" label="Latest grade" />
-        <StatTile icon={Activity} value="—" label="Completed scans" />
-        <StatTile icon={HistoryIcon} value="—" label="All runs" />
-      </div>
-    );
-  }
-  const latest = points[points.length - 1]!;
-  const scores = points.map((point) => Math.round(point.score ?? 0));
-  const tone = latest.grade === 'A' ? 'ok' : latest.grade === 'B' ? 'warn' : 'danger';
-  return (
-    <div className="stat-tiles history-tiles">
-      <StatTile icon={Gauge} tone={tone} value={`${latest.grade ?? '—'} · ${scores[scores.length - 1]}`} label="Latest grade" />
-      <StatTile icon={Activity} value={points.length} label="Completed scans" extra={scores.length > 1 ? <Sparkline values={scores} label={`Risk score trend: ${scores.join(', ')}`} /> : undefined} />
-      {/* Always three tiles: the scan count arriving late used to pop a third
-          card into the row and shift the toolbar under the user's cursor. */}
-      <StatTile icon={HistoryIcon} value={typeof total === 'number' ? total : '—'} label="All runs" />
-    </div>
-  );
 }

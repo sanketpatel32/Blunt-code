@@ -1,15 +1,22 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
-import { SignedOut } from './components/SignedOut';
 import { establishSession } from './session';
-import './styles.css';
-
-const rootElement = document.getElementById('root');
-if (!rootElement) {
-  throw new Error('Blunt Code UI could not start: #root element is missing from index.html.');
-}
-const root = createRoot(rootElement);
+import { Workbench } from './workbench/Workbench';
+import { Blank } from './workbench/ui';
+import './workbench/app.css';
+const root = createRoot(document.getElementById('root')!);
 void establishSession().then((state) => {
-  root.render(<StrictMode>{state === 'signed-out' ? <SignedOut /> : <App />}</StrictMode>);
+  root.render(
+    <StrictMode>
+      {state === 'signed-out' ? (
+        <div id="app">
+          <Blank title="Open Blunt Code again">
+            <p>Start the app on this computer to reconnect.</p>
+          </Blank>
+        </div>
+      ) : (
+        <Workbench />
+      )}
+    </StrictMode>,
+  );
 });

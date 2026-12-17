@@ -249,21 +249,6 @@ export interface ScanPage {
   date_to?: string;
 }
 
-/** A finding from the cross-workspace search, enriched with its origin identity so results can link back to their report. */
-export type SearchedFinding = Finding & { scan_id: string; workspace_id: string };
-
-/** One page of `GET /api/v1/findings/search`. */
-export interface SearchFindingsPage {
-  items: SearchedFinding[];
-  total: number;
-  page: number;
-  page_size: number;
-  has_next: boolean;
-  /** Severity → total across the whole filtered result set (not just the served page); omitted by older backends. */
-  severity_counts?: Partial<Record<Severity, number>>;
-  /** `latest` (default): each workspace's newest completed scan only; `all`: every stored scan. Omitted by older backends. */
-  scope?: 'latest' | 'all';
-}
 
 /** Weighted risk score from `GET /workspaces/{id}/risk`. Weights: critical 10, high 5, medium 2, low 1. Grade A<5, B<20, C<50, D otherwise. */
 /** How much of a scan's analyzer set actually completed — the pairing that keeps a low-finding partial scan from reading as full assurance. */
@@ -296,25 +281,6 @@ export interface StatsTools {
   ready: number;
 }
 
-/** Global overview from GET /api/v1/stats. Findings roll up the latest completed scan per workspace (rescanning one project never double-counts it), `tools` is omitted when unwired, and `generated_at` is the RFC3339 snapshot time. */
-export interface GlobalStats {
-  workspaces: number;
-  /** Workspaces with at least one completed or completed_with_warnings scan (fleet-wide; not limited to one UI page). */
-  scanned_workspaces?: number;
-  /** Workspaces whose latest producing scan has incomplete analyzer coverage. */
-  partial_assessments?: number;
-  /** Newest assessment instant among latest producing scans per workspace (RFC3339). */
-  last_assessment_at?: string;
-  scans: { total: number; completed: number; running: number };
-  findings: { severity: Record<Severity, number>; total: number };
-  suppressions: number;
-  tools?: StatsTools;
-  /** Risk grade distribution across each workspace's latest completed scan. */
-  risk_grades?: Partial<Record<'A' | 'B' | 'C' | 'D', number>>;
-  /** Last seven local days of scan starts, oldest first, zero-filled. */
-  scans_by_day?: Array<{ date: string; total: number; completed: number }>;
-  generated_at: string;
-}
 
 /** One completed scan on the workspace severity trend chart; points arrive oldest-first and `finished_at` falls back to the start time. */
 export interface SeverityTrendPoint {

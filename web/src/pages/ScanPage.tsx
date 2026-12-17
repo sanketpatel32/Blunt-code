@@ -22,7 +22,7 @@ import { GradeTile } from '../components/GradeTile';
 import { PageHeader } from '../components/PageHeader';
 import { SkeletonCards } from '../components/skeletons';
 import { CategoryBars, SeverityDonut } from '../components/viz/Charts';
-import { AlertOctagon, Gauge, RotateCcw, ShieldCheck, Sparkles, Repeat2, Cpu } from 'lucide-react';
+import { ChartPie, ChevronDown, Gauge, RotateCcw, ShieldCheck, Sparkles, Repeat2, Cpu } from 'lucide-react';
 
 export type { ScanEvent } from '../lib/scanEvents';
 
@@ -39,6 +39,8 @@ function announceCompleted(current?: Scan | null) {
 
 export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => void; notify: (n: Notice) => void }) {
   const scan = useLoad((signal) => api.scan(id, { signal }), [id]);
+  const [activeCount, setActiveCount] = useState<number | null>();
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const [events, setEvents] = useState<ScanEvent[]>([]);
   const eventSeq = useRef(0);
   const [streamState, setStreamState] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
@@ -47,7 +49,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
   // otherwise surface the server's 409 as an error toast for a normal race.
   const [cancelling, setCancelling] = useState(false);
   const [rerunning, setRerunning] = useState(false);
-  const scanState = scan.data?.state;
+  const streaming = !!scan.data?.state && !isTerminalScanState(scan.data.state);
   // The completion notice names the project, not a raw scan id prefix.
   const scanRef = useRef(scan.data);
   scanRef.current = scan.data;
@@ -57,28 +59,23 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
   // useLoad errors are strings like "SCAN_NOT_FOUND: Scan was not found."
   const scanMissing = !!scan.error && scan.error.includes('NOT_FOUND');
   useEffect(() => {
-    if (scanMissing) return;
-    if (scanState && isTerminalScanState(scanState)) {
-      setStreamState('live');
-      return;
-    }
+    if (!streaming || scanMissing) return;
     let abort: AbortController | undefined; let retry: number | undefined;
     // Set once the effect is torn down: an aborted stream fires no further
     // events, but the guard makes cleanup authoritative so a straggler
     // rejection can never schedule one more reconnect (or reload).
     let disposed = false;
     // Set on `connected`: the very next event starts the server's history
-    // replay, so it replaces the list instead of appending to it. Without
-    // this, every reconnect (including the undefined -> actual scan state
-    // transition right after first load) appends a second copy of replayed
-    // history and double-counts every analyzer's findings.
+    // replay. Replace the list on reconnect to avoid counting events twice.
     let replaceNext = false;
     const receive = (type: string, raw: string) => {
       try {
         const envelope = JSON.parse(raw) as { type?: string; data?: Record<string, unknown> };
         const data = (envelope.data ?? envelope) as Omit<ScanEvent, 'type' | 'at'>;
         const next: ScanEvent = { ...data, type: envelope.type ?? type, at: Date.now(), seq: eventSeq.current++ };
-        setEvents((old) => { if (replaceNext) { replaceNext = false; return [next]; } return [...old.slice(-31), next]; });
+        if (replaceNext) setEvents([next]);
+        else setEvents(old => [...old.slice(-31), next]);
+        replaceNext = false;
         setStreamState('live');
         if (next.type === 'scan.completed') { announceCompleted(scanRef.current); void scanReload(); } else if (next.type === 'scan.cancelled') void scanReload();
       } catch { /* Invalid optional event payloads do not interrupt the scan. */ }
@@ -113,7 +110,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
     };
     connect();
     return () => { disposed = true; abort?.abort(); if (retry) window.clearTimeout(retry); };
-  }, [id, scanState, scanReload, scanMissing]);
+  }, [id, streaming, scanReload, scanMissing]);
   const current = scan.data;
   const terminal = current && isTerminalScanState(current.state);
   useTicker(!terminal);
@@ -140,8 +137,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
   // A background reload (after suppress/restore) keeps the page mounted.
   if (scan.loading && !scan.data) return <div className="page scan-page" aria-busy="true"><SkeletonCards count={1} variant="metric" /><SkeletonLines lines={6} /></div>;
   if (scan.error && !scan.data) return <div className="page"><PageHeader title={scanMissing ? 'Scan not found' : 'Scan unavailable'} /><ErrorPanel error={scan.error} retry={scanMissing ? undefined : scan.reload} actions={go && <>
-    <Button size="sm" onClick={() => go({ page: 'home' })}>Back to overview</Button>
-    <Button variant="outline" size="sm" onClick={() => go({ page: 'workspaces' })}>Workspaces</Button>
+    <Button size="sm" onClick={() => go({ page: 'start' })}>Back to overview</Button>
   </>} /></div>;
   if (!current) return <div className="page"><Loading /></div>;
   const live = !terminal;
@@ -158,39 +154,12 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
   const score = riskScore(counts);
   const graded = current.state === 'completed' || current.state === 'completed_with_warnings';
   const localCheck = current.profile === 'local' && !diffScan;
-  const grade = graded && total > 0 && !localCheck ? riskGrade(score) : null;
+  const mismatch = !diffScan && graded && activeCount != null && activeCount !== total;
+  const verifying = !diffScan && graded && activeCount === undefined && total === 0;
+  const grade = graded && total > 0 && !localCheck && !mismatch ? riskGrade(score) : null;
   // Zero findings only mean "all clear" when coverage was complete; a warned
   // scan (failed or degraded analyzers) must never present a clean bill.
   const incomplete = current.state === 'completed_with_warnings';
-  /* The page title is the VERDICT and nothing else.
-   *
-   * It used to be `${band} — ${count} findings, ${critical} critical — coverage
-   * incomplete` — 65 characters carrying three separate facts, which measured
-   * at 28px while every other route's h1 measured 40px. The type had been
-   * shrunk to make a sentence fit a title slot, and that is why this page was
-   * the one place in the app where the h1 scale disagreed with itself.
-   *
-   * So the three facts go where each of them belongs, and none of them is
-   * lost:
-   *   verdict → the h1            "Critical risk"   (matches the grade tile
-   *                                 beside it, so the eye reads them as one)
-   *   counts  → `.scan-hero-stats` "2,899 findings · 50 critical"
-   *   caveat  → `.scan-hero-caveat`, beside the counts
-   * A title is a label. Three facts in one is a sentence wearing a label's
-   * clothes, and it is why this h1 was a different size from all twelve others.
-   *
-   * THE CAVEAT IS NOT OPTIONAL, and moving it is where this change could have
-   * quietly cost the page its honesty. Two different states need two different
-   * qualifications, and each was previously welded onto the end of the title:
-   *   completed_with_warnings → "coverage incomplete" (analyzers failed/degraded)
-   *   interrupted             → "partial results below" (the scan was killed)
-   * A first pass at this split kept only the first and dropped the second,
-   * which is precisely the regression the "partial results below" assertion
-   * exists to catch: an interrupted scan that looks identical to a finished one
-   * invites the reader to treat half a scan as the whole thing. So `caveat` is
-   * derived from the state, and neither state reaches a rendered page without
-   * its qualification.
-   */
   const interrupted = current.state === 'interrupted';
   const verdict = live
     ? liveHeadline(events, current.state)
@@ -198,44 +167,43 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
       : current.state === 'cancelled' ? 'Scan cancelled'
         : interrupted ? 'Scan interrupted'
           : diffScan ? DIFF_HEADLINES[diffVerdict ?? ''] ?? 'Diff scanned'
+          : verifying ? 'Checking results…'
+          : mismatch ? 'Review findings'
           : total === 0
-            ? incomplete ? 'No findings' : current.profile === 'local' ? 'No local findings' : 'All clear'
+            ? incomplete ? 'No findings' : current.profile === 'local' ? 'No local findings' : 'No active findings'
             : localCheck ? 'Local security findings' : bandFor(riskGrade(score)).label;
   /* Real counts, still exact. `count()` formats 2899 as "2,899" for reading;
      the aria-label keeps the raw digits so assistive tech is not read a
      comma-separated number one character at a time. */
-  const stats: string[] = total === 0 || diffScan ? [] : [`${count(total)} ${total === 1 ? 'finding' : 'findings'}`];
-  if (critical > 0 && !diffScan) stats.push(`${count(critical)} critical`);
+  const stats: string[] = total === 0 || diffScan || mismatch ? [] : [`${count(total)} ${total === 1 ? 'finding' : 'findings'}`];
+  if (critical > 0 && !diffScan && !mismatch) stats.push(`${count(critical)} critical`);
   const statsLabel = stats.join(', ');
-  const caveat = interrupted ? 'partial results below' : incomplete ? 'coverage incomplete' : '';
+  const caveat = mismatch ? 'The saved total differs from the findings list. Check the rows below.' : interrupted ? 'partial results below' : incomplete ? 'coverage incomplete' : '';
   const runs = current.analyzer_runs ?? [];
   const coverage = coverageFromRuns(runs);
   const explanation = graded && grade && !diffScan ? gradeExplanation(counts, coverage) : null;
   /** Card accent follows the worst finding on the page: danger > warning > success > neutral. */
-  const heroTone = live ? 'live' : diffVerdict ? DIFF_TONES[diffVerdict] : critical > 0 || (counts.high ?? 0) > 0 ? 'danger' : (counts.medium ?? 0) > 0 || incomplete ? 'warning' : total === 0 ? 'success' : 'neutral';
+  const heroTone = verifying ? 'neutral' : mismatch ? 'warning' : live ? 'live' : !graded ? 'warning' : diffVerdict ? DIFF_TONES[diffVerdict] : critical > 0 || (counts.high ?? 0) > 0 ? 'danger' : (counts.medium ?? 0) > 0 || incomplete ? 'warning' : total === 0 ? 'success' : 'neutral';
+  const hasBreakdown = graded && !mismatch && total > 0 && !diffScan && !localCheck;
   const startedText = date(current.started_at);
   const durationText = elapsed(current.started_at, current.finished_at);
   return <div className="page scan-page">
     <header className="scan-hero" data-tone={heroTone}>
       <div className="scan-hero-main">
         <div className="scan-hero-title-row" title={explanation ?? undefined}>
-          {diffVerdict && !live
+          {live || verifying || mismatch ? null : diffVerdict && graded
             ? <GradeTile grade={null} placeholder={diffVerdict === 'pass' ? '✓' : diffVerdict === 'block' ? '✕' : '!'} tone={diffVerdict === 'pass' ? 'clear' : 'warning'} size="lg" className="scan-grade scan-grade-clear" />
             : localCheck && graded && total > 0
-            ? <GradeTile grade={null} placeholder="!" tone="warning" size="lg" className="scan-grade" />
+            ? null
             : graded && grade
-            ? <GradeTile grade={grade} size="lg" flip className={`scan-grade${coveragePartial(coverage) ? ' grade-provisional' : ''}`} />
-            : current.state === 'failed' || current.state === 'cancelled'
+            ? <GradeTile grade={grade} size="lg" className={`scan-grade${coveragePartial(coverage) ? ' grade-provisional' : ''}`} />
+            : !graded
               ? <GradeTile grade={null} placeholder="✕" tone="warning" size="lg" className="scan-grade scan-grade-clear" />
             : incomplete
               ? <GradeTile grade={null} placeholder="!" tone="warning" size="lg" className="scan-grade scan-grade-clear" />
               : <GradeTile grade={null} placeholder="✓" tone="clear" size="lg" className="scan-grade scan-grade-clear" />}
           <div className="scan-hero-copy">
             <h1 className="page-title">{verdict}</h1>
-            {/* The counts and the qualification the old headline carried, as
-                their own line. Rendered when there is anything to say — a clean
-                zero-finding scan shows "All clear" alone rather than "0 findings
-                · coverage complete". */}
             {(stats.length > 0 || caveat) && (
               <p className="scan-hero-stats" role="group" aria-label={[statsLabel, caveat].filter(Boolean).join(', ')}>
                 {stats.length > 0 && <span aria-hidden="true">{stats.join(' · ')}</span>}
@@ -260,7 +228,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
                 their explanation would otherwise never be seen here. */}
             {explanation && <p className="scan-hero-explain sr-only">{explanation}</p>}
             {terminal && current.error_summary && (
-              <p className="scan-hero-reason" role="note">{current.error_summary}</p>
+              <p className="scan-hero-reason" role={current.state === 'failed' ? 'alert' : 'note'}>{current.error_summary}</p>
             )}
           </div>
         </div>
@@ -269,19 +237,26 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
       <div className="scan-hero-side">
         {/* The green .live skin belongs to streaming; a finished report is quiet —
             "Saved report" must not glow green over a critical-risk headline. */}
-        <span className={`stream-state${terminal ? '' : ` ${streamState}`}`} aria-live="polite">
+        {(interrupted || !terminal) && current.state !== 'failed' && <span className={`stream-state${terminal ? '' : ` ${streamState}`}`} aria-live="polite">
           <i aria-hidden="true" />
-          {terminal ? 'Saved report' : streamState === 'live' ? 'Live updates' : streamState === 'reconnecting' ? `Reconnecting${streamAttempts > 1 ? ` (try ${streamAttempts})` : ''}` : 'Connecting'}
-        </span>
+          {interrupted ? 'Saved report' : streamState === 'live' ? 'Live updates' : streamState === 'reconnecting' ? `Reconnecting${streamAttempts > 1 ? ` (try ${streamAttempts})` : ''}` : 'Connecting'}
+        </span>}
         <div className="scan-hero-actions">
+          {hasBreakdown && <button type="button" className="button secondary breakdown-toggle"
+            aria-expanded={showBreakdown} aria-controls="scan-breakdown" onClick={() => setShowBreakdown(open => !open)}>
+            <ChartPie size={16}/>Scan breakdown<ChevronDown size={15}/>
+          </button>}
+          {current.state === 'failed' && diffScan && current.diff_source === 'pr' && current.workspace_id && go &&
+            <Button size="sm" onClick={() => go({page:'pulls', id:current.workspace_id})}>Pull requests</Button>}
+          {current.state === 'failed' && !diffScan && current.workspace_id && <>
+            {go && <Button variant="outline" size="sm" onClick={() => go({page:'files', id:current.workspace_id})}>Review files</Button>}
+            <Button size="sm" onClick={() => void rerun()} disabled={rerunning}>
+              <RotateCcw aria-hidden="true" />{rerunning ? 'Starting…' : 'Re-run'}
+            </Button>
+          </>}
           {live && (
             <Button variant="destructive" size="sm" onClick={cancel} disabled={cancelling}>
               {cancelling ? 'Cancelling…' : 'Cancel scan'}
-            </Button>
-          )}
-          {go && current.workspace_id && (
-            <Button variant="outline" size="sm" onClick={() => go({ page: 'workspace', id: current.workspace_id })}>
-              Workspace
             </Button>
           )}
         </div>
@@ -298,7 +273,9 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
         {current.error_summary && <div className="inline-warning">{current.error_summary}</div>}
       </aside>
     </section>}
-    {terminal && total > 0 && !diffScan && !localCheck && <section className="analysis-verdict verdict-card" data-tone={heroTone} aria-label="Verdict">
+    {hasBreakdown && <div id="scan-breakdown" hidden={!showBreakdown}>
+    {showBreakdown && <>
+    <section className="analysis-verdict verdict-card" data-tone={heroTone} aria-label="Verdict">
       <div className="verdict-distro">
         <h2 className="sr-only">Findings by severity</h2>
         <div className="verdict-distro-donut"><SeverityDonut counts={counts} size={132} /></div>
@@ -323,15 +300,10 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
         <div className="verdict-stat" title={VERDICT_TRIO_TOOLTIP}><dt><Repeat2 className="verdict-stat-icon" aria-hidden="true" />Persistent</dt><dd>{Math.max(0, total - (current.new_count ?? 0))}</dd></div>
         <div className="verdict-stat"><dt><Cpu className="verdict-stat-icon" aria-hidden="true" />Analyzers ran</dt><dd>{coverage ? `${coverage.succeeded} of ${coverage.total}` : '—'}</dd></div>
       </dl>
-    </section>}
-    {terminal && total > 0 && !diffScan && !localCheck && <ScanFacets scanId={id} />}
-    {current.state === 'failed' && <section className="scan-failed-panel" role="alert">
-      <AlertOctagon className="scan-failed-icon" aria-hidden="true" />
-      <div className="scan-failed-copy">
-        <h2>Nothing was graded</h2>
-      </div>
-      {current.workspace_id && <Button size="sm" onClick={() => void rerun()} disabled={rerunning}><RotateCcw className="mr-1.5 h-4 w-4" aria-hidden="true" />{rerunning ? 'Starting…' : 'Re-run'}</Button>}
-    </section>}
+    </section>
+    <ScanFacets scanId={id} />
+    </>}
+    </div>}
     {terminal && !diffScan && (current.fixed_count ?? 0) > 0 && (current.state === 'completed' || current.state === 'completed_with_warnings'
       ? <WhatChanged scanId={id} fixedCount={current.fixed_count ?? 0} />
       : current.state === 'cancelled' || current.state === 'interrupted'
@@ -339,7 +311,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
         : null)}
     {terminal && (diffScan
       ? graded && <PRReport scan={current} notify={notify} go={go} runs={current.analyzer_runs ?? []} onCountsChanged={() => { void scanReload(); }} />
-      : <ReportView scanId={id} notify={notify} go={go} runs={current.analyzer_runs ?? []} onCountsChanged={() => { void scanReload(); }} />)}
+      : <ReportView onActiveCount={setActiveCount} scanId={id} notify={notify} go={go} runs={current.analyzer_runs ?? []} onCountsChanged={() => { void scanReload(); }} />)}
   </div>;
 }
 
@@ -487,6 +459,7 @@ function ScanFacets({ scanId }: { scanId: string }) {
   if (!categories.length && !tools.length) return null;
   const apply = (key: 'category' | 'analyzer', value: string) => {
     const query = new URLSearchParams(window.location.search);
+    if (key === 'analyzer') query.delete('tool');
     query.set(key, value);
     query.delete('page');
     window.history.replaceState(null, '', `${window.location.pathname}?${query.toString()}${window.location.hash}`);

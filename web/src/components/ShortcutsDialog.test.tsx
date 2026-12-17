@@ -65,10 +65,10 @@ describe('shortcuts help dialog', () => {
     expect(document.getElementById('shortcuts-title')?.textContent).toBe('Keyboard shortcuts');
     expect([...dialog.querySelectorAll('.shortcut-group h3')].map((heading) => heading.textContent)).toEqual(['Navigation', 'Actions', 'Search']);
     const rows = [...dialog.querySelectorAll('.shortcut-row')];
-    expect(rows).toHaveLength(11);
+    expect(rows).toHaveLength(9);
     const descriptions = rows.map((row) => row.querySelector('dd')?.textContent);
-    expect(descriptions).toContain('Go to Home');
-    expect(descriptions).toContain('Go to Workspaces');
+    expect(descriptions).not.toContain('Go to Home');
+    expect(descriptions).not.toContain('Go to Workspaces');
     expect(descriptions).toContain('Go to Tools');
     expect(descriptions).toContain('Go to Settings');
     expect(descriptions).toContain('Go to CLI docs');

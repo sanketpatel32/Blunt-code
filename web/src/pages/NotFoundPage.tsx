@@ -9,7 +9,7 @@ const removedHintPattern = /^\/(workspaces?|scans?)\/[^/]+/i;
 export function NotFoundPage({ go }: { go: (r: Route) => void }) {
   const pointsAtRemoved = removedHintPattern.test(window.location.pathname);
   return (
-    <div className="page">
+    <div className="page narrow missing-page">
       <PageHeader
         title="Page not found"
       />
@@ -18,11 +18,8 @@ export function NotFoundPage({ go }: { go: (r: Route) => void }) {
         icon={<MagnifierIcon />}
         action={
           <div className="not-found-actions">
-            <button type="button" className="button primary" onClick={() => go({ page: 'home' })}>
-              Go to Home
-            </button>
-            <button type="button" className="button secondary" onClick={() => go({ page: 'workspaces' })}>
-              Open Workspaces
+            <button type="button" className="button primary" onClick={() => go({ page: 'start' })}>
+              Open project
             </button>
           </div>
         }

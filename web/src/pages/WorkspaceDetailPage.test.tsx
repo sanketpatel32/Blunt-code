@@ -1,3 +1,4 @@
+import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -47,12 +48,16 @@ function detailFetchMock(scanList: unknown, workspace: Workspace = workspacePayl
   });
 }
 
-async function render(fetchMock: ReturnType<typeof vi.fn>) {
+async function render(fetchMock: ReturnType<typeof vi.fn>, actionsOpen = true) {
   vi.stubGlobal('fetch', fetchMock);
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => { root.render(<WorkspacePage id="ws-1" go={go} notify={notify} />); });
+  function Project() {
+    const workspace = useWorkspaceContext({page:'workspace', id:'ws-1'});
+    return <WorkspacePage workspace={workspace} actionsOpen={actionsOpen} id="ws-1" go={go} notify={notify} />;
+  }
+  await act(async () => { root.render(<Project />); });
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   return host;
 }
@@ -68,13 +73,13 @@ async function renderElement(ui: ReactElement) {
   return host;
 }
 
-async function expand(host: HTMLElement, label: string) {
-  const details = [...host.querySelectorAll('details')].find((el) => el.querySelector('summary')?.textContent?.includes(label))!;
-  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); });
+async function openPanel(host: HTMLElement, label: string) {
+  const button = [...host.querySelectorAll('button')].find(el => (el.getAttribute('aria-label') ?? el.textContent) === label)!;
+  await act(async () => { button.click(); });
 }
 
 async function openLanguagesTab(host: HTMLElement) {
-  await expand(host, 'Trends, languages');
+  await openPanel(host, 'Insights');
   const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((button) => button.textContent === 'Languages');
   expect(tab).toBeInstanceOf(HTMLElement);
   // Radix tabs activate on mousedown, which jsdom's click() does not synthesize.
@@ -96,7 +101,7 @@ afterEach(async () => {
 describe('WorkspaceDetailPage per-language coverage', () => {
   it('hides the unfinished Dependencies insight tab without leaving a gap', async () => {
     const host = await render(detailFetchMock({ scans: [scanRow({ snapshot: { languages: { Go: 3 } } })] }));
-    await expand(host, 'Trends, languages');
+    await openPanel(host, 'Insights');
     const tabs = [...host.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent);
     expect(tabs).toEqual(['Trends', 'Pentest & OWASP', 'Severity', 'Languages', 'Compliance']);
   });
@@ -145,16 +150,35 @@ describe('WorkspaceDetailPage per-language coverage', () => {
   });
 });
 
-describe('WorkspaceDetailPage header language summary (D2 audit)', () => {
-  it('caps the language dots at three and folds the rest into a "+N more" tag', async () => {
-    const workspace = workspacePayload({ languages: ['TypeScript', 'Go', 'Python', 'Rust', 'Shell'] });
-    const host = await render(detailFetchMock({ scans: [scanRow()] }, workspace));
+describe('Workspace overview graphs', () => {
+  it('shows real timing and skips empty plots for clean local checks', async () => {
+    const local = scanRow({profile:'local',total_findings:0,high_count:0,medium_count:0,low_count:0,critical_count:0,duration_ms:22,snapshot:{languages:{python:1}}});
+    const host = await render(detailFetchMock({ scans: [local, {...local,id:'older'}] },workspacePayload({latest_scan:local})),false);
+    expect(host.textContent).toContain('22ms');
+    expect(host.textContent).toContain('No findings in local checks');
+    expect(host.querySelector('.overview-files strong')?.textContent).toBe('1 file');
+    expect(host.querySelector('.finding-total, .overview-history')).toBeNull();
+    expect(host.querySelectorAll('.project-buttons button[aria-label="Check project"]')).toHaveLength(1);
+  });
 
-    const badge = host.querySelector('[aria-label="Detected languages"]');
-    expect(badge).not.toBeNull();
-    expect(badge?.querySelectorAll('.ws-lang-dot')).toHaveLength(3); // color is signal: max three dots
-    expect(badge?.querySelector('.tag')?.textContent).toBe('+2 more');
-    expect(badge?.querySelector('.tag')?.getAttribute('title')).toContain('Rust'); // the full list survives on hover
+  it('links file counts to the corresponding language', async () => {
+    const host = await render(detailFetchMock({ scans: [scanRow({snapshot:{languages:{python:20,go:4}}})] }), false);
+    expect(host.querySelector('button:not(.studio-check), details, select, h2, h3, [aria-haspopup="menu"]')).toBeNull();
+    expect(host.querySelector('.overview-files')?.textContent).toContain('24 files');
+    expect(host.querySelector('.recent-reports > a')?.getAttribute('href')).toMatch(/^\/scans\//);
+    expect(host.querySelector('.language-bar')?.getAttribute('href')).toContain('/files?lang=python');
+    expect(host.querySelector('.report-link')?.getAttribute('href')).toMatch(/^\/scans\//);
+    expect(host.querySelector('.overview-history')).toBeNull();
+  });
+
+  it('only compares completed scans of the same profile', async () => {
+    const host = await render(detailFetchMock({scans:[
+      scanRow({id:'a',profile:'quick',total_findings:10}),
+      scanRow({id:'b',state:'failed',total_findings:0}),
+      scanRow({id:'c',total_findings:2}),
+      scanRow({id:'scan-1',total_findings:3}),
+    ]}));
+    expect(host.querySelectorAll('.overview-history .scan-bar')).toHaveLength(2);
   });
 });
 
@@ -171,18 +195,15 @@ describe('WorkspaceDetailPage cancelled-latest fallback (C2)', () => {
       ],
     }, workspace, risk));
 
-    const verdict = host.querySelector('section[aria-label="Latest scan summary"]');
-    const values = [...verdict!.querySelectorAll('.summary-grid strong')].map((el) => el.textContent);
-    expect(values).toContain('493'); // total findings from the completed scan…
-    expect(values).toContain('42'); // …and its 12 critical + 30 high, not the cancelled zeros
-    expect(values).not.toContain('0'); // the cancelled scan's zeros never reach the cards
+    expect(host.querySelector('.finding-total strong')?.textContent).toBe('493');
+    expect(host.querySelector('.overview-footer')?.textContent).toContain('42 critical or high');
 
     // The one-line bridge near the Latest-scan panel.
     expect(host.textContent).toContain('Last scan was cancelled — showing the last completed scan (493 findings,');
     // The panel still truthfully reports the attempt that ran last.
     expect(host.textContent).toContain('cancelled ·');
 
-    await expand(host, 'Advanced scan');
+    await openPanel(host, 'Scan setup');
     // C4: analyzer rows read like products; the raw id never leaks into the text.
     expect(host.textContent).toContain("No analyzers match this project's languages yet.");
     expect(host.textContent).not.toContain('gitleaks-secrets');
@@ -250,6 +271,8 @@ describe('WorkspacePage copy path', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(() => Promise.resolve()) }, configurable: true });
     const host = await render(detailFetchMock({ items: [scanRow()], total: 1 }));
     const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+    expect(host.querySelector('.workspace-path, .page-heading-main')).toBeNull();
+    await openPanel(host, 'Workspace settings');
     const copy = host.querySelector<HTMLButtonElement>('button[aria-label="Copy path"]');
     expect(copy).toBeInstanceOf(HTMLElement);
     await act(async () => { copy!.click(); await Promise.resolve(); await Promise.resolve(); });
@@ -273,11 +296,9 @@ describe('WorkspacePage missing workspace folder (#62)', () => {
     expect(panel?.getAttribute('role')).toBe('alert');
     expect(panel?.textContent).toContain('Folder missing');
     expect(panel?.textContent).toContain('C:\\code\\claire-frontend no longer exists');
-    const runScan = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Check project'))!;
-    expect(runScan.disabled).toBe(true);
-    await expand(host, 'Advanced scan');
-    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Scan options"]')!.disabled).toBe(true);
-    const remove = [...panel!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Remove workspace')!;
+    expect([...host.querySelectorAll('button')].find(b => b.textContent === 'Scan setup')?.disabled).toBe(true);
+    expect(panel!.querySelector('button')).toBeNull();
+    const remove = [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent === 'Remove workspace')!;
     await act(async () => { remove.click(); });
     expect(document.body.textContent).toContain('Remove this workspace?');
   });
@@ -286,8 +307,7 @@ describe('WorkspacePage missing workspace folder (#62)', () => {
     const host = await render(detailFetchMock({ items: [scanRow()], total: 1 }, workspacePayload({ root_missing: false })));
     expect(host.querySelector('.root-missing-panel')).toBeNull();
     expect(host.querySelector('.root-missing-badge')).toBeNull();
-    const runScan = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Check project'))!;
-    expect(runScan.disabled).toBe(false);
+    expect([...host.querySelectorAll('button')].find(b => b.textContent === 'Scan setup')?.disabled).toBe(false);
   });
 });
 
@@ -301,8 +321,8 @@ describe('WorkspaceDetailPage failed latest scan', () => {
     const host = await render(detailFetchMock({
       scans: [scanRow({ id: 'scan-failed', state: 'failed', total_findings: 0 })],
     }, workspace));
-    expect(host.textContent).toContain('last scan failed');
-    expect(host.textContent).toContain('Summary cards need a completed scan');
+    expect(host.textContent).toContain('Latest attempt · failed');
+    expect(host.querySelector('.overview-plots')).toBeNull();
     expect(host.textContent).not.toContain('no scan yet');
     expect(host.textContent).not.toContain('0 of 0 analyzers ready');
   });
@@ -314,33 +334,18 @@ describe('WorkspaceDetailPage failed latest scan', () => {
   });
 });
 
-describe('WorkspaceDetailPage housekeeping menu', () => {
-  it('does not promise a dialog for the inline prune editor', async () => {
+describe('WorkspaceDetailPage housekeeping', () => {
+  it('opens pruning from workspace settings', async () => {
     const host = await render(detailFetchMock({ scans: [scanRow()] }));
-    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label^="Actions for"]')!;
-    await act(async () => {
-      trigger.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true, cancelable: true }));
-    });
-    await act(async () => {});
-    const labels = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
-    expect(labels).toContain('Prune scan history');
-    expect(labels).not.toContain('Prune scan history…');
+    await openPanel(host, 'Workspace settings');
+    await openPanel(host, 'Prune scan history');
+    expect(host.querySelector('dialog[aria-label="Prune scan history"] input')).not.toBeNull();
   });
 });
 
 describe('WorkspaceDetailPage settings validation', () => {
   async function openSettings(host: HTMLElement) {
-    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label^="Actions for"]')!;
-    await act(async () => {
-      trigger.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true, cancelable: true }));
-    });
-    await act(async () => {});
-    const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((candidate) => candidate.textContent === 'Workspace settings')!;
-    await act(async () => {
-      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      item.click();
-    });
-    await act(async () => {});
+    await openPanel(host, 'Workspace settings');
     return host.querySelector<HTMLElement>('.settings-editor')!;
   }
 

@@ -280,7 +280,7 @@ export function RuleStudioPage() {
   }, [parsed]);
 
   return (
-    <div className="page">
+    <div className="page rule-studio">
       <PageHeader
         title="Custom rules"
         badge={
@@ -302,7 +302,7 @@ export function RuleStudioPage() {
         }
       />
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="rule-workbench">
         <Card className={reduced ? '' : 'anim-fadeInUp'}>
           <CardHeader>
             <div className="flex flex-wrap items-start justify-between gap-3">

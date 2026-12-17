@@ -1,18 +1,19 @@
+import { useT } from '../lib/i18n';
+import type { WorkspaceState } from '../hooks/useWorkspaceContext';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { FileCode, FileJson, FileText, FileBraces, Braces, Palette, Database, Container, Settings2, ScrollText, Code2, FileSpreadsheet, Search, Plus, X, RotateCcw, Save, FolderCog } from 'lucide-react';
+import { FileCode, FileJson, FileText, FileBraces, Braces, Palette, Database, Container, Settings2, ScrollText, Code2, FileSpreadsheet, Search, Plus, X, RotateCcw, Save, FolderOpen, Folder, ChevronRight } from 'lucide-react';
 import { api } from '../api';
 import type { PathOverride, TreeNode } from '../types';
 import type { Route } from '../lib/router';
 import type { Notice } from '../lib/notice';
 import { message } from '../lib/notice';
-import { useLoad } from '../hooks/useLoad';
+
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { Empty, ErrorPanel } from '../components/ui';
 import { MagnifierIcon } from '../components/icons';
 import { SkeletonLines } from '../components/skeletons';
-import { PageHeader, TitleName } from '../components/PageHeader';
+import { PageHeader } from '../components/PageHeader';
 import { Button } from '../components/ui/button';
-import { PathCopy } from '../components/PathCopy';
 import { languageColor } from '../lib/format';
 
 interface RuleDraft { uid: number; rule_type: 'include' | 'exclude'; pattern: string; enabled?: boolean }
@@ -125,8 +126,8 @@ function languageIcon(lang?: string) {
   }
 }
 
-export function FilesPage({ id, go, notify }: { id: string; go?: (r: Route) => void; notify: (n: Notice) => void }) {
-  const workspace = useLoad((signal) => api.workspace(id, { signal }), [id]);
+export function FilesPage({ workspace, id, go, notify }: { workspace: WorkspaceState; id: string; go?: (r: Route) => void; notify: (n: Notice) => void }) {
+  const { t } = useT();
   // The address bar owns the language filter (?lang=<lang>): the workspace
   // page's donut drills through with it. The search string is re-read every
   // render — the app re-renders this page on pushState navigation and popstate —
@@ -202,20 +203,15 @@ export function FilesPage({ id, go, notify }: { id: string; go?: (r: Route) => v
     return () => window.removeEventListener('keydown', jumpToSearch);
   }, []);
   const langEntries = useMemo(() => Object.entries(loadedMeta.langs).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])), [loadedMeta]);
-  const selectedCount = overrides.filter((o) => o.mode === 'include').length;
-  const langDistinct = langEntries.length;
   /** Save/Reset need a workspace and a tree behind them; a failed load leaves nothing to save. */
   const selectionReady = !workspace.loading && !workspace.error && !loadingTree && !treeError;
   const invalidRuleCount = rules.rules.filter((rule) => ruleDraftError(rules.rules, rule)).length;
 
   return (
     <div className="page workspace-page">
-      {/* No workspace sub-nav: the app rail lists this workspace's pages while
-          you are inside it. */}
       <div className="workspace-page-body">
         <PageHeader
-          title={workspace.data?.name ? <><TitleName>{workspace.data.name}</TitleName> — Files</> : 'Workspace files'}
-          meta={workspace.data?.root_path ? <span className="workspace-root"><PathCopy path={workspace.data.root_path} /></span> : undefined}
+          title={t('nav.files')}
           actions={
             <div className="files-toolbar flex items-center gap-2">
               {dirty && <span role="status" className="text-xs text-[var(--color-ink-faint)]">{invalidRuleCount ? `${invalidRuleCount} invalid ${invalidRuleCount === 1 ? "pattern" : "patterns"}` : "Unsaved changes"}</span>}
@@ -229,13 +225,13 @@ export function FilesPage({ id, go, notify }: { id: string; go?: (r: Route) => v
           }
         />
     {langEntries.length > 1 && <LanguageMixBar entries={langEntries} />}
-    <section className="file-layout"><div className="tree-panel"><div className="tree-panel-head"><div><h2 className="tree-panel-title">Workspace files</h2></div>{/* No count badge in this head. It used to read "35 top-level" here, and "35 paths loaded" sat 340px below it — two different numbers (entries in the root listing vs paths currently expanded into the tree) that coincide on first load and then diverge the moment you open a folder. Seeing the same figure twice, in two different treatments, read as a rendering bug. The loaded count is the one that changes and therefore the one worth watching, so it is the only one that stayed. */}</div><div className="tree-panel-controls"><label className="search file-search"><span className="sr-only">Search paths</span><span className="file-search-wrap"><Search size={14} className="file-search-icon" aria-hidden /><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { setQuery(''); event.currentTarget.blur(); } }} placeholder="src or package.json" className="file-search-input" /><kbd className="kbd-hint">/</kbd></span></label><fieldset className="tree-toolbar chip-group chip-rail" aria-label="Filter by language">
+    <section className="file-layout"><div className="tree-panel"><div className="tree-panel-controls"><label className="search file-search"><span className="sr-only">Search paths</span><span className="file-search-wrap"><Search size={14} className="file-search-icon" aria-hidden /><input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { setQuery(''); event.currentTarget.blur(); } }} placeholder="src or package.json" className="file-search-input" /><kbd className="kbd-hint">/</kbd></span></label><fieldset className="tree-toolbar chip-group chip-rail" aria-label="Filter by language">
           <button type="button" className="chip" aria-pressed={lang === ''} onClick={() => setLangFilter('')}>All languages</button>
           {langEntries.map(([l, count]) => {
             const label = LANG_LABELS[l] ?? l;
             return <button key={l} type="button" className="chip" aria-pressed={lang === l} onClick={() => setLangFilter(l)}>{label}<small className="chip-count">{count}</small></button>;
           })}
-        {lang && <button type="button" className="text-button" onClick={() => setLangFilter('')}>Clear filter</button>}{!loadingTree && !treeError && <button type="button" className="button ghost tree-collapse-btn" onClick={() => setCollapseSignal((value) => value + 1)}>Collapse all</button>}</fieldset><div className="tree-scroll">{workspace.error ? <ErrorPanel error={workspace.error} retry={workspace.reload} actions={go && workspace.error.includes('NOT_FOUND') && <button type="button" className="button secondary" onClick={() => go({ page: 'workspaces' })}>Back to Workspaces</button>} /> : loadingTree ? <SkeletonLines lines={6} /> : treeError ? <ErrorPanel error={treeError} retry={loadTree} /> : <FileTree key={treeKey} nodes={nodes} query={debouncedQuery} lang={debouncedLang} workspaceId={id} overrides={overrides} onOverrides={setWorkingOverrides} collapseSignal={collapseSignal} onLoadedMeta={setLoadedMeta} hasScans={Boolean(workspace.data?.last_scan_at)} />}</div><div className="tree-summary-bar"><span className="tabular-nums" title="Saved include/exclude choices for this workspace">{selectedCount} saved path {selectedCount === 1 ? 'choice' : 'choices'}</span><span aria-hidden>·</span><span className="tabular-nums">{langDistinct} {langDistinct === 1 ? 'language' : 'languages'}</span></div></div></div><RuleEditor rules={rules.rules} setRules={setWorkingRules} /></section>
+        {lang && <button type="button" className="text-button" onClick={() => setLangFilter('')}>Clear filter</button>}{!loadingTree && !treeError && <button type="button" className="button ghost tree-collapse-btn" onClick={() => setCollapseSignal((value) => value + 1)}>Collapse all</button>}</fieldset><div className="tree-scroll">{workspace.error ? <ErrorPanel error={workspace.error} retry={workspace.reload} actions={go && workspace.error.includes('NOT_FOUND') && <button type="button" className="button secondary" onClick={() => go({ page: 'start' })}>Open project</button>} /> : loadingTree ? <SkeletonLines lines={6} /> : treeError ? <ErrorPanel error={treeError} retry={loadTree} /> : <FileTree key={treeKey} nodes={nodes} query={debouncedQuery} lang={debouncedLang} workspaceId={id} overrides={overrides} onOverrides={setWorkingOverrides} collapseSignal={collapseSignal} onLoadedMeta={setLoadedMeta} hasScans={Boolean(workspace.data?.last_scan_at)} />}</div><div className="tree-summary-bar"><span className="tabular-nums">{overrides.length === 0 ? 'Using project defaults' : overrides.length === 1 ? '1 custom path selection' : overrides.length.toLocaleString() + ' custom path selections'}</span></div></div></div><RuleEditor rules={rules.rules} setRules={setWorkingRules} /></section>
       </div>
     </div>
   );
@@ -602,7 +598,25 @@ function TreeLevel({ rows, childrenByParent, state, root = false, parentIndex, l
       tabIndex={state.activePath === node.path ? 0 : -1}
       onClick={(event) => { event.stopPropagation(); state.activate(node.path); }}
       onKeyDown={(event) => state.keyDown(event, node, row.parentPath)}
-    ><div className="tree-row"><button type="button" tabIndex={-1} className="tree-toggle" aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`} aria-expanded={node.type === 'directory' ? open : undefined} disabled={node.type !== 'directory'} onClick={() => state.toggle(node)}>{state.loading.has(node.path) ? <span className="spinner" aria-hidden="true" /> : node.type === 'directory' ? (open ? '−' : '+') : '·'}</button><input type="checkbox" tabIndex={-1} checked={included} ref={(input) => { if (input) input.indeterminate = partial; }} onChange={() => toggleNode(node, state.overrides, state.onOverrides)} aria-label={`Include ${node.path}`} /><span className="flex items-center gap-1.5 min-w-0"><span aria-hidden="true">{nodeLang ? languageIcon(nodeLang) : null}</span><span className="tree-name" title={node.name}><span className="tree-name-text"><HighlightedName name={node.name} needle={state.needle} /></span>{nodeLang && <small className="tree-lang-badge">{LANG_LABELS[nodeLang] ?? nodeLang}</small>}</span>{state.needle && !node.name.toLowerCase().includes(state.needle) && <PathMatchHint path={node.path} needle={state.needle} />}</span>{node.excluded_reason && <small className="tree-excluded">Excluded: {excludedLabel(node.excluded_reason)}</small>}{state.failed.has(node.path) && <span className="tree-load-error">Could not load<button type="button" tabIndex={-1} className="text-button" onClick={() => state.retry(node)}>Retry</button></span>}</div>{childIndexes.length > 0 && <TreeLevel rows={rows} childrenByParent={childrenByParent} state={state} parentIndex={row.index} totalHeight={(row.subtreeEnd - row.index - 1) * TREE_ROW_HEIGHT_PX} />}</li>;
+    >
+      <div className="tree-row">
+        {node.type === 'directory' ?
+          <button type="button" tabIndex={-1} className="tree-toggle" aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`}
+            aria-expanded={open} onClick={() => state.toggle(node)}>
+            {state.loading.has(node.path) ? <span className="spinner" aria-hidden="true"/> : <ChevronRight size={16}/>}
+          </button> : <span aria-hidden="true" className="tree-guide"/>}
+        <input type="checkbox" tabIndex={-1} checked={included} ref={(input) => { if (input) input.indeterminate = partial; }} onChange={() => toggleNode(node, state.overrides, state.onOverrides)} aria-label={`Include ${node.path}`} />
+        <span className="flex items-center gap-1.5 min-w-0">
+          <span aria-hidden="true" className="tree-symbol">
+            {node.type === 'directory' ? (open ? <FolderOpen size={16}/> : <Folder size={16}/>) : nodeLang ? languageIcon(nodeLang) : <FileText size={15}/>}
+          </span>
+          <span className="tree-name" title={node.name}><span className="tree-name-text"><HighlightedName name={node.name} needle={state.needle} /></span>{nodeLang && <small className="tree-lang-badge">{LANG_LABELS[nodeLang] ?? nodeLang}</small>}</span>
+          {state.needle && !node.name.toLowerCase().includes(state.needle) && <PathMatchHint path={node.path} needle={state.needle} />}
+        </span>
+        {node.excluded_reason && <small className="tree-excluded">Excluded: {excludedLabel(node.excluded_reason)}</small>}
+        {state.failed.has(node.path) && <span className="tree-load-error">Could not load<button type="button" tabIndex={-1} className="text-button" onClick={() => state.retry(node)}>Retry</button></span>}
+      </div>
+      {childIndexes.length > 0 && <TreeLevel rows={rows} childrenByParent={childrenByParent} state={state} parentIndex={row.index} totalHeight={(row.subtreeEnd - row.index - 1) * TREE_ROW_HEIGHT_PX} />}</li>;
   })}</ul>;
 }
 
@@ -684,7 +698,7 @@ function BulkBar({ targets, selected, overrides, onOverrides, filtered }: { targ
     onOverrides(pruneOverrides([...kept, ...targets.map((relative_path) => ({ relative_path, mode: pathEffective(relative_path, overrides, true) ? 'exclude' : 'include' } as PathOverride))]));
   };
   return <div className="tree-bulkbar" role="toolbar" aria-label="Bulk selection">
-    <span className="tree-bulkbar-count tabular-nums" aria-live="polite">{selected} of {targets.length} shown included{filtered ? '' : ' — folders cover their whole subtree'}</span>
+    <span className="tree-bulkbar-count tabular-nums" title={filtered ? undefined : "Selecting a folder includes everything inside it."} aria-live="polite">{selected} of {targets.length} {filtered ? 'matches' : 'paths'} included</span>
     <span className="tree-bulkbar-actions">
       <button type="button" className="button secondary tree-bulkbar-btn" disabled={allSelected} onClick={() => apply('include')}>Select all</button>
       <button type="button" className="button secondary tree-bulkbar-btn" disabled={selected === 0} onClick={() => apply('exclude')}>Exclude all</button>
@@ -731,7 +745,7 @@ function ruleDraftError(rules: RuleDraft[], rule: RuleDraft): string | undefined
 
 function RuleEditor({ rules, setRules }: { rules: RuleDraft[]; setRules: (next: RuleDraft[]) => void }) {
   function edit(uid: number, patch: Partial<RuleDraft>) { setRules(rules.map((rule) => rule.uid === uid ? { ...rule, ...patch } : rule)); }
-  return <aside className="rule-editor"><header className="rule-editor-head"><div><h2>Include / exclude paths</h2></div></header><p className="muted rule-editor-desc">Path patterns apply to new files too. Include or exclude paths beyond the defaults.</p>{rules.length === 0 ? <div className="rule-empty-illustration"><FolderCog size={40} className="rule-empty-icon" aria-hidden /><p className="muted">No path patterns yet. Add one to include or exclude paths beyond the defaults.</p></div> : <div className="rule-list">{rules.map((rule) => <div className="rule" key={rule.uid}><div className="segmented" role="group" aria-label="Include or exclude"><button type="button" className={`segmented-btn${rule.rule_type === 'include' ? ' active' : ''}`} aria-pressed={rule.rule_type === 'include'} onClick={() => edit(rule.uid, { rule_type: 'include' })}>Include</button><button type="button" className={`segmented-btn${rule.rule_type === 'exclude' ? ' active' : ''}`} aria-pressed={rule.rule_type === 'exclude'} onClick={() => edit(rule.uid, { rule_type: 'exclude' })}>Exclude</button></div><input className="rule-pattern" value={rule.pattern} onChange={(event) => edit(rule.uid, { pattern: event.target.value })} placeholder="**/generated/**" aria-label="Path pattern" aria-invalid={Boolean(ruleDraftError(rules, rule))} aria-describedby={ruleDraftError(rules, rule) ? `rule-error-${rule.uid}` : undefined} />{ruleDraftError(rules, rule) && <p id={`rule-error-${rule.uid}`} className="rule-error" role="alert">{ruleDraftError(rules, rule)}</p>}<button type="button" className="icon-button rule-remove" onClick={() => setRules(rules.filter((item) => item.uid !== rule.uid))} aria-label="Remove path pattern"><X size={14} /></button></div>)}</div>}<button type="button" className="rule-add" onClick={() => setRules([...rules, { uid: nextRuleUid(), rule_type: 'exclude', pattern: '' }])}><Plus size={14} aria-hidden /> Add path pattern</button><p className="rule-help">Use glob patterns like <code>**/generated/**</code> or <code>src/legacy/**</code>. A pattern without a slash matches a file or folder name at any depth; a leading <code>/</code> anchors it at the workspace root. Include wins over exclude for the matched path.</p></aside>;
+  return <aside className="rule-editor" aria-label="Path rules">{rules.length === 0 ? <div className="rule-empty-illustration"><p className="muted">Include or exclude files by pattern, including files added later.</p></div> : <div className="rule-list">{rules.map((rule) => <div className="rule" key={rule.uid}><div className="segmented" role="group" aria-label="Include or exclude"><button type="button" className={`segmented-btn${rule.rule_type === 'include' ? ' active' : ''}`} aria-pressed={rule.rule_type === 'include'} onClick={() => edit(rule.uid, { rule_type: 'include' })}>Include</button><button type="button" className={`segmented-btn${rule.rule_type === 'exclude' ? ' active' : ''}`} aria-pressed={rule.rule_type === 'exclude'} onClick={() => edit(rule.uid, { rule_type: 'exclude' })}>Exclude</button></div><input className="rule-pattern" value={rule.pattern} onChange={(event) => edit(rule.uid, { pattern: event.target.value })} placeholder="**/generated/**" aria-label="Path pattern" aria-invalid={Boolean(ruleDraftError(rules, rule))} aria-describedby={ruleDraftError(rules, rule) ? `rule-error-${rule.uid}` : undefined} />{ruleDraftError(rules, rule) && <p id={`rule-error-${rule.uid}`} className="rule-error" role="alert">{ruleDraftError(rules, rule)}</p>}<button type="button" className="icon-button rule-remove" onClick={() => setRules(rules.filter((item) => item.uid !== rule.uid))} aria-label="Remove path pattern"><X size={14} /></button></div>)}</div>}<button type="button" className="rule-add" onClick={() => setRules([...rules, { uid: nextRuleUid(), rule_type: 'exclude', pattern: '' }])}><Plus size={14} aria-hidden /> Add path pattern</button><details className="rule-guide"><summary>How path patterns work</summary><p className="rule-help">Use glob patterns like <code>**/generated/**</code> or <code>src/legacy/**</code>. A pattern without a slash matches a file or folder name at any depth; a leading <code>/</code> anchors it at the workspace root. Include wins over exclude for the matched path.</p></details></aside>;
 }
 
 /** One stacked bar of the loaded files by language: the tree's composition at a

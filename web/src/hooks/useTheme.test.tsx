@@ -42,13 +42,13 @@ async function renderProbe() {
   return host;
 }
 
-const homeRoute: Route = { page: 'home' };
+const startRoute: Route = { page: 'start' };
 
 async function renderShell(theme: 'light' | 'dark', onToggleTheme = vi.fn()) {
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => { root.render(<AppShell route={homeRoute} onNavigate={() => {}} onAdd={() => {}} onClose={() => {}} theme={theme} onToggleTheme={onToggleTheme} />); });
+  await act(async () => { root.render(<AppShell route={startRoute} onNavigate={() => {}} onAdd={() => {}} onClose={() => {}} theme={theme} onToggleTheme={onToggleTheme} />); });
   return { host, onToggleTheme };
 }
 
@@ -134,8 +134,8 @@ describe('theme toggle in the rail', () => {
   it('is not a nav destination — it sits in the utility cluster, not the link list', async () => {
     const { host } = await renderShell('light');
     // A rail is scanned top-to-bottom as a list of places. The toggle is a
-    // preference, so it must not render as one of the .rail-link rows.
-    expect(host.querySelectorAll('.rail-group .theme-toggle')).toHaveLength(0);
-    expect(host.querySelector('.rail-util .theme-toggle')).not.toBeNull();
+    // preference, so it must not render as one of the navigation links.
+    expect(host.querySelectorAll('.studio-apps .theme-toggle')).toHaveLength(0);
+    expect(host.querySelector('.studio-utilities .theme-toggle')).not.toBeNull();
   });
 });

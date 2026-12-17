@@ -1,0 +1,285 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Workbench } from './Workbench';
+import { Review } from './Review';
+import { api } from '../api';
+import type { Finding, Scan } from '../types';
+
+const project = { name: 'Shop checkout', id: 'shop', root_path: 'sample' };
+const scan: Scan = {
+  workspace_id: project.id,
+  id: 'scan1',
+  state: 'completed',
+  profile: 'local',
+  total_findings: 0,
+};
+const issue: Finding = {
+  id: 'issue',
+  analyzer_id: 'secrets',
+  relative_path: 'config.py',
+  severity: 'high',
+  category: 'security',
+  title: 'hardcoded credential',
+  message: 'private example',
+  start_line: 4,
+};
+let root: Root, host: HTMLElement;
+beforeEach(() => {
+  sessionStorage.clear();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  history.replaceState({}, '', '/');
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  vi.spyOn(api, 'workspaces').mockResolvedValue([project]);
+  vi.spyOn(api, 'scansPage').mockResolvedValue({
+    items: [scan],
+    page: 1,
+    page_size: 1,
+    total: 1,
+    has_next: false,
+  });
+  vi.spyOn(api, 'scan').mockResolvedValue(scan);
+  vi.spyOn(api, 'reportSummary').mockResolvedValue({ scan });
+  vi.spyOn(api, 'findings').mockResolvedValue({ total: 0, items: [], has_more: false, offset: 0, limit: 50 });
+  vi.spyOn(api, 'findingPreview').mockResolvedValue({
+    path: 'config.py',
+    lines: [{ number: 4, text: 'private example' }],
+  });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+async function review(s: Scan = scan) {
+  await act(async () => root.render(<Review scan={s} open={() => {}} missing={false} />));
+}
+it('shows the project once and qualifies a local check', async () => {
+  await act(async () => root.render(<Workbench />));
+  expect(host.textContent?.match(/Shop checkout/g)).toHaveLength(1);
+  expect(host.querySelector('main h1')?.textContent).toBe('Projects');
+  expect(api.scansPage).not.toHaveBeenCalled();
+  await click('.project-name');
+  expect(host.querySelector('main h1')?.textContent).toBe('No local issues found');
+  expect(host.querySelectorAll('aside')).toHaveLength(0);
+});
+it('does not show a clean verdict for an inconsistent report', async () => {
+  vi.mocked(api.reportSummary).mockResolvedValue({ scan, status_counts: { new: 1, persistent: 0 } });
+  await review();
+  expect(host.textContent).toContain('Result counts disagree');
+  expect(host.textContent).not.toContain('No local issues');
+});
+it('groups repeated findings and never loads a secret line', async () => {
+  const items = Array.from({ length: 24 }, (_, i) => ({
+    ...issue,
+    id: String(i),
+    relative_path: 'sample' + i + '.ts',
+  }));
+  vi.mocked(api.findings).mockResolvedValue({ items, total: 24, limit: 50, offset: 0, has_more: false });
+  await review({ ...scan, total_findings: 24 });
+  expect(host.querySelectorAll('.group-label')).toHaveLength(1);
+  expect(host.querySelectorAll('.item')).toHaveLength(24);
+  expect(host.textContent).not.toContain('private example');
+  expect(api.findingPreview).not.toHaveBeenCalled();
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('.item')[12].click());
+  expect(host.querySelector('.byline')?.textContent).toContain('sample12.ts');
+});
+it('separates missing suggestions from copyable edits', async () => {
+  vi.mocked(api.findings).mockResolvedValue({
+    items: [
+      {
+        ...issue,
+        analyzer_id: 'format',
+        title: 'Unused import',
+        category: 'style',
+        message: 'Remove unused import',
+      },
+    ],
+    total: 1,
+    limit: 50,
+    offset: 0,
+    has_more: false,
+  });
+  await review({ ...scan, total_findings: 1 });
+  await click('.item');
+  expect(host.textContent).toContain('Copy issue');
+  expect(host.textContent).not.toContain('Copy suggestion');
+});
+it('keeps the failure summary in one place', async () => {
+  await review({ ...scan, state: 'failed', error_summary: 'Folder unavailable' });
+  expect(host.textContent?.match(/Folder unavailable/g)).toHaveLength(1);
+  expect(api.findings).not.toHaveBeenCalled();
+});
+it('distinguishes incomplete coverage from a clean scan', async () => {
+  await review({ ...scan, state: 'completed_with_warnings' });
+  expect(host.textContent).toContain('Some checks didn’t finish');
+  expect(host.querySelector('.art')).toBeNull();
+});
+it('offers one way to start on an empty installation', async () => {
+  vi.mocked(api.workspaces).mockResolvedValue([]);
+  await act(async () => root.render(<Workbench />));
+  expect(host.querySelector('main button')?.textContent).toBe('Open folder');
+  expect(api.scansPage).not.toHaveBeenCalled();
+});
+
+async function queue() {
+  const items = [issue, { ...issue, id: 'second', relative_path: 'other.ts' }];
+  vi.mocked(api.findings).mockResolvedValue({ items, total: 2, limit: 50, offset: 0, has_more: false });
+  await review({ ...scan, total_findings: 2 });
+}
+async function press(key: string, target: EventTarget = document) {
+  await act(async () => {
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', { key, code: 'Key' + key.toUpperCase(), bubbles: true, cancelable: true }),
+    );
+  });
+}
+async function click(selector: string) {
+  await act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+}
+it('moves through findings, supports undo and keeps decisions separate from source', async () => {
+  await queue();
+  await press('j');
+  expect(host.querySelector('.byline')?.textContent).toContain('other.ts');
+  await press('k');
+  await press('r');
+  expect(host.querySelector('.row-state.fix')).toBeTruthy();
+  expect(host.querySelector('.byline')?.textContent).toContain('other.ts');
+  expect(sessionStorage.getItem('blunt.review.scan1')).not.toContain('config.py');
+  await click('.undo button');
+  expect(host.querySelector('.row-state.fix')).toBeNull();
+  expect(host.querySelector('.byline')?.textContent).toContain('config.py');
+  await press('n');
+  await press('s');
+  expect(host.querySelector('.done')?.textContent).toContain('1 skipped');
+  expect(host.querySelector('.done')?.textContent).toContain('1 cleared');
+  expect(api.findingPreview).not.toHaveBeenCalled();
+});
+it('hides the matching line on blur and on navigation', async () => {
+  await queue();
+  await click('.item');
+  await click('.protected-line button');
+  expect(host.textContent).toContain('private example');
+  await act(async () => {
+    window.dispatchEvent(new Event('blur'));
+  });
+  expect(host.textContent).not.toContain('private example');
+  await click('.protected-line button');
+  await press('j');
+  expect(host.textContent).not.toContain('private example');
+  expect(api.findingPreview).toHaveBeenCalledTimes(2);
+});
+it('does not review items while typing or while another panel is open', async () => {
+  await queue();
+  const input = document.createElement('input');
+  host.appendChild(input);
+  await press('r', input);
+  expect(host.querySelector('.row-state.fix')).toBeNull();
+  await act(async () =>
+    root.render(<Review scan={{ ...scan, total_findings: 2 }} open={() => {}} missing={false} blocked />),
+  );
+  await press('n');
+  await press('s');
+  await press('j');
+  expect(host.querySelector('.byline')).toBeNull();
+  expect(host.querySelectorAll('.row-state.clear,.row-state.skip')).toHaveLength(0);
+});
+it('starts a new report without the previous decisions', async () => {
+  await queue();
+  await click('.item');
+  await press('r');
+  await review({ ...scan, id: 'replacement', total_findings: 2 });
+  await click('.item');
+  expect(host.querySelector('.row-state.fix')).toBeNull();
+  expect(host.querySelector('.byline')?.textContent).toContain('config.py');
+});
+
+it('clears a revealed line when returning to the list', async () => {
+  await queue();
+  await click('.item');
+  await click('.protected-line button');
+  expect(host.textContent).toContain('private example');
+  await click('.prev');
+  expect(host.textContent).not.toContain('private example');
+});
+
+it('keeps filenames distinct under a shared long path', async () => {
+  const path = 'checkout/legacy-payment-adapters/versions/';
+  const items = ['first.ts', 'second.ts'].map((id) => ({ ...issue, id, relative_path: path + id }));
+  vi.mocked(api.findings).mockResolvedValue({ items, total: 2, limit: 50, offset: 0, has_more: false });
+  await review({ ...scan, total_findings: 2 });
+  const files = Array.from(host.querySelectorAll('.filename'));
+  expect(files.map((file) => file.textContent)).toEqual(['first.ts', 'second.ts']);
+  expect(files[1].getAttribute('title')).toEqual(path + 'second.ts:4');
+  await click('.item');
+  expect(host.querySelector('.file-path')?.textContent).toBe('first.ts:4');
+});
+
+it('offers one next step per project without fetching report data', async () => {
+  vi.mocked(api.workspaces).mockResolvedValue([
+    { ...project, latest_scan: scan },
+    { ...project, id: 'a', name: 'Catalog', latest_scan: { ...scan, total_findings: 14 } },
+    { ...project, id: 'b', name: 'Search', latest_scan: { ...scan, state: 'completed_with_warnings' } },
+    { ...project, id: 'c', name: 'Archive', root_missing: true },
+    { ...project, id: 'd', name: 'New folder' },
+  ]);
+  await act(async () => root.render(<Workbench />));
+  const rows = Array.from(host.querySelectorAll('.project-row'));
+  expect(rows).toHaveLength(5);
+  expect(rows.map((row) => row.querySelector('.next-action')?.textContent)).toEqual([
+    'Recheck',
+    'Review',
+    'Review',
+    'Manage',
+    'Check',
+  ]);
+  expect(rows[2].textContent).toContain('Partial results');
+  expect(api.findings).not.toHaveBeenCalled();
+  expect(api.scansPage).not.toHaveBeenCalled();
+});
+it('keeps review open across both page boundaries', async () => {
+  const items = Array.from({ length: 51 }, (_, i) => ({
+    ...issue,
+    id: String(i),
+    relative_path: 'file-' + i + '.ts',
+  }));
+  vi.mocked(api.findings).mockImplementation(async (_id, params) => {
+    const offset = params?.page === '2' ? 50 : 0;
+    return { items: items.slice(offset, offset + 50), limit: 50, offset, total: 51, has_more: offset === 0 };
+  });
+  await review({ ...scan, total_findings: 51 });
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('.item')[49].click());
+  await press('j');
+  expect(host.querySelector('.file-path')?.textContent).toBe('file-50.ts:4');
+  await press('k');
+  expect(host.querySelector('.file-path')?.textContent).toBe('file-49.ts:4');
+});
+it('never starts a quick recheck when the plan includes outbound requests', async () => {
+  vi.mocked(api.workspaces).mockResolvedValue([{ ...project, latest_scan: scan }]);
+  vi.spyOn(api, 'scanPlan').mockResolvedValue({
+    selected_files: 2,
+    analyzers: [{ planned: true, network: 'outbound', ready: true }],
+  } as Awaited<ReturnType<typeof api.scanPlan>>);
+  const start = vi.spyOn(api, 'startScan');
+  await act(async () => root.render(<Workbench />));
+  await click('.next-action');
+  expect(start).not.toHaveBeenCalled();
+  expect(host.querySelector('dialog')?.textContent).toContain('Network access');
+});
+
+it('keeps appearance fixed and all five check types available', async () => {
+  vi.spyOn(api, 'settings').mockResolvedValue({ offline: true, open_browser: true } as Awaited<ReturnType<typeof api.settings>>);
+  vi.spyOn(api, 'scanPlan').mockResolvedValue({ selected_files: 1, analyzers: [] } as unknown as Awaited<ReturnType<typeof api.scanPlan>>);
+  await act(async () => root.render(<Workbench />));
+  await click('button[aria-label="Settings"]');
+  expect(host.querySelector('dialog')?.textContent).toContain('Open window at startup');
+  expect(host.querySelector('dialog')?.textContent).not.toMatch(/theme|appearance|light mode|dark mode/i);
+  await click('button[aria-label="Close"]');
+  await click('.next-action');
+  expect(Array.from(host.querySelectorAll('.profiles button'), b => b.textContent)).toEqual([
+    'Local','Quick','Standard','Deep','Security',
+  ]);
+});

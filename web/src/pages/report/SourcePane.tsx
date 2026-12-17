@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { ChevronUp, ChevronDown, X, FileCode2, Copy, Check, ArrowUpRight, MessageSquare } from 'lucide-react';
 import { api, type CloudAIPreview } from '../../api';
 import type { Finding } from '../../types';
 import { message } from '../../lib/notice';
@@ -15,23 +16,15 @@ function previewErrorText(error: unknown): string {
   const text = typeof error === 'string' ? error : message(error);
   if (text.startsWith('SOURCE_FILE_TOO_LARGE')) return 'This source file is larger than 1 MB, so Blunt Code will not load it into the preview. Open it in your editor instead.';
   if (text.startsWith('SOURCE_FILE_NOT_FOUND')) return 'The file moved or was deleted after this scan ran, so there is nothing to preview yet.';
-  if (text.startsWith('SOURCE_PATH_UNAVAILABLE')) return 'No source preview is available for this finding — it was reported at the project level.';
+  if (text.startsWith('SOURCE_PATH_UNAVAILABLE')) return 'This report doesn’t include a source location we can preview.';
   if (text.startsWith('SOURCE_NOT_A_FILE')) return 'Only source files can be previewed.';
   if (text.startsWith('FINDING_NOT_FOUND')) return 'This finding is no longer in the report, so there is nothing to preview.';
   if (text.startsWith('SOURCE_UNAVAILABLE')) return 'The pinned source for this scan is no longer available. Pull request content lives in the app-owned store and is removed when old scans are pruned. Rescan to view it.';
   return text;
 }
 
-/** vscode://file link for a finding, or undefined when the workspace root or
- *  file path is unknown. Windows roots keep their drive letter (C:/…). */
-export function editorUrl(root: string | undefined, finding: Finding): string | undefined {
-  if (!root || !finding.relative_path) return undefined;
-  const base = root.replace(/\\/g, '/').replace(/\/+$/, '');
-  const rel = finding.relative_path.replace(/\\/g, '/').replace(/^\/+/, '');
-  const path = `${base}/${rel}`.replace(/^\/*/, '/');
-  const line = finding.start_line ? `:${finding.start_line}` : '';
-  return `vscode://file${encodeURI(path)}${line}`;
-}
+import { editorUrl } from '../../lib/editorUrl';
+export { editorUrl } from '../../lib/editorUrl';
 
 /**
  * Finding detail for the analysis layout: what the problem is (title, rule,
@@ -228,76 +221,79 @@ export function SourcePane({
   <div className="source-pane-backdrop" aria-hidden="true" onClick={onClose} />
   <aside ref={paneRef} className="source-pane pane-fade" aria-label={`Source for ${title}`} tabIndex={-1}>
     <div className="source-pane-head">
-      <button type="button" className="icon-button" onClick={onPrev} disabled={!hasPrev} aria-label="Previous finding" title="Previous finding (↑ in the list)">↑</button>
-      <button type="button" className="icon-button" onClick={onNext} disabled={!hasNext} aria-label="Next finding" title="Next finding (↓ in the list)">↓</button>
-      <code title={findingLocation(finding)}>{findingLocation(finding)}</code>
+      <button type="button" className="icon-button" onClick={onPrev} disabled={!hasPrev} aria-label="Previous finding" title="Previous finding (↑ in the list)"><ChevronUp size={18}/></button>
+      <button type="button" className="icon-button" onClick={onNext} disabled={!hasNext} aria-label="Next finding" title="Next finding (↓ in the list)"><ChevronDown size={18}/></button>
+      <span className="source-position"><FileCode2 size={16}/><code title={findingLocation(finding)}>{findingLocation(finding)}</code></span>
       <span className={`severity ${finding.severity}`}>{SEVERITY_LABELS[finding.severity] ?? finding.severity}</span>
-      <button type="button" className="icon-button" onClick={onClose} aria-label="Close source pane" title="Close (Esc)">×</button>
+      <button type="button" className="icon-button" onClick={onClose} aria-label="Close source pane" title="Close (Esc)"><X size={17}/></button>
     </div>
     <div className="source-pane-scroll">
       <div className="source-pane-context">
-        <div className="context-row"><strong>{title}</strong>{finding.rule_id && finding.rule_id !== title && <code>{finding.rule_id}</code>}<span className="badge">{analyzerName(finding.analyzer_id)}</span>{finding.status && <span className={`status-text${suppressed ? ' suppressed' : ''}`}>{finding.status}</span>}</div>
+        <h2 className="source-title">{title}</h2>
+        <div className="context-row">{finding.rule_id && finding.rule_id !== title && <code>{finding.rule_id}</code>}<span className="badge">{analyzerName(finding.analyzer_id)}</span>{finding.status && <span className={`status-text${suppressed ? ' suppressed' : ''}`}>{finding.status}</span>}</div>
         <p className="pane-message">{finding.message}</p>
-        <p className="remediation">{finding.remediation || 'No remediation provided for this rule.'}</p>
+        {finding.remediation && <p className="remediation">{finding.remediation}</p>}
         {fixSuggestion && <div className="fix-suggestion">
           <span className="fix-suggestion-label">Suggested replacement — review it before editing; nothing is applied for you.</span>
           <pre><code>{fixSuggestion}</code></pre>
         </div>}
-        <div className="local-ai-panel" aria-live="polite">
-          <div>
-            <strong>Local AI remediation</strong>
-            <p>Explicit request only. Sends the rule, title, and redacted context of up to 20 lines before and after the finding to your configured loopback model; the response is never applied or executed.</p>
+        {pinnedDiffScan && <>
+          <div className="local-ai-panel" aria-live="polite">
+            <div>
+              <strong>Local AI remediation</strong>
+              <p>Explicit request only. Sends the rule, title, and redacted context of up to 20 lines before and after the finding to your configured loopback model; the response is never applied or executed.</p>
+            </div>
+            {localAIConfigured ? (
+              <button type="button" className="button secondary" disabled={aiBusy} onClick={() => void requestLocalAI()}>{aiBusy ? 'Asking local model…' : 'Get local AI remediation'}</button>
+            ) : (
+              <span className="muted" role="note">{settings.loading ? 'Loading local AI settings…' : 'Local AI is off in Settings.'}</span>
+            )}
+            {aiError && <p className="local-ai-error" role="alert">{aiError}</p>}
+            {aiResult && <div className="local-ai-result">
+              <div className="local-ai-result-head">
+                <span>Read-only suggestion — review before editing.</span>
+                <button type="button" className="text-button" onClick={() => void copyLocalAI()}>{aiCopied ? 'Copied' : 'Copy suggestion'}</button>
+              </div>
+              <pre><code>{aiResult.text}</code></pre>
+            </div>}
           </div>
-          {localAIConfigured ? (
-            <button type="button" className="button secondary" disabled={aiBusy} onClick={() => void requestLocalAI()}>{aiBusy ? 'Asking local model…' : 'Get local AI remediation'}</button>
-          ) : (
-            <span className="muted" role="note">{!pinnedDiffScan ? 'Local AI needs a pinned diff scan.' : settings.loading ? 'Loading local AI settings…' : 'Local AI is off in Settings.'}</span>
-          )}
-          {aiError && <p className="local-ai-error" role="alert">{aiError}</p>}
-          {aiResult && <div className="local-ai-result">
-            <div className="local-ai-result-head">
-              <span>Read-only suggestion — review before editing.</span>
-              <button type="button" className="text-button" onClick={() => void copyLocalAI()}>{aiCopied ? 'Copied' : 'Copy suggestion'}</button>
+          <div className="local-ai-panel cloud-ai-panel" aria-live="polite">
+            <div>
+              <strong>Cloud AI remediation</strong>
+              <p>Explicit two-step request only. First inspect the exact redacted payload and SHA256; nothing reaches the provider until you confirm that preview. The response is never applied or executed.</p>
             </div>
-            <pre><code>{aiResult.text}</code></pre>
-          </div>}
-        </div>
-        <div className="local-ai-panel cloud-ai-panel" aria-live="polite">
-          <div>
-            <strong>Cloud AI remediation</strong>
-            <p>Explicit two-step request only. First inspect the exact redacted payload and SHA256; nothing reaches the provider until you confirm that preview. The response is never applied or executed.</p>
+            {cloudAIConfigured ? (
+              <button type="button" className="button secondary" disabled={cloudBusy} onClick={() => void requestCloudPreview()}>{cloudBusy && !cloudPreview ? 'Preparing payload…' : cloudPreview ? 'Refresh payload preview' : 'Review cloud AI payload'}</button>
+            ) : (
+              <span className="muted" role="note">{settings.loading ? 'Loading cloud AI settings…' : 'Cloud AI is off or missing a key in Settings.'}</span>
+            )}
+            {cloudError && <p className="local-ai-error" role="alert">{cloudError}</p>}
+            {cloudPreview && <div className="cloud-ai-preview">
+              <strong>Exact redacted provider payload (authorization headers excluded)</strong>
+              <div className="cloud-ai-destination">
+                <span className="cloud-ai-detail">Provider: <code>{cloudPreview.provider}</code></span>
+                <span className="cloud-ai-detail">Destination: <code>{cloudPreview.endpoint}</code></span>
+                <span className="cloud-ai-detail">Model: <code>{cloudPreview.model}</code></span>
+                <span className="cloud-ai-detail">Scan profile: <code>{cloudPreview.scan_profile}</code></span>
+              </div>
+              <pre><code>{cloudPreview.payload}</code></pre>
+              <span className="cloud-ai-hash">Payload SHA256: <code>{cloudPreview.payload_sha256}</code></span>
+              <span className="cloud-ai-hash">Confirmation SHA256: <code>{cloudPreview.confirmation_sha256}</code></span>
+              <div className="cloud-ai-confirm">
+                <input id={cloudConfirmID} type="checkbox" checked={cloudConfirmed} onChange={(event) => setCloudConfirmed(event.target.checked)} disabled={cloudBusy} />
+                <label htmlFor={cloudConfirmID}>I reviewed this exact payload and both SHA256 values for this finding and destination.</label>
+              </div>
+              <button type="button" className="button secondary" disabled={!cloudConfirmed || cloudBusy} onClick={() => void sendCloudAI()}>{cloudBusy ? 'Sending confirmed payload…' : 'Send confirmed payload'}</button>
+            </div>}
+            {cloudResult && <div className="local-ai-result">
+              <div className="local-ai-result-head">
+                <span>Read-only cloud suggestion — review before editing.</span>
+                <button type="button" className="text-button" onClick={() => void copyCloudAI()}>{cloudCopied ? 'Copied' : 'Copy suggestion'}</button>
+              </div>
+              <pre><code>{cloudResult.text}</code></pre>
+            </div>}
           </div>
-          {cloudAIConfigured ? (
-            <button type="button" className="button secondary" disabled={cloudBusy} onClick={() => void requestCloudPreview()}>{cloudBusy && !cloudPreview ? 'Preparing payload…' : cloudPreview ? 'Refresh payload preview' : 'Review cloud AI payload'}</button>
-          ) : (
-            <span className="muted" role="note">{!pinnedDiffScan ? 'Cloud AI needs a pinned diff scan.' : settings.loading ? 'Loading cloud AI settings…' : 'Cloud AI is off or missing a key in Settings.'}</span>
-          )}
-          {cloudError && <p className="local-ai-error" role="alert">{cloudError}</p>}
-          {cloudPreview && <div className="cloud-ai-preview">
-            <strong>Exact redacted provider payload (authorization headers excluded)</strong>
-            <div className="cloud-ai-destination">
-              <span className="cloud-ai-detail">Provider: <code>{cloudPreview.provider}</code></span>
-              <span className="cloud-ai-detail">Destination: <code>{cloudPreview.endpoint}</code></span>
-              <span className="cloud-ai-detail">Model: <code>{cloudPreview.model}</code></span>
-              <span className="cloud-ai-detail">Scan profile: <code>{cloudPreview.scan_profile}</code></span>
-            </div>
-            <pre><code>{cloudPreview.payload}</code></pre>
-            <span className="cloud-ai-hash">Payload SHA256: <code>{cloudPreview.payload_sha256}</code></span>
-            <span className="cloud-ai-hash">Confirmation SHA256: <code>{cloudPreview.confirmation_sha256}</code></span>
-            <div className="cloud-ai-confirm">
-              <input id={cloudConfirmID} type="checkbox" checked={cloudConfirmed} onChange={(event) => setCloudConfirmed(event.target.checked)} disabled={cloudBusy} />
-              <label htmlFor={cloudConfirmID}>I reviewed this exact payload and both SHA256 values for this finding and destination.</label>
-            </div>
-            <button type="button" className="button secondary" disabled={!cloudConfirmed || cloudBusy} onClick={() => void sendCloudAI()}>{cloudBusy ? 'Sending confirmed payload…' : 'Send confirmed payload'}</button>
-          </div>}
-          {cloudResult && <div className="local-ai-result">
-            <div className="local-ai-result-head">
-              <span>Read-only cloud suggestion — review before editing.</span>
-              <button type="button" className="text-button" onClick={() => void copyCloudAI()}>{cloudCopied ? 'Copied' : 'Copy suggestion'}</button>
-            </div>
-            <pre><code>{cloudResult.text}</code></pre>
-          </div>}
-        </div>
+        </>}
         {docsUrl && <a href={docsUrl} target="_blank" rel="noreferrer" title="Opens the rule's documentation">Rule docs</a>}
       </div>
       <div className="source-pane-body">
@@ -308,12 +304,12 @@ export function SourcePane({
       </div>
     </div>
     <div className="source-pane-foot">
-      {openUrl && <a className="button secondary open-in-editor" href={openUrl} title="Opens this line in VS Code" onClick={() => setEditorLaunchRequested(true)}>Open in editor</a>}
-      <button type="button" className={`button secondary copy-location${copied ? ' copied' : ''}`} onClick={() => void copyLocation()}>{copied ? 'Copied' : 'Copy location'}</button>
+      {openUrl && <a className="button secondary open-in-editor" href={openUrl} title="Opens this line in VS Code" onClick={() => setEditorLaunchRequested(true)}>Open in editor<ArrowUpRight size={15}/></a>}
+      <button type="button" className={`button secondary copy-location${copied ? ' copied' : ''}`} onClick={() => void copyLocation()}>{copied ? <Check size={15}/> : <Copy size={15}/>}{copied ? 'Copied' : 'Copy location'}</button>
       {canSuppress && (suppressed
         ? <button type="button" className="text-button restore-finding" onClick={() => onRestore(finding)}>Restore</button>
         : <button type="button" className="text-button suppress-finding" onClick={() => onSuppress(finding)}>Suppress…</button>)}
-      <button type="button" className="text-button" aria-expanded={commentsOpen} onClick={() => setCommentsOpen((open) => !open)}>{commentsOpen ? 'Hide notes' : 'Notes'}</button>
+      <button type="button" className="text-button" aria-expanded={commentsOpen} onClick={() => setCommentsOpen((open) => !open)}><MessageSquare size={15}/>{commentsOpen ? 'Hide notes' : 'Notes'}</button>
       {editorLaunchRequested && openUrl && <span className="source-action-status" role="status">VS Code launch requested. If nothing opens, use Copy location.</span>}
       {copyFailed && <span className="source-action-status" role="alert">Copy failed. Select the location text above and copy it manually.</span>}
     </div>

@@ -53,7 +53,7 @@ function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 async function openCommandBuilder(host: HTMLElement) {
-  const builderTab = [...host.querySelectorAll('button.tab')].find((button) => button.textContent?.includes('Command Builder')) as HTMLButtonElement;
+  const builderTab = [...host.querySelectorAll('button.tab')].find((button) => button.textContent?.includes('Builder')) as HTMLButtonElement;
   expect(builderTab).toBeInstanceOf(HTMLButtonElement);
   await act(async () => { builderTab.click(); });
 }
@@ -67,13 +67,44 @@ afterEach(() => {
 });
 
 describe('CLIPage', () => {
-  it('renders header, hero card, and initial reference manual', async () => {
+  it('keeps tab focus, selection and the visible panel together', async () => {
     const host = await renderPage();
-    expect(host.textContent).toContain('Command-Line Interface (CLI)');
-    expect(host.textContent).toContain('Reference Manual');
-    expect(host.textContent).toContain('CI/CD & Automation');
-    expect(host.textContent).toContain('Command Builder');
+    const tabs = host.querySelectorAll<HTMLElement>('[role="tab"]');
+    expect(tabs).toHaveLength(4);
+    tabs[0].focus();
+    for (const [key, index] of [['ArrowLeft', 3], ['ArrowRight', 0], ['End', 3], ['Home', 0]] as const) {
+      act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+      expect(document.activeElement).toBe(tabs[index]);
+      expect(tabs[index].getAttribute('aria-selected')).toBe('true');
+      expect(host.querySelector('[role="tabpanel"]')?.id).toBe(tabs[index].getAttribute('aria-controls'));
+    }
+  });
+
+  it('opens on a single copyable synopsis with the guide in its own tab', async () => {
+    const host = await renderPage();
+    expect(host.querySelector('h1')?.textContent).toBe('bluntcode scan');
+    expect(host.querySelectorAll('[title="Copy synopsis"]')).toHaveLength(1);
+    expect(host.querySelector('.cli-start')).toBeNull();
+    expect(host.textContent).toContain('Reference');
+    expect(host.textContent).toContain('CI/CD');
+    expect(host.textContent).toContain('Builder');
     expect(host.textContent).toContain('bluntcode scan');
+  });
+
+  it('shares selection between the compact picker and desktop index and restores it after clearing', async () => {
+    const host = await renderPage();
+    const picker = host.querySelector<HTMLSelectElement>('.cli-picker')!;
+    await act(async () => {
+      picker.value = 'report';
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(host.querySelector('.cli-nav-item[aria-current]')?.textContent).toBe('report');
+    const input = host.querySelector<HTMLInputElement>('.cli-search-input')!;
+    await act(async () => setInputValue(input, 'no-matching-command'));
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('No matches');
+    expect(commandDetail(host)).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('.cli-search-clear')!.click());
+    expect(commandDetail(host)?.id).toBe('report');
   });
 
   it('filters commands by search input', async () => {
@@ -90,16 +121,16 @@ describe('CLIPage', () => {
 
     const navItems = [...host.querySelectorAll<HTMLButtonElement>('.cli-nav-item')];
     expect(navItems.map((button) => button.textContent)).toEqual(['scan', 'workspace', 'pentest']);
-    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode scan'); // the current pick survives while it still matches
+    expect(host.querySelector('.cli-cmd-title')?.textContent).toBe('bluntcode scan'); // the current pick survives while it still matches
 
     await act(async () => { commandNavItem(host, 'pentest')!.click(); });
-    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode pentest');
+    expect(host.querySelector('.cli-cmd-title')?.textContent).toBe('bluntcode pentest');
   });
 
   it('switches to CI/CD tab and shows GitHub Actions workflow', async () => {
     const host = await renderPage();
     const tabs = Array.from(host.querySelectorAll('button.tab')) as HTMLButtonElement[];
-    const ciTab = tabs.find((b) => b.textContent?.includes('CI/CD & Automation'));
+    const ciTab = tabs.find((b) => b.textContent?.includes('CI/CD'));
     expect(ciTab).toBeInstanceOf(HTMLElement);
 
     await act(async () => {
@@ -114,7 +145,7 @@ describe('CLIPage', () => {
   it('renders the GitHub Actions recipe with PowerShell paths and line continuations intact', async () => {
     const host = await renderPage();
     const tabs = Array.from(host.querySelectorAll('button.tab')) as HTMLButtonElement[];
-    const ciTab = tabs.find((b) => b.textContent?.includes('CI/CD & Automation'));
+    const ciTab = tabs.find((b) => b.textContent?.includes('CI/CD'));
 
     await act(async () => {
       ciTab!.click();
@@ -165,10 +196,10 @@ describe('CLIPage', () => {
     expect(host.textContent).not.toContain('(0-100)');
   });
 
-  it('associates Command Builder labels with their controls', async () => {
+  it('associates Builder labels with their controls', async () => {
     const host = await renderPage();
     const tabs = Array.from(host.querySelectorAll('button.tab')) as HTMLButtonElement[];
-    const builderTab = tabs.find((b) => b.textContent?.includes('Command Builder'));
+    const builderTab = tabs.find((b) => b.textContent?.includes('Builder'));
 
     await act(async () => {
       builderTab!.click();
@@ -184,18 +215,18 @@ describe('CLIPage', () => {
     }
   });
 
-  it('switches to Command Builder and generates custom command', async () => {
+  it('switches to Builder and generates custom command', async () => {
     const host = await renderPage();
     const tabs = Array.from(host.querySelectorAll('button.tab')) as HTMLButtonElement[];
-    const builderTab = tabs.find((b) => b.textContent?.includes('Command Builder'));
+    const builderTab = tabs.find((b) => b.textContent?.includes('Builder'));
     expect(builderTab).toBeInstanceOf(HTMLElement);
 
     await act(async () => {
       builderTab!.click();
     });
 
-    expect(host.textContent).toContain('Scan Command Generator');
-    expect(host.textContent).toContain('Generated Command:');
+    expect(host.querySelector('#cli-panel-builder')?.getAttribute('aria-labelledby')).toBe('cli-tab-builder');
+    expect(host.querySelector('[aria-label="Generated command"]')).not.toBeNull();
 
     const targetInput = host.querySelector('input[value="."]') as HTMLInputElement;
     expect(targetInput).not.toBeNull();
@@ -257,7 +288,7 @@ describe('CLIPage', () => {
     document.documentElement.setAttribute('data-theme', 'dark');
     const darkHost = await renderPage();
     expect(darkHost.querySelector('.cli-page')).not.toBeNull();
-    expect(darkHost.querySelector('.cli-hero')).not.toBeNull();
+    expect(darkHost.querySelector('.cli-detail')).not.toBeNull();
     expect(darkHost.querySelector('.cli-command-card')).not.toBeNull();
     expect(darkHost.querySelector('.cli-terminal-box')).not.toBeNull();
 
@@ -307,7 +338,7 @@ describe('CLIPage', () => {
 
     await act(async () => { commandNavItem(host, 'pentest')!.click(); });
     expect(commandDetail(host)?.id).toBe('pentest');
-    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode pentest');
+    expect(host.querySelector('.cli-cmd-title')?.textContent).toBe('bluntcode pentest');
   });
 
   it('clears search when clear button is clicked', async () => {
@@ -333,24 +364,24 @@ describe('CLIPage', () => {
 
     expect(input.value).toBe('');
     expect(commandNavItem(host, 'tools')).toBeInstanceOf(HTMLElement);
-    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode scan');
+    expect(host.querySelector('.cli-cmd-title')?.textContent).toBe('bluntcode scan');
 
     await act(async () => { commandNavItem(host, 'tools')!.click(); });
-    expect(commandDetail(host)?.querySelector('h3')?.textContent).toBe('bluntcode tools');
+    expect(host.querySelector('.cli-cmd-title')?.textContent).toBe('bluntcode tools');
   });
 
-  it('applies workflow presets in Command Builder', async () => {
+  it('applies workflow presets in Builder', async () => {
     const host = await renderPage();
     const tabs = Array.from(host.querySelectorAll('button.tab')) as HTMLButtonElement[];
-    const builderTab = tabs.find((b) => b.textContent?.includes('Command Builder'));
+    const builderTab = tabs.find((b) => b.textContent?.includes('Builder'));
 
     await act(async () => {
       builderTab!.click();
     });
 
-    expect(host.textContent).toContain('Workflow Presets:');
+    expect(host.querySelector('[aria-label="Presets"]')).not.toBeNull();
     const fastLintBtn = Array.from(host.querySelectorAll('.cli-preset-btn')).find((b) =>
-      b.textContent?.includes('Fast Local Lint'),
+      b.textContent?.includes('Quick lint'),
     ) as HTMLButtonElement | undefined;
     expect(fastLintBtn).toBeInstanceOf(HTMLElement);
 
@@ -364,6 +395,7 @@ describe('CLIPage', () => {
   it('copies command from start here section', async () => {
     const writeText = stubClipboard();
     const host = await renderPage();
+    await act(async () => { host.querySelector<HTMLButtonElement>('#cli-tab-guide')!.click(); });
     const miniCopyBtn = host.querySelector('.cli-mini-copy') as HTMLButtonElement | null;
     expect(miniCopyBtn).not.toBeNull();
 

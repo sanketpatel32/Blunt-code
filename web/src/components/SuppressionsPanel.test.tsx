@@ -59,11 +59,18 @@ async function type(host: HTMLElement, value: string) {
 
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
 
-beforeEach(() => { fetchMock.mockClear(); });
+beforeEach(() => {
+  fetchMock.mockClear();
+  // Vitest 5 cannot convert jsdom 31 blobs into Node object URLs. Exercise
+  // the browser URL lifecycle here and test the CSV bytes independently below.
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:' + crypto.randomUUID());
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+});
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
   document.body.replaceChildren();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 

@@ -79,8 +79,8 @@ describe('locale switching and fallback', () => {
     await act(async () => { probe!.setLocale('de'); });
     expect(probe!.locale).toBe('de');
     // German translation where one exists…
-    if (dictionaries.de['nav.home'] !== undefined) {
-      expect(probe!.t('nav.home')).toBe(dictionaries.de['nav.home']);
+    if (dictionaries.de['nav.tools'] !== undefined) {
+      expect(probe!.t('nav.tools')).toBe(dictionaries.de['nav.tools']);
     }
     // …English for keys German has not translated…
     expect(probe!.t(enOnlyKey!)).toBe(dictionaries.en[enOnlyKey!]);

@@ -51,11 +51,11 @@ function scanFixture(overrides: Partial<Scan> = {}): Scan {
   return { id: 'scan-1', workspace_id: 'ws-1', state: 'completed', started_at: '2026-08-12T00:00:00Z', finished_at: '2026-08-12T00:00:02Z', total_findings: 5, analyzer_runs: [{ analyzer_id: 'biome', status: 'succeeded' }], ...overrides };
 }
 
-async function renderScanPage(scan: Scan, fixed: unknown = { fixed: [], total_fixed: 0, comparison_available: false, previous_scan_id: null }) {
+async function renderScanPage(scan: Scan, fixed: unknown = { fixed: [], total_fixed: 0, comparison_available: false, previous_scan_id: null }, active?: number) {
   const fetchMock = vi.fn((input: string) => {
     if (input.endsWith(`/scans/${scan.id}`)) return Promise.resolve(json(scan));
     if (input.endsWith(`/scans/${scan.id}/fixed`)) return Promise.resolve(json(fixed));
-    if (input.endsWith(`/scans/${scan.id}/report`)) return Promise.resolve(json({ scan, comparison: {}, warnings: [], findings: [] }));
+    if (input.endsWith(`/scans/${scan.id}/report?view=summary`)) return Promise.resolve(json({ scan, comparison: {}, warnings: [], findings: [], status_counts: active == null ? undefined : { new: active, persistent: 0, suppressed: 0 } }));
     if (input.includes(`/scans/${scan.id}/findings`)) return Promise.resolve(json({ items: [], total: 0, limit: 25, offset: 0, has_more: false }));
     if (input.endsWith('/events')) return Promise.resolve(pendingStream());
     return Promise.resolve(json({}));
@@ -195,6 +195,11 @@ describe('ScanPage what-changed panel', () => {
     const { host } = await renderScanPage(scanFixture({ total_findings: 5, new_count: 2, critical_count: 1 }));
     expect(host.querySelector('.scan-hero-meta')?.textContent).toContain('1 of 1 analyzer ran');
     expect(host.querySelector('.scan-hero-meta')?.textContent).toContain('profile');
+    const toggle = host.querySelector<HTMLButtonElement>('[aria-controls="scan-breakdown"]')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('.verdict-stats')).toBeNull();
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const stats = [...host.querySelectorAll('.verdict-stats .verdict-stat')];
     expect(stats.map((stat) => stat.querySelector('dt')?.textContent)).toEqual(['Risk score', 'New', 'Fixed', 'Persistent', 'Analyzers ran']);
     expect(host.textContent).not.toContain('engine');
@@ -202,6 +207,7 @@ describe('ScanPage what-changed panel', () => {
 
   it('explains the verdict stats: tooltips, Persistent math, and the spaced score+range', async () => {
     const { host } = await renderScanPage(scanFixture({ total_findings: 5, new_count: 2, critical_count: 1 }));
+    await act(async () => host.querySelector<HTMLButtonElement>('.breakdown-toggle')!.click());
     const stats = new Map([...host.querySelectorAll('.verdict-stats .verdict-stat')].map((stat) => [stat.querySelector('dt')?.textContent, stat]));
     expect(stats.get('Risk score')?.querySelector('dd')?.textContent).toBe('10 band 5–19'); // score, then the labeled band — a bare range reads as part of the number
     expect(stats.get('Risk score')?.getAttribute('title')).toBe('Weighted: critical ×10, high ×5, medium ×2, low ×1 · A 0–4, B 5–19, C 20–49, D 50+');
@@ -221,9 +227,7 @@ describe('ScanPage what-changed panel', () => {
   });
 });
 
-/** The scan record arrives mid-scan, so the page connects once while it is
- *  still loading and reconnects when the state resolves — both connections
- *  are replayed the same history, which used to be appended twice. */
+
 async function renderLiveScanPage(scan: Scan) {
   const fetchMock = vi.fn((input: string) => {
     if (input.endsWith(`/scans/${scan.id}`)) return Promise.resolve(json(scan));
@@ -278,8 +282,6 @@ describe('ScanPage live results panel', () => {
     const notify = vi.fn<(notice: Notice) => void>();
     await act(async () => { root.render(<ScanPage key="scan-1" id="scan-1" go={vi.fn<(route: Route) => void>()} notify={notify} />); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    // The live connection is the latest one: the mount-time stream is torn
-    // down (and its events dropped) once the scan payload lands.
     await act(async () => { await replayHistory(DispatchingEventSource.instances.at(-1)!); });
     expect(digits(host.querySelector('.scan-metric-value')?.textContent)).toBe('10771'); // scan-1's replayed totals are live
     // App keys ScanPage by id, so the in-app jump between two running scans
@@ -295,12 +297,10 @@ describe('ScanPage live results panel', () => {
     expect(digits(host.querySelector('.scan-metric-value')?.textContent)).toBe('10771');
   });
 
-  it('counts replayed history once even though both connections are replayed it', async () => {
+  it('opens just one stream for a running scan', async () => {
     const { host } = await renderLiveScanPage(liveFixture());
-    const [first, second] = DispatchingEventSource.instances;
-    expect(second).toBeDefined();
-    await act(async () => { await replayHistory(first); });
-    await act(async () => { await replayHistory(second); });
+    expect(DispatchingEventSource.instances).toHaveLength(1);
+    await act(async () => { await replayHistory(DispatchingEventSource.instances[0]); });
     const metric = digits(host.querySelector('.scan-metric-value')?.textContent);
     expect(metric).toBe('10771');
     expect(metric).not.toBe('21542');
@@ -329,8 +329,13 @@ describe('ScanPage live results panel', () => {
 
   it('recovers live totals after a reconnect re-replays history', async () => {
     const { host } = await renderLiveScanPage(liveFixture());
-    const [first, second] = DispatchingEventSource.instances;
+    const [first] = DispatchingEventSource.instances;
     await act(async () => { await replayHistory(first); });
+    vi.useFakeTimers();
+    await act(async () => { first.drop(); await vi.advanceTimersByTimeAsync(1000); });
+    vi.useRealTimers();
+    expect(DispatchingEventSource.instances).toHaveLength(2);
+    const second = DispatchingEventSource.instances[1];
     await act(async () => { await replayHistory(second); });
     await act(async () => { second.dispatch('analyzer.completed', { type: 'analyzer.completed', data: { analyzer_id: 'semgrep', findings: 5, severities: { medium: 5 } } }); await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(digits(host.querySelector('.scan-metric-value')?.textContent)).toBe('10776');
@@ -339,6 +344,11 @@ describe('ScanPage live results panel', () => {
 });
 
 describe('ScanPage terminal and action states (IMP-14)', () => {
+  it('does not subscribe to live events when reopening a saved report', async () => {
+    const {fetchMock} = await renderScanPage(scanFixture());
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/events'))).toHaveLength(0);
+  });
+
   it('stops streaming and reloading when the scan is gone for good (404)', async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn((input: string) => {
@@ -353,17 +363,43 @@ describe('ScanPage terminal and action states (IMP-14)', () => {
     root = createRoot(host);
     await act(async () => { root.render(<ScanPage id="scan-gone" go={vi.fn<(route: Route) => void>()} notify={vi.fn<(notice: Notice) => void>()} />); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    // The stream opens while the payload is still loading, but once the 404
-    // resolves the error panel shows and no reconnect may ever be scheduled.
-    expect(DispatchingEventSource.instances).toHaveLength(1);
+    expect(DispatchingEventSource.instances).toHaveLength(0);
     expect(host.querySelector('.error-panel')).not.toBeNull();
     // A missing scan is final: a way back instead of a retry that cannot work.
     const buttons = [...host.querySelectorAll('.error-panel button')].map((button) => button.textContent);
-    expect(buttons).toEqual(['Back to overview', 'Workspaces']);
-    const source = DispatchingEventSource.instances[0]!;
-    await act(async () => { source.drop(); });
+    expect(buttons).toEqual(['Back to overview']);
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(DispatchingEventSource.instances).toHaveLength(1); // no reconnect loop
+    expect(DispatchingEventSource.instances).toHaveLength(0); // never open a stream for a missing scan
+  });
+
+  it.each(['failed','cancelled','interrupted','completed_with_warnings'])('never treats an empty %s result as clean or filtered', async state => {
+    const {host} = await renderScanPage(scanFixture({state, total_findings:0, analyzer_runs:[]}));
+    expect(host.querySelector('.scan-hero')?.getAttribute('data-tone')).not.toBe('success');
+    expect(host.querySelector('.scan-grade')?.textContent).not.toContain('✓');
+    expect(host.textContent).not.toContain('No findings match these filters');
+    expect(host.querySelector('.analysis-toolbar')).toBeNull();
+  });
+
+  it('withholds a clean verdict when the report contains active findings despite a saved zero', async () => {
+    const { host } = await renderScanPage(scanFixture({ total_findings: 0 }), undefined, 1);
+    expect(host.querySelector('h1')?.textContent).toBe('Review findings');
+    expect(host.querySelector('.scan-hero')?.getAttribute('data-tone')).toBe('warning');
+    expect(host.querySelector('.scan-grade')).toBeNull();
+    expect(host.querySelector('.chip-count')).toBeNull();
+  });
+
+  it('explains the scope of a clean local check once and keeps export', async () => {
+    const {host} = await renderScanPage(scanFixture({profile:'local', total_findings:0}));
+    expect(host.querySelector('h1')?.textContent).toBe('No local findings');
+    expect(host.textContent).not.toContain('No findings in local checks');
+    expect(host.textContent).toContain('Lint and dependency checks');
+    expect(host.textContent).toContain('Export report');
+  });
+
+  it('never retries a failed pull request as a whole-folder scan', async () => {
+    const {host} = await renderScanPage(scanFixture({state:'failed', kind:'diff', diff_source:'pr', total_findings:0}));
+    expect(host.textContent).not.toContain('Re-run');
+    expect(host.textContent).toContain('Pull requests');
   });
 
   it('shows why a failed scan failed — no-eligible-inputs scans never fail silently', async () => {

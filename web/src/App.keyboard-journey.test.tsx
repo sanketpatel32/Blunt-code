@@ -99,29 +99,16 @@ describe('keyboard journey through the core flow', () => {
     // The keyboard journey starts at a skip link, not by hunting with the mouse.
     expect(host.querySelector('a')).toBe(host.querySelector('a.skip-link'));
 
-    // 1) Keyboard-only navigation to the workspaces page (g w sequence).
-    await act(async () => { key(window, 'g'); key(window, 'w'); });
-    expect(window.location.pathname).toBe('/workspaces');
-    expect(host.textContent).toContain('Journey');
-
-    // 2) Open the workspace from its explicit details link; Scan and the row
-    //    overflow stay separate controls instead of nesting inside a row-link.
-    const wsOpen = host.querySelector<HTMLElement>('.table-dense tbody .ws-name-link');
-    expect(wsOpen).toBeInstanceOf(HTMLElement);
-    await act(async () => {
-      wsOpen!.focus();
-      expect(document.activeElement).toBe(wsOpen);
-      wsOpen!.click();
-    });
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // Startup resumes the latest project without opening an intermediate page.
     expect(window.location.pathname).toBe('/workspaces/ws-1');
 
+    const actions = host.querySelector<HTMLAnchorElement>('a[title="Project actions"]')!;
+    await act(async () => actions.click());
     // Advanced scans still require review before downloads.
-    const advanced = [...host.querySelectorAll('summary')].find((el) => el.textContent?.includes('Advanced scan'))!;
+    const advanced = [...host.querySelectorAll('button')].find((el) => el.textContent === 'Scan setup')!;
     await act(async () => {
       advanced.focus();
       advanced.click();
-      advanced.parentElement!.dispatchEvent(new Event('toggle'));
     });
     const runScan = [...host.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Run scan')!;
     expect(runScan).toBeInstanceOf(HTMLElement);
@@ -161,11 +148,11 @@ describe('keyboard journey through the core flow', () => {
     expect(document.activeElement).toBe(openFinding);
     expect(document.querySelector('[role="dialog"]')).toBeNull(); // nothing modal left open
 
-    // 7) Back out to the workspaces page via browser history; content returns, no trap.
-    window.history.replaceState({}, '', '/workspaces');
+    // 7) Back out to the project via browser history; content returns, no trap.
+    window.history.replaceState({}, '', '/workspaces/ws-1');
     await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(window.location.pathname).toBe('/workspaces');
+    expect(window.location.pathname).toBe('/workspaces/ws-1');
     expect(host.textContent).toContain('Journey');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
