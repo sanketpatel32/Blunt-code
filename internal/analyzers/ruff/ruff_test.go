@@ -34,7 +34,7 @@ func TestPlanAddsExtendedSelectOnlyForDeepProfile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("profile %q: %v", profile, err)
 		}
-		want := []string{"check", "--output-format", "json", "--no-fix", "--isolated", testpath.Native(`C:\ws\main.py`)}
+		want := []string{"check", "--output-format", "json", "--no-fix", "--isolated", "--ignore=PLC0414", testpath.Native(`C:\ws\main.py`)}
 		if !reflect.DeepEqual(plan.Commands[0].Args, want) {
 			t.Fatalf("profile %q args = %#v, want %#v (non-deep must stay identical to the default invocation)", profile, plan.Commands[0].Args, want)
 		}
@@ -46,7 +46,7 @@ func TestPlanAddsExtendedSelectOnlyForDeepProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"check", "--output-format", "json", "--no-fix", "--isolated", "--select=" + deepSelect, testpath.Native(`C:\ws\main.py`)}
+	want := []string{"check", "--output-format", "json", "--no-fix", "--isolated", "--ignore=PLC0414", "--select=" + deepSelect, testpath.Native(`C:\ws\main.py`)}
 	if !reflect.DeepEqual(plan.Commands[0].Args, want) {
 		t.Fatalf("deep args = %#v, want %#v", plan.Commands[0].Args, want)
 	}
@@ -69,7 +69,7 @@ func TestPlanFiltersToPythonFilesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"check", "--output-format", "json", "--no-fix", "--isolated", testpath.Native(`C:\ws\main.py`), testpath.Native(`C:\ws\typed.pyi`)}
+	want := []string{"check", "--output-format", "json", "--no-fix", "--isolated", "--ignore=PLC0414", testpath.Native(`C:\ws\main.py`), testpath.Native(`C:\ws\typed.pyi`)}
 	if !reflect.DeepEqual(plan.Commands[0].Args, want) {
 		t.Fatalf("args = %#v, want %#v (non-Python files must never reach ruff)", plan.Commands[0].Args, want)
 	}
@@ -154,5 +154,18 @@ func TestPlanBatchesLargeWorkspaceFileLists(t *testing.T) {
 	}
 	if total != len(files) {
 		t.Fatalf("batched %d files, want all %d", total, len(files))
+	}
+}
+
+func TestTrustedRuffPolicyKeepsProjectAliasRules(t *testing.T) {
+	req := analyzers.ScanRequest{WorkspaceRoot: testpath.Native("C:\\ws"), Files: []string{testpath.Native("C:\\ws\\main.py")}, TrustRepoConfig: true}
+	plan, err := New("ruff", "test").Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range plan.Commands[0].Args {
+		if arg == "--ignore=PLC0414" {
+			t.Fatal("project rule settings overridden")
+		}
 	}
 }

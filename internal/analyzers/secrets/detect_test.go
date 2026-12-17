@@ -146,6 +146,12 @@ func TestGenericAssignmentDetection(t *testing.T) {
 		{"access key env style", `ACCESS_KEY = "F8s2` + `K1lQ9wZx3Rt5"`, true},
 		{"secret single quoted", `secret = 'M4k3-` + `1t-s0-much-harder'`, true},
 
+		{"environment variable", `api_key = "${SERVICE_CREDENTIAL}"`, false},
+		{"template reference", `token = "${{ secrets.AUTOMATION_TOKEN }}"`, false},
+		{"windows variable", `secret = "%PRODUCTION_KEY%"`, false},
+		{"fixture label", `token = "mock-auth-token-123"`, false},
+		{"literal with test prefix", `token = "test-1Af9_23xQ"`, true},
+		{"variable with embedded fallback", `secret = "${KEY:-9pFx8712Q}"`, true},
 		{"placeholder changeme", `password = "changeme"`, false},
 		{"placeholder example", `password = "example"`, false},
 		{"placeholder example substring", `api_key = "sk-example-` + `001122"`, false},

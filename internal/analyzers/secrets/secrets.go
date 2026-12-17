@@ -26,7 +26,7 @@ import (
 
 const (
 	ID      = "secrets"
-	version = "1.0.0"
+	version = "1.0.1"
 )
 
 const remediation = "Rotate the exposed credential, remove it from the source and version history, and load the replacement from a secret manager or environment variable."

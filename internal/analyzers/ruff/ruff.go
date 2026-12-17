@@ -13,9 +13,8 @@ import (
 
 const ID = "ruff"
 
-// deepSelect is the extended rule selection used only by the deep profile.
-// Ruff's built-in default is E4,E7,E9,F; because --select replaces that
-// default, the set below keeps F and widens every category deliberately:
+// deepSelect is an explicit profile policy. Ruff's evolving defaults also
+// include stylistic rules that do not belong in every inspection.
 //
 //	E, W - full pycodestyle errors and warnings (the default covers only
 //	       E4/E7/E9, so deep adds the remaining style checks)
@@ -72,7 +71,10 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 		// --isolated ignores ruff.toml, .ruff.toml and pyproject.toml, whose
 		// ignore/exclude/per-file-ignores settings would otherwise let the
 		// scanned repository switch rules off.
-		args = append(args, "--isolated")
+		// Same-name imports are also Python's re-export syntax. PLC0414
+		// cannot tell a public API from a redundant alias. Only adjust the
+		// app defaults and leave trusted project rule settings intact.
+		args = append(args, "--isolated", "--ignore=PLC0414")
 	}
 	if req.Untrusted {
 		args = append(args, "--ignore-noqa")

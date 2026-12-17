@@ -98,7 +98,11 @@ var (
 	// pair is still an assignment of a quoted literal. Group 1 is the key,
 	// group 2 the value. The value must be at least 8 characters and stay on
 	// one line.
-	genericRe = regexp.MustCompile(`(?i)["']?(auth_token|access_key|api_key|apikey|passwd|password|secret|token)["']?[ \t]*(?::=|=|:)[ \t]*["']([^"'\n]{8,})["']`)
+	// A whole variable reference supplies no literal credential. Keep values
+	// with embedded literals or shell fallbacks eligible for review.
+	referenceRe = regexp.MustCompile(`^(?:\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$?\{\{\s*[A-Za-z_][A-Za-z0-9_.]*\s*\}\}|%[A-Za-z_][A-Za-z0-9_]*%)$`)
+	fixtureRe   = regexp.MustCompile(`(?i)^(?:fake|dummy|mock|sample|test|fixture|your|replace[-_]me)[-_](?:api[-_]?key|access[-_]key|auth[-_]token|access[-_]token|secret|token|credential)(?:[-_](?:here|value|\d+))?$`)
+	genericRe   = regexp.MustCompile(`(?i)["']?(auth_token|access_key|api_key|apikey|passwd|password|secret|token)["']?[ \t]*(?::=|=|:)[ \t]*["']([^"'\n]{8,})["']`)
 )
 
 type structuredRule struct {
@@ -195,7 +199,7 @@ func detect(data []byte) []match {
 		}
 		valueStart, valueEnd := loc[4], loc[5]
 		value := string(data[valueStart:valueEnd])
-		if isPlaceholderValue(value) {
+		if isPlaceholderValue(value) || referenceRe.MatchString(value) || fixtureRe.MatchString(value) {
 			continue
 		}
 		if shannonEntropy(value) < minEntropyBits {

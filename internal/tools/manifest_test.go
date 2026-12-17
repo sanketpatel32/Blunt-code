@@ -27,11 +27,11 @@ func TestDefaultManifestPinsManagedUVAndSemgrep(t *testing.T) {
 		t.Fatal(err)
 	}
 	uv, ok := manifest.Find("uv", "windows-amd64")
-	if !ok || uv.Version != "0.11.16" || uv.ArchiveType != "zip" || len(uv.SHA256) != 64 {
+	if !ok || uv.Version != "0.13.17" || uv.ArchiveType != "zip" || len(uv.SHA256) != 64 {
 		t.Fatalf("unexpected uv artifact: %#v", uv)
 	}
 	semgrep, ok := manifest.Find("semgrep", "windows-amd64")
-	if !ok || semgrep.Version != "1.172.0" || len(semgrep.SHA256) != 64 || semgrep.InstallKind != "uv_tool" || semgrep.Package != "semgrep==1.172.0" {
+	if !ok || semgrep.Version != "1.189.0" || len(semgrep.SHA256) != 64 || semgrep.InstallKind != "uv_tool" || semgrep.Package != "semgrep==1.189.0" {
 		t.Fatalf("unexpected Semgrep artifact: %#v", semgrep)
 	}
 }
@@ -46,12 +46,12 @@ func TestDefaultManifestLinuxToolCoverage(t *testing.T) {
 		archiveType string
 		executable  string
 	}{
-		"ruff":             {"0.16.0", "tar.gz", "ruff-x86_64-unknown-linux-gnu/ruff"},
-		"biome":            {"2.5.6", "binary", "biome"},
+		"ruff":             {"0.17.7", "tar.gz", "ruff-x86_64-unknown-linux-gnu/ruff"},
+		"biome":            {"2.6.11", "binary", "biome"},
 		"gitleaks-secrets": {"8.30.1", "tar.gz", "gitleaks"},
-		"osv-dependencies": {"2.5.1", "binary", "osv-scanner"},
-		"uv":               {"0.11.16", "tar.gz", "uv-x86_64-unknown-linux-gnu/uv"},
-		"semgrep":          {"1.172.0", "wheel", "semgrep"},
+		"osv-dependencies": {"2.8.0", "binary", "osv-scanner"},
+		"uv":               {"0.13.17", "tar.gz", "uv-x86_64-unknown-linux-gnu/uv"},
+		"semgrep":          {"1.189.0", "wheel", "semgrep"},
 	}
 	for id, want := range expected {
 		artifact, ok := manifest.Find(id, "linux-amd64")
