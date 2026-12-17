@@ -2,14 +2,16 @@ import { Queue } from './Queue';
 import { sensitive, priority, issueTitle as title } from './decisions';
 import { useTask } from './useTask';
 import { useEffect, useState } from 'react';
-import { Info, LockKeyhole, Download, GitPullRequest } from 'lucide-react';
+import * as Tabs from '@radix-ui/react-tabs';
+import { Button } from './Controls';
+import { Info, LockKeyhole, Download, GitPullRequest, ChevronRight, ListFilter, X } from 'lucide-react';
 import { api, type CloudAIPreview } from '../api';
 import { useLoad } from '../hooks/useLoad';
 import { date, findingFixSuggestion, findingLocation, analyzerName } from '../lib/format';
 import type { Finding, Scan } from '../types';
 import { Blank, Pending, Row, Sheet, CopyText, type Open } from './ui';
 
-const priorities = ['critical', 'high', 'medium', 'low', 'info'];
+const priorities = ['critical', 'high', 'medium', 'low', 'info'] as const;
 const when = (s: Scan) => {
   const files = s.snapshot?.selected_file_count;
   const tools = s.analyzer_runs?.filter((a) => a.status === 'succeeded').length;
@@ -26,7 +28,14 @@ const stop: Record<string, string> = {
   interrupted: 'The check was interrupted',
   cancelled: 'Check cancelled',
 };
-type ReviewProps = { scan: Scan; open: Open; query?: string; missing: boolean; root?: string; blocked?: boolean };
+type ReviewProps = {
+  scan: Scan;
+  open: Open;
+  query?: string;
+  missing: boolean;
+  root?: string;
+  blocked?: boolean;
+};
 export function Review(props: ReviewProps) {
   const { scan, open, missing } = props;
   if (stop[scan.state])
@@ -50,6 +59,8 @@ export function Review(props: ReviewProps) {
 }
 function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
   const [params, setParams] = useState(() => new URLSearchParams(query));
+  const [tab, setTab] = useState(query ? 'issues' : 'overview');
+  const [expanded, expand] = useState<string>();
   const [page, setPage] = useState(Math.max(1, Number(params.get('page')) || 1));
   const [initialDetail, setInitialDetail] = useState<'first' | 'last'>();
   const [dialog, setDialog] = useState<'filter' | 'evidence' | 'warnings' | null>(null);
@@ -61,24 +72,43 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
     ),
   );
   const filtered = Object.keys(filters).length > 0 || status !== 'new,persistent';
-  const data = useLoad(
-    (signal) =>
-      api.findings(
-        scan.id,
-        { ...filters, sort: 'severity', order: 'desc', status, page: String(page), page_size: '50' },
-        { signal },
-      ),
-    [scan.id, params, page, status],
+  // Facets cover the entire active result, even when a single category spans many pages.
+  const totals = useLoad(
+    (signal) => api.findings(scan.id, { ...filters, status, page: '1', page_size: '1' }, { signal }),
+    [scan.id, params],
   );
-  const report = summary.data,
-    list = data.data;
-  if (!report || !list || data.error || summary.error)
+  const data = useLoad(
+    async (signal) =>
+      expanded
+        ? api.findings(
+            scan.id,
+            {
+              ...filters,
+              ...(expanded === '*' ? {} : { category: expanded }),
+              sort: 'severity',
+              order: 'desc',
+              status,
+              page: String(page),
+              page_size: '50',
+            },
+            { signal },
+          )
+        : null,
+    [scan.id, params, page, expanded],
+  );
+  const report = summary.data;
+  const list = data.data;
+  if (!report || !totals.data || totals.error || summary.error)
     return (
       <section className="empty">
-        <Pending resource={!report || summary.error ? summary : data} />
+        <Pending resource={!report || summary.error ? summary : totals} />
       </section>
     );
-  const total = list.total;
+  const total = totals.data.total;
+  const categories = Object.entries(totals.data.facets?.category ?? {})
+    .filter(([, n]) => n > 0)
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+  if (total && !categories.length) categories.push(['*', total]);
   const counts = report.status_counts;
   const mismatch =
     !filtered &&
@@ -98,6 +128,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
     const search = new URLSearchParams([...next].filter(([, v]) => !!v));
     history.replaceState(history.state, '', location.pathname + (search.size ? '?' + search : ''));
     setParams(search);
+    expand(undefined);
     setPage(1);
     setInitialDetail(undefined);
     close();
@@ -122,86 +153,210 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
       {warning}
     </button>
   );
-  if (!total && !filtered)
-    return (
-      <Blank
-        success={!warning && scan.kind !== 'diff'}
-        title={
-          warning ||
-          (scan.kind === 'diff'
-            ? 'No issues listed for these changes'
-            : scan.profile === 'local'
-              ? 'No local issues found'
-              : 'No active issues found')
-        }
-      >
-        <p className="bodycopy">{when(scan)}</p>
-        <div className="inline">
-          {warning && (
-            <button className="small" onClick={() => setDialog('warnings')}>
+  const title = scan.pr_meta?.pr_number
+    ? 'PR #' + scan.pr_meta.pr_number
+    : scan.kind === 'diff'
+      ? 'Changes'
+      : scan.profile === 'pentest'
+        ? 'Security scan'
+        : priority(scan.profile || 'Project') + ' scan';
+  const empty =
+    scan.kind === 'diff'
+      ? 'No issues listed for these changes'
+      : scan.profile === 'local'
+        ? 'No local issues found'
+        : 'No active issues found';
+  const severity = report.severity_counts;
+  const levels = priorities.filter((key) => severity?.[key]);
+  const runs = scan.analyzer_runs ?? [];
+  function switchTab(next: string) {
+    setTab(next);
+    expand(undefined);
+    setPage(1);
+    setInitialDetail(undefined);
+    if (filtered && next !== 'issues') reset();
+  }
+  return (
+    <Tabs.Root className="dashboard" value={tab} onValueChange={switchTab} activationMode="manual">
+      <div className="dash-head">
+        <Tabs.List aria-label="Scan results">
+          <Tabs.Trigger value="overview">Overview</Tabs.Trigger>
+          <Tabs.Trigger value="issues">Issues</Tabs.Trigger>
+          <Tabs.Trigger value="tools">Tools</Tabs.Trigger>
+        </Tabs.List>
+        {tab === 'issues' ? (
+          <Button onClick={filtered ? () => reset() : () => setDialog('filter')}>
+            {filtered ? <X /> : <ListFilter />}
+            {filtered ? 'Clear filters' : 'Filter'}
+          </Button>
+        ) : (
+          <div className="tools">
+            <Button variant="plain" onClick={() => open('ci')} aria-label="Automate">
+              <GitPullRequest />
+              <span className="wide-label">Automate</span>
+            </Button>
+            <Button onClick={() => open('export')} aria-label="Export">
+              <Download />
+              <span className="wide-label">Export</span>
+            </Button>
+          </div>
+        )}
+      </div>
+      <Tabs.Content value="overview">
+        <div className="scan-stamp">
+          {title} · {when(scan)}
+        </div>
+        <h1>{!total ? warning || empty : total.toLocaleString() + (total === 1 ? ' issue' : ' issues')}</h1>
+        {warning &&
+          (!total ? (
+            <button className="text" onClick={() => setDialog('warnings')}>
               Details
             </button>
-          )}
+          ) : (
+            details
+          ))}
+        {!!total && (
+          <div className="breakdown">
+            <div className="summary-pair">
+              <div>
+                <div className="metric-key">Category</div>
+                {categories.map(([key, count]) => (
+                  <button
+                    className="break-row"
+                    key={key}
+                    onClick={() => {
+                      switchTab('issues');
+                      if (key !== '*') reset(new URLSearchParams({ category: key }));
+                    }}
+                  >
+                    <span>{key === '*' ? 'All issues' : priority(key.replaceAll('_', ' '))}</span>
+                    <span>{count.toLocaleString()}</span>
+                    <ChevronRight />
+                  </button>
+                ))}
+              </div>
+              {!!levels.length && (
+                <div>
+                  <div className="metric-key">Priority</div>
+                  {levels.map((key) => (
+                    <button
+                      key={key}
+                      className={'break-row ' + key}
+                      onClick={() => {
+                        switchTab('issues');
+                        reset(new URLSearchParams({ severity: key }));
+                      }}
+                    >
+                      <span>{priority(key)}</span>
+                      <span className="bar">
+                        <i style={{ width: Math.min(100, (100 * (severity?.[key] ?? 0)) / total) + '%' }} />
+                      </span>
+                      <span>{severity?.[key]?.toLocaleString()}</span>
+                      <ChevronRight />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button className="all-issues" onClick={() => switchTab('issues')}>
+              View all issues <ChevronRight />
+            </button>
+          </div>
+        )}
+        <div className="result-actions">
           {!!counts?.suppressed && (
             <button className="text" onClick={() => open('dismissed')}>
               Dismissed ({counts.suppressed})
             </button>
           )}
-          <button className="text" onClick={() => open('export')}>
-            <Download />
-            Export
-          </button>
-          <button className="text" onClick={() => open('ci')}>
-            <GitPullRequest />
-            Automate
-          </button>
-        </div>
-        {warnings}
-      </Blank>
-    );
-  if (!total)
-    return (
-      <Blank title="No matching issues">
-        <button className="text" onClick={() => reset()}>
-          Clear filters
-        </button>
-      </Blank>
-    );
-  return (
-    <>
-      <Queue
-        key={page + ':' + params.toString()}
-        {...{ scan, report, list, filtered, page, initialDetail, missing, root, open, details }}
-        turn={(next, detail) => {
-          setInitialDetail(detail);
-          setPage(next);
-        }}
-        blocked={!!blocked || !!dialog}
-        filter={() => setDialog('filter')}
-        clear={() => reset()}
-        context={when(scan)}
-        advice={(issue) => <Advice scan={scan} issue={issue} />}
-        evidence={(issue) => (
-          <>
-            <button className="tool issue-info" aria-label="Issue details" onClick={() => setDialog('evidence')}>
-              <Info />
-              Details
+          {!!report.comparison?.fixed_count && (
+            <button className="text" onClick={() => open('comparison')}>
+              {report.comparison.fixed_count} fixed
             </button>
-            {dialog === 'evidence' && (
-              <Evidence
-                issue={issue}
-                scan={scan}
-                close={close}
-                refresh={() => {
-                  reset();
-                  void data.reload();
-                  void summary.reload();
-                }}
-              />
-            )}
-          </>
+          )}
+        </div>
+      </Tabs.Content>
+      <Tabs.Content value="tools" className="run-list">
+        {!runs.length && <p>No tool details saved for this scan.</p>}
+        {runs.map((run, i) => (
+          <Row key={i} value={priority(run.status.replaceAll('_', ' '))}>
+            {analyzerName(run.analyzer_id)} {run.version && <small>{run.version}</small>}
+          </Row>
+        ))}
+        <button className="text" onClick={() => open('tools')}>
+          Manage tools
+        </button>
+      </Tabs.Content>
+      <Tabs.Content value="issues">
+        {filtered && (
+          <div className="scan-stamp">
+            {total.toLocaleString()} matches ·{' '}
+            {Object.values(filters)
+              .concat(status === 'new,persistent' ? [] : [status])
+              .map(priority)
+              .join(' · ')}
+          </div>
         )}
-      />
+        {!total && !filtered && <p>{warning || empty}</p>}
+        {categories.map(([key, count]) => (
+          <section key={key} className="category">
+            <button
+              className="category-toggle"
+              aria-expanded={expanded === key}
+              onClick={() => {
+                expand(expanded === key ? undefined : key);
+                setPage(1);
+                setInitialDetail(undefined);
+              }}
+            >
+              <ChevronRight />
+              {key === '*' ? 'All issues' : priority(key.replaceAll('_', ' '))}
+              <span>{count.toLocaleString()}</span>
+            </button>
+            {expanded === key &&
+              (!list || data.error ? (
+                <Pending resource={data} />
+              ) : !list.total ? (
+                <p>No matching issues</p>
+              ) : (
+                <Queue
+                  key={page + ':' + params.toString()}
+                  {...{ scan, list, page, initialDetail, missing, root }}
+                  turn={(next, detail) => {
+                    setInitialDetail(detail);
+                    setPage(next);
+                  }}
+                  blocked={!!blocked || !!dialog}
+                  advice={(issue) => <Advice scan={scan} issue={issue} />}
+                  evidence={(issue) => (
+                    <>
+                      <button
+                        className="tool issue-info"
+                        aria-label="Issue details"
+                        onClick={() => setDialog('evidence')}
+                      >
+                        <Info />
+                        Details
+                      </button>
+                      {dialog === 'evidence' && (
+                        <Evidence
+                          issue={issue}
+                          scan={scan}
+                          close={close}
+                          refresh={() => {
+                            reset();
+                            void totals.reload();
+                            void summary.reload();
+                          }}
+                        />
+                      )}
+                    </>
+                  )}
+                />
+              ))}
+          </section>
+        ))}
+      </Tabs.Content>
       {dialog === 'filter' && (
         <Sheet title="Filter issues" close={close}>
           <form
@@ -247,7 +402,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
         </Sheet>
       )}
       {warnings}
-    </>
+    </Tabs.Root>
   );
 }
 function Advice({ issue, scan }: { issue: Finding; scan: Scan }) {
@@ -284,8 +439,8 @@ function Advice({ issue, scan }: { issue: Finding; scan: Scan }) {
       <>
         <h1 tabIndex={-1}>Is this a real password or key?</h1>
         <p className="bodycopy">
-          If it works, revoke it and move its replacement to a secret manager. Choose “Not a secret” for a dummy
-          value.
+          If it works, revoke it and move its replacement to a secret manager. Choose “Not a secret” for a
+          dummy value.
         </p>
         {issue.relative_path && !!issue.start_line && (
           <div className="protected-line">
@@ -309,7 +464,9 @@ function Advice({ issue, scan }: { issue: Finding; scan: Scan }) {
   return (
     <>
       <h1 tabIndex={-1}>{headline}</h1>
-      {more && more !== headline && (more !== label || headline !== label) && <p className="bodycopy">{more}</p>}
+      {more && more !== headline && (more !== label || headline !== label) && (
+        <p className="bodycopy">{more}</p>
+      )}
       {(!!lines?.length || fix) && (
         <div role="group" className="code" aria-label="Code" tabIndex={0}>
           {lines?.map((l) => (
@@ -359,7 +516,11 @@ function Evidence({
   return (
     <Sheet
       title={
-        step === 'details' ? 'Issue details' : step === 'dismiss' ? 'Dismiss this issue?' : 'Review before sending'
+        step === 'details'
+          ? 'Issue details'
+          : step === 'dismiss'
+            ? 'Dismiss this issue?'
+            : 'Review before sending'
       }
       close={close}
       back={step === 'details' ? undefined : () => set('details')}
@@ -444,8 +605,14 @@ function Evidence({
               onClick={() =>
                 run(async () => {
                   answer(
-                    (await api.cloudAISend(scan.id, issue.id, cloud.payload_sha256, cloud.confirmation_sha256))
-                      .text,
+                    (
+                      await api.cloudAISend(
+                        scan.id,
+                        issue.id,
+                        cloud.payload_sha256,
+                        cloud.confirmation_sha256,
+                      )
+                    ).text,
                   );
                   set('details');
                 })

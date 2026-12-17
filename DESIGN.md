@@ -8,7 +8,9 @@ Start with the projects on this PC. Each row answers three questions. What was c
 | --- | --- | --- |
 | Projects | Open folder, search, sort or choose a result | Latest run and one action in each row |
 | New check | Pick a check and review its scope | Files, downloads and external access before starting |
-| Findings | Scan the whole list by location and priority | Select a row to review it in a focused panel |
+| Overview | View the latest scan by category and priority | Scan project and Scan PR stay in the toolbar |
+| Issues | Expand one category at a time | Categories start closed. Paginate inside the selected category |
+| Tools | Check which analyzers ran | Manage tool installations |
 | Review | Decide, skip, undo or open the local file | Reveal sensitive lines on demand. Keep permanent dismissal separate |
 | History | Choose a saved result or compare two checks | Dates and honest coverage, including interruptions |
 | Settings | Change a preference directly | Group storage, assistance and tools. Keep command examples searchable |

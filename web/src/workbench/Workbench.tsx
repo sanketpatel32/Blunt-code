@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, History, Settings, Ellipsis, RefreshCw, Play, Plus, FolderOpen } from 'lucide-react';
+import {
+  ChevronLeft,
+  History,
+  Settings,
+  Ellipsis,
+  RefreshCw,
+  Play,
+  GitPullRequest,
+  FolderOpen,
+} from 'lucide-react';
 import { api } from '../api';
 import { useLoad } from '../hooks/useLoad';
 import { href, parseRoute, type Route } from '../lib/router';
@@ -183,11 +192,15 @@ export function Workbench() {
                 <History />
                 <span className="wide-label">History</span>
               </Button>
-              {scan && !running && !current.root_missing && (
-                <Button aria-label="Check options" onClick={() => open('check')}>
-                  <Plus />
-                  <span className="wide-label">New check</span>
-                </Button>
+              {!running && !current.root_missing && (
+                <>
+                  <Button onClick={() => open('pulls')} title="Scan a pull request">
+                    <GitPullRequest /> Scan PR
+                  </Button>
+                  <Button variant="primary" onClick={() => open('check')}>
+                    <Play /> Scan<span className="wide-label">project</span>
+                  </Button>
+                </>
               )}
             </>
           )}
@@ -217,20 +230,12 @@ export function Workbench() {
             <Button onClick={() => choose('')}>View projects</Button>
           </Blank>
         ) : !scan ? (
-          <Blank title={current.root_missing ? 'Folder unavailable' : 'Ready to check'}>
-            <Button variant="primary" onClick={() => start(current)}>
-              {current.root_missing ? (
-                <>
-                  <FolderOpen />
-                  Manage project
-                </>
-              ) : (
-                <>
-                  <Play />
-                  New check
-                </>
-              )}
-            </Button>
+          <Blank title={current.root_missing ? 'Folder unavailable' : 'Ready to scan'}>
+            {current.root_missing && (
+              <Button onClick={() => start(current)}>
+                <FolderOpen /> Manage project
+              </Button>
+            )}
           </Blank>
         ) : running ? (
           <Progress scan={scan} reload={data.reload} />

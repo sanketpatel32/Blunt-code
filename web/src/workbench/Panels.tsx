@@ -212,7 +212,7 @@ export function Panels(ctx: Context) {
         </>,
       );
     if (panel === 'dismissed') return sheet('Dismissed issues', <Dismissed id={w.id} />, 'project');
-    if (panel === 'pulls') return sheet('Pull requests', <Pulls id={w.id} view={view} />, 'project');
+    if (panel === 'pulls') return sheet('Scan pull request', <Pulls id={w.id} view={view} />);
     if (['check', 'files', 'security', 'profiles', 'setup', 'advanced'].includes(panel))
       return <CheckSetup {...{ w, open, close, panel, view, profile, setProfile }} />;
   }
@@ -293,23 +293,66 @@ function Dismissed({ id }: { id: string }) {
   );
 }
 function Pulls({ id, view }: { id: string; view: (s: string) => void }) {
+  const [input, setInput] = useState('');
   const prs = useLoad((signal) => api.pullRequests(id, undefined, { signal }), [id]);
   const { busy, run, feedback } = useTask();
-  if (!prs.data) return <Pending resource={prs} />;
+  const unavailable = prs.error?.startsWith('WORKSPACE_REMOTE_UNSUPPORTED:')
+    ? 'Open a Git project with a supported origin to scan a PR.'
+    : prs.error?.startsWith('OFFLINE:')
+      ? 'Turn off offline mode in Settings to scan a PR.'
+      : '';
+  const ref = input.trim().replace(/^#(?=\d+$)/, '');
+  if (unavailable) return <p>{unavailable}</p>;
   return (
     <>
-      {!prs.data.items?.length && <p>No open pull requests.</p>}
-      {prs.data.items?.map((p) => (
-        <Row
-          key={p.number}
+      <form
+        className="pr-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy && ref) void run(async () => view((await api.startPRScan(id, ref, 'local')).id));
+        }}
+      >
+        <label htmlFor="pr-number">PR number or URL</label>
+        <input
+          id="pr-number"
+          placeholder="#123"
+          autoComplete="off"
           disabled={busy}
-          value="Check locally"
-          onClick={() => run(async () => view((await api.startPRScan(id, String(p.number), 'local')).id))}
-        >
-          #{p.number} {p.title}
-        </Row>
-      ))}
-      {feedback}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+        />
+        <p>Fetch the changes from the remote and check them locally. No comment will be posted.</p>
+        {feedback}
+        <div className="actions">
+          <button className="small check" disabled={busy || !ref}>
+            {busy ? 'Starting…' : 'Scan PR'}
+          </button>
+        </div>
+      </form>
+      {prs.error ? (
+        <p>
+          Couldn’t list open requests. Enter a number or URL above, or{' '}
+          <button className="text" onClick={prs.reload}>
+            retry
+          </button>
+          .
+        </p>
+      ) : !prs.data ? (
+        <Pending resource={prs} />
+      ) : !prs.data.items?.length ? (
+        <p>No open pull requests.</p>
+      ) : (
+        prs.data.items.map((p) => (
+          <Row
+            key={p.number}
+            disabled={busy}
+            selected={ref === String(p.number)}
+            onClick={() => setInput('#' + p.number)}
+          >
+            #{p.number} {p.title}
+          </Row>
+        ))
+      )}
     </>
   );
 }
@@ -381,7 +424,9 @@ function Patterns({ id, close }: { id: string; close: () => void }) {
             value={item.rule_type}
             onChange={(e) =>
               change(
-                rules.map((r, j) => (i === j ? { ...r, rule_type: e.target.value as Pattern['rule_type'] } : r)),
+                rules.map((r, j) =>
+                  i === j ? { ...r, rule_type: e.target.value as Pattern['rule_type'] } : r,
+                ),
               )
             }
           >
@@ -462,7 +507,9 @@ jobs:
           </button>
         ))}
       </div>
-      <p>Use a trusted Windows runner with Blunt Code on its PATH. High and critical findings fail the check.</p>
+      <p>
+        Use a trusted Windows runner with Blunt Code on its PATH. High and critical findings fail the check.
+      </p>
       <label className="baseline">
         <input type="checkbox" checked={baseline} onChange={(e) => setBaseline(e.target.checked)} />
         Only fail on new issues
@@ -470,7 +517,8 @@ jobs:
       {baseline && (
         <>
           <p>
-            Save the report as baseline.sarif in the project root. Review it for sensitive data before committing.
+            Save the report as baseline.sarif in the project root. Review it for sensitive data before
+            committing.
           </p>
           <button
             className="text"

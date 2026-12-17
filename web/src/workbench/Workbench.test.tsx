@@ -56,6 +56,10 @@ afterEach(() => {
 });
 async function review(s: Scan = scan) {
   await act(async () => root.render(<Review scan={s} open={() => {}} missing={false} />));
+  if (s.total_findings) {
+    await click('.all-issues');
+    await click('.category-toggle');
+  }
 }
 it('shows the project once and qualifies a local check', async () => {
   await act(async () => root.render(<Workbench />));
@@ -271,15 +275,68 @@ it('never starts a quick recheck when the plan includes outbound requests', asyn
 });
 
 it('keeps appearance fixed and all five check types available', async () => {
-  vi.spyOn(api, 'settings').mockResolvedValue({ offline: true, open_browser: true } as Awaited<ReturnType<typeof api.settings>>);
-  vi.spyOn(api, 'scanPlan').mockResolvedValue({ selected_files: 1, analyzers: [] } as unknown as Awaited<ReturnType<typeof api.scanPlan>>);
+  vi.spyOn(api, 'settings').mockResolvedValue({ offline: true, open_browser: true } as Awaited<
+    ReturnType<typeof api.settings>
+  >);
+  vi.spyOn(api, 'scanPlan').mockResolvedValue({ selected_files: 1, analyzers: [] } as unknown as Awaited<
+    ReturnType<typeof api.scanPlan>
+  >);
   await act(async () => root.render(<Workbench />));
   await click('button[aria-label="Settings"]');
   expect(host.querySelector('dialog')?.textContent).toContain('Open window at startup');
   expect(host.querySelector('dialog')?.textContent).not.toMatch(/theme|appearance|light mode|dark mode/i);
   await click('button[aria-label="Close"]');
   await click('.next-action');
-  expect(Array.from(host.querySelectorAll('.profiles button'), b => b.textContent)).toEqual([
-    'Local','Quick','Standard','Deep','Security',
+  expect(Array.from(host.querySelectorAll('.profiles button'), (b) => b.textContent)).toEqual([
+    'Local',
+    'Quick',
+    'Standard',
+    'Deep',
+    'Security',
   ]);
+});
+
+it('opens an overview and only fetches rows for the chosen category', async () => {
+  const facets = { category: { maintainability: 123, security: 1 }, analyzer: {} };
+  vi.mocked(api.findings).mockImplementation(async (_, q) => ({
+    items: [issue],
+    total: q.category ? 1 : 124,
+    limit: Number(q.page_size),
+    offset: 0,
+    has_more: false,
+    facets,
+  }));
+  await act(async () =>
+    root.render(<Review scan={{ ...scan, total_findings: 124 }} open={() => {}} missing={false} />),
+  );
+  expect(host.querySelector('h1')?.textContent).toBe('124 issues');
+  expect(host.querySelector('.item')).toBeNull();
+  await click('.all-issues');
+  expect(host.querySelectorAll('.category-toggle[aria-expanded=false]')).toHaveLength(2);
+  expect(host.querySelector('.category-toggle')?.textContent).toContain('123');
+  expect(host.querySelector('.item')).toBeNull();
+  await click('.category:last-child .category-toggle');
+  expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({
+    category: 'security',
+    page: '1',
+    page_size: '50',
+  });
+  expect(host.querySelectorAll('.item')).toHaveLength(1);
+  await click('.category:last-child .category-toggle');
+  expect(host.querySelector('.item')).toBeNull();
+});
+it('scans an explicit PR even if listing fails and never submits on selection', async () => {
+  vi.spyOn(api, 'pullRequests').mockRejectedValue(new Error('Unable to list pull requests'));
+  const start = vi.spyOn(api, 'startPRScan').mockResolvedValue(scan);
+  await act(async () => root.render(<Workbench />));
+  await click('.project-name');
+  await click('[title="Scan a pull request"]');
+  const input = host.querySelector<HTMLInputElement>('#pr-number')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '#123');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(start).not.toHaveBeenCalled();
+  await click('.pr-form .check');
+  expect(start).toHaveBeenCalledWith('shop', '123', 'local');
 });

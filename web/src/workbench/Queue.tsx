@@ -5,17 +5,13 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  Download,
   FileCode2,
-  ListFilter,
   Flag,
   SkipForward,
   ArrowUpRight,
-  X,
-  GitPullRequest,
   RotateCcw,
 } from 'lucide-react';
-import type { Finding, FindingPage, Scan, Report } from '../types';
+import type { Finding, FindingPage, Scan } from '../types';
 import { findingLocation, analyzerName } from '../lib/format';
 import { editorUrl } from '../lib/editorUrl';
 import {
@@ -29,24 +25,17 @@ import {
   type Decision,
 } from './decisions';
 import { Button } from './Controls';
-import { CopyText, Sheet, type Open } from './ui';
+import { CopyText, Sheet } from './ui';
 
 type Props = {
   scan: Scan;
-  report: Report;
   list: FindingPage;
-  filtered: boolean;
   page: number;
   initialDetail?: 'first' | 'last';
   missing: boolean;
   blocked: boolean;
   root?: string;
-  open: Open;
-  filter: () => void;
-  clear: () => void;
   turn: (page: number, detail?: 'first' | 'last') => void;
-  details: ReactNode;
-  context: string;
   advice: (issue: Finding) => ReactNode;
   evidence: (issue: Finding) => ReactNode;
 };
@@ -57,19 +46,12 @@ const icons = { fix: Flag, clear: Check, skip: SkipForward };
 
 export function Queue({
   scan,
-  report,
   list,
-  filtered,
   page,
   initialDetail,
-  open,
-  filter,
-  clear,
   turn,
   root,
   missing,
-  details,
-  context,
   advice,
   evidence,
   blocked,
@@ -109,21 +91,8 @@ export function Queue({
   const more = Boolean(list.has_next || list.has_more || page * 50 < list.total);
   const nextOk = index + 1 < rows.length || more,
     prevOk = index > 0 || prior;
-  const comparison = filtered ? undefined : report.comparison;
-  const changes = !!comparison?.new_count || !!comparison?.fixed_count;
   const range = many ? 'Showing ' + ((page - 1) * 50 + 1) + '–' + ((page - 1) * 50 + rows.length) : '';
-  const allSecrets = !filtered && !many && list.total === rows.length && rows.every(sensitive);
-  const verdict = filtered
-    ? list.total === 1
-      ? '1 match'
-      : list.total + ' matches'
-    : allSecrets
-      ? list.total === 1
-        ? '1 possible secret'
-        : list.total + ' possible secrets'
-      : list.total === 1
-        ? '1 issue to review'
-        : list.total + ' issues to review';
+  const allSecrets = !many && list.total === rows.length && rows.every(sensitive);
   useEffect(() => {
     const changed = () => hide(document.hidden);
     document.addEventListener('visibilitychange', changed);
@@ -230,43 +199,17 @@ export function Queue({
   }
   return (
     <div className="report">
-      <div className="heading">
-        <h1>{verdict}</h1>
-        <div className="tools">
-          <Button onClick={filtered ? clear : filter}>
-            {filtered ? <X /> : <ListFilter />}
-            {filtered ? 'Clear filters' : 'Filter'}
-          </Button>
-          <Button onClick={() => open('export')}>
-            <Download />
-            Export
-          </Button>
-          <Button onClick={() => open('ci')}>
-            <GitPullRequest />
-            Automate
-          </Button>
-        </div>
-      </div>
-      <div className="report-meta">
-        <span>{context}</span>
-        {changes && (
-          <span>
-            {comparison?.new_count ?? 0} new · {comparison?.fixed_count ?? 0} fixed
-          </span>
-        )}
-        {details}
-        {reviewed > 0 && (
-          <button
-            className="text"
-            onClick={() => {
-              finish(reviewed === rows.length);
-              setInspect(true);
-            }}
-          >
-            {reviewed === rows.length ? 'View summary' : reviewed + ' reviewed'}
-          </button>
-        )}
-      </div>
+      {reviewed > 0 && (
+        <button
+          className="text"
+          onClick={() => {
+            finish(reviewed === rows.length);
+            setInspect(true);
+          }}
+        >
+          {reviewed === rows.length ? 'View summary' : reviewed + ' reviewed'}
+        </button>
+      )}
       {many && (
         <div className="pages">
           <span>{range}</span>
@@ -349,7 +292,11 @@ export function Queue({
         {!rows.length && <Button onClick={() => turn(1)}>First page</Button>}
       </div>
       {inspect && issue && (
-        <Sheet title={finished ? (many ? 'Page reviewed' : 'Review complete') : 'Review issue'} close={close} wide>
+        <Sheet
+          title={finished ? (many ? 'Page reviewed' : 'Review complete') : 'Review issue'}
+          close={close}
+          wide
+        >
           {finished ? (
             <section className="done">
               <Check />
@@ -370,7 +317,9 @@ export function Queue({
                 />
               )}
               <div className="actions">
-                <Button onClick={() => change(rows.indexOf(later[0] ?? fixes[0] ?? rows[0]))}>Review again</Button>
+                <Button onClick={() => change(rows.indexOf(later[0] ?? fixes[0] ?? rows[0]))}>
+                  Review again
+                </Button>
                 {more ? (
                   <Button variant="primary" onClick={() => turn(page + 1)}>
                     Next page

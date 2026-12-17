@@ -83,7 +83,7 @@ export function CheckSetup({ w, open, close, panel, view, profile, setProfile }:
       </Sheet>
     );
   return (
-    <Sheet title="New check" close={close}>
+    <Sheet title="Scan project" close={close}>
       <div className="plan-name">
         <Folder />
         {w.name}
@@ -148,7 +148,7 @@ export function CheckSetup({ w, open, close, panel, view, profile, setProfile }:
             })
           }
         >
-          {busy ? 'Starting…' : 'Start check'}
+          {busy ? 'Starting…' : 'Start scan'}
         </button>
       </div>
       {feedback}

@@ -60,7 +60,12 @@ function spark(points: number[]) {
     .map((n, i) => [2 + (80 * i) / (points.length - 1), 23 - (19 * n) / peak].join(','))
     .join(' ');
   return (
-    <svg className="spark" viewBox="0 0 84 28" role="img" aria-label={'Recent issue counts ' + points.join(', ')}>
+    <svg
+      className="spark"
+      viewBox="0 0 84 28"
+      role="img"
+      aria-label={'Recent issue counts ' + points.join(', ')}
+    >
       <title>{points.join(' → ')}</title>
       <polyline points={line} />
     </svg>
@@ -90,7 +95,9 @@ export function Projects({
 }) {
   const [q, search] = useState(''),
     [order, sort] = useState('recent');
-  const visible = items.filter((w) => (w.name + ' ' + w.root_path).toLowerCase().includes(q.toLowerCase().trim()));
+  const visible = items.filter((w) =>
+    (w.name + ' ' + w.root_path).toLowerCase().includes(q.toLowerCase().trim()),
+  );
   const stamp = (w: Workspace) => w.latest_scan?.started_at || w.last_scan_at || '';
   visible.sort((a, b) =>
     order === 'name'
@@ -145,7 +152,9 @@ export function Projects({
                     ([value, label]) => (
                       <Menu.RadioItem key={value} value={value}>
                         {label}
-                        <Menu.ItemIndicator><Check /></Menu.ItemIndicator>
+                        <Menu.ItemIndicator>
+                          <Check />
+                        </Menu.ItemIndicator>
                       </Menu.RadioItem>
                     ),
                   )}
