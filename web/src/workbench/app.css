@@ -11,8 +11,8 @@
   --weak: #999eaa;
   --line: #ffffff16;
   --inset: #ffffff0b;
-  --hover: #ffffff0c;
-  --press: #ffffff18;
+  --hover: #ffffff0e;
+  --press: #ffffff17;
   --blue: #78baff;
   --accent: #1262ca;
   --focus: #448fff;
@@ -72,20 +72,13 @@ button {
   border-radius: 8px;
   min-height: 32px;
   transition:
-    background-color 0.12s,
+    background-color 120ms ease-out,
     color 0.12s,
     box-shadow 0.12s;
 }
 button:disabled {
   cursor: default;
   opacity: 0.45;
-}
-button:not(:disabled):hover {
-  background-color: var(--hover);
-}
-button:not(:disabled):active {
-  background-color: var(--press);
-  transition: none;
 }
 :focus-visible {
   outline: 2px solid var(--focus);
@@ -119,9 +112,6 @@ a,
   color: var(--blue);
   text-decoration: none;
 }
-a:hover {
-  text-decoration: underline;
-}
 .control,
 .small,
 .decision {
@@ -140,11 +130,6 @@ a:hover {
     inset 0 0 0 1px var(--line),
     0 1px 2px #0001;
 }
-.normal:not(:disabled):hover,
-.small:not(:disabled):hover,
-.decision:not(:disabled):hover {
-  background: color-mix(in srgb, var(--raised) 92%, var(--text));
-}
 .primary,
 .small.check {
   color: #fff;
@@ -153,14 +138,6 @@ a:hover {
     inset 0 1px #ffffff34,
     inset 0 0 0 1px #ffffff19,
     0 1px 3px #0002;
-}
-.primary:not(:disabled):hover,
-.small.check:not(:disabled):hover {
-  background-color: #1464cb;
-}
-.primary:not(:disabled):active,
-.small.check:not(:disabled):active {
-  background-color: #0d57bc;
 }
 button.icon {
   width: 34px;
@@ -351,7 +328,7 @@ main {
   width: clamp(200px, 20vw, 330px);
 }
 .finder:focus-within,
-.sort:focus-within {
+.sort:focus-visible {
   border-color: var(--focus);
   box-shadow: 0 0 0 3px var(--selection);
 }
@@ -433,7 +410,7 @@ main {
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   position: relative;
-  transition: background-color 0.13s;
+  transition: background-color 120ms ease-out;
 }
 .project-row:nth-child(2) {
   border-radius: 14px 14px 0 0;
@@ -444,9 +421,6 @@ main {
 }
 .project-row:nth-child(2):last-child {
   border-radius: 14px;
-}
-.project-row:has(.project-name:hover) {
-  background: color-mix(in srgb, var(--surface) 94%, var(--text));
 }
 .project-name {
   padding: 0;
@@ -462,9 +436,6 @@ main {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-}
-.project-name:not(:disabled):is(:hover, :active) {
-  background: none;
 }
 .project-name:focus-visible {
   outline: none;
@@ -484,7 +455,7 @@ main {
   justify-self: end;
   color: var(--blue);
   gap: 3px;
-  padding-right: 3px;
+  padding-inline: 8px;
 }
 .next-action svg {
   width: 15px;
@@ -738,4 +709,46 @@ button.next-action {
   .tools .control {
     font-size: 13px;
   }
+}
+
+/* Pointer feedback follows the hit area. Leave switches and the selected
+   segment painted in their own state, including while the pointer is down. */
+@media (hover: hover) and (pointer: fine) {
+  a:hover {
+    text-decoration: underline;
+  }
+  button:enabled:where(
+      :not(.project-name, [role='switch'], [aria-pressed='true'], [data-state='active'], [data-state='open'])
+    ):hover,
+  label.row:has([role='switch']:not([data-disabled])):hover {
+    background-color: var(--hover);
+  }
+  button:is(.normal, .small, .decision):enabled:not([aria-pressed='true']):hover {
+    background-color: color-mix(in srgb, var(--raised) 93%, white);
+  }
+  button:is(.primary, .small.check):enabled:hover {
+    background-color: #1b6dd6;
+  }
+  .project-row:has(.project-name:hover) {
+    background-color: color-mix(in srgb, var(--surface) 94%, white);
+  }
+}
+button:enabled:where(
+    :not(.project-name, [role='switch'], [aria-pressed='true'], [data-state='active'])
+  ):active,
+label.row:has([role='switch']:not([data-disabled])):active {
+  background-color: var(--press);
+  transition: none;
+}
+button:is(.normal, .small, .decision):enabled:not([aria-pressed='true']):active {
+  background-color: color-mix(in srgb, var(--raised) 88%, white);
+}
+button:is(.primary, .small.check):enabled:active {
+  background-color: #0d57bc;
+}
+.project-row:has(.project-name:active) {
+  background-color: var(--raised);
+}
+:is(.row, .item, .break-row, .all-issues, .category-toggle, .rule-row):focus-visible {
+  outline-offset: -2px;
 }

@@ -142,3 +142,40 @@ func (d *DB) FindingFacets(ctx context.Context, scan core.Scan, filter FindingFi
 	}
 	return facets, nil
 }
+
+// FindingGroup describes a rule within one severity and category. Counts
+// cover the complete filtered result, independent of location pagination.
+type FindingGroup struct {
+	Category string `json:"category"`
+	Analyzer string `json:"analyzer_id"`
+	Rule     string `json:"rule_id"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Count    int    `json:"count"`
+}
+
+func (d *DB) FindingGroups(ctx context.Context, scan core.Scan, filter FindingFilter) ([]FindingGroup, error) {
+	query, err := d.buildFindingQuery(ctx, scan, filter)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.SQL.QueryContext(ctx, `SELECT findings.category, findings.analyzer_id,
+ MIN(COALESCE(findings.rule_id,'')), findings.severity,
+ CASE WHEN MIN(findings.title)=MAX(findings.title) THEN MIN(findings.title) ELSE '' END,
+ COUNT(*) FROM findings WHERE `+query.whereSQL+`
+ GROUP BY findings.category, findings.analyzer_id, LOWER(COALESCE(findings.rule_id,'')), findings.severity
+ ORDER BY `+severityRankExpr+` DESC, COUNT(*) DESC, findings.analyzer_id, LOWER(COALESCE(findings.rule_id,''))`, query.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := []FindingGroup{}
+	for rows.Next() {
+		var group FindingGroup
+		if err := rows.Scan(&group.Category, &group.Analyzer, &group.Rule, &group.Severity, &group.Title, &group.Count); err != nil {
+			return nil, err
+		}
+		groups = append(groups, group)
+	}
+	return groups, rows.Err()
+}

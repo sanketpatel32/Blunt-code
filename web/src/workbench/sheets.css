@@ -114,7 +114,7 @@ dialog.wide {
   background: var(--inset);
   border-radius: 13px;
   box-shadow: 0 0 0 1px var(--line);
-  padding: 0 12px;
+  overflow: clip;
 }
 .settings-group + .settings-group {
   margin-top: 19px;
@@ -125,13 +125,25 @@ dialog.wide {
   align-items: center;
   gap: 12px;
   min-height: 50px;
-  padding: 9px 4px;
-  border-radius: 0;
+  padding: 9px 10px;
+  position: relative;
+  border-radius: 8px;
   justify-content: flex-start;
   text-align: left;
 }
-.row + .row {
+.row + .row::before {
+  content: '';
+  position: absolute;
+  inset: 0 10px auto;
   border-top: 1px solid var(--line);
+  pointer-events: none;
+}
+label.row:has([role='switch']:not([data-disabled])) {
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+.row[aria-pressed='true'] {
+  background-color: var(--selection);
 }
 .row > .muted,
 .row > [role='switch'],
@@ -169,7 +181,19 @@ dialog.wide {
   height: 18px;
 }
 .settings-group .row {
-  padding: 10px 3px;
+  padding: 10px 15px;
+  border-radius: 0;
+}
+.settings-group .row + .row::before {
+  inset-inline: 15px;
+}
+.settings-group .row:first-child {
+  border-start-start-radius: 13px;
+  border-start-end-radius: 13px;
+}
+.settings-group .row:last-child {
+  border-end-start-radius: 13px;
+  border-end-end-radius: 13px;
 }
 [data-slot='switch'] {
   flex: none;
@@ -363,19 +387,19 @@ dialog:is(
   [aria-label='Storage'],
   [aria-label='Tools'],
   [aria-label='AI and privacy'],
-  [aria-label='New check'],
+  [aria-label='Scan project'],
   [aria-label='Files'],
   [aria-label='Check options'],
   [aria-label='What will run']
 ) {
   height: min(520px, calc(100dvh - 36px));
 }
-dialog[aria-label='New check'] .sheet-content {
+dialog[aria-label='Scan project'] .sheet-content {
   flex: 1;
   display: flex;
   flex-direction: column;
 }
-dialog[aria-label='New check'] .actions {
+dialog[aria-label='Scan project'] .actions {
   margin-top: auto;
   padding-top: 16px;
 }

@@ -124,6 +124,14 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		// non-status filters, so the status chips count suppressed findings
 		// (which the report payload leaves out) without extra requests.
 		if filter.Page <= 1 {
+			if r.URL.Query().Get("group_by") == "rule" {
+				groups, err := s.db.FindingGroups(r.Context(), scan, filter)
+				if err != nil {
+					fail(w, 500, "DATABASE_ERROR", "Could not group findings.")
+					return
+				}
+				body["groups"] = groups
+			}
 			// The two aggregate reads are independent scans of the same filtered
 			// population. Run them together: on the stress shape they otherwise
 			// dominate first-page text-search latency.
@@ -495,17 +503,18 @@ func findingQueryFilter(r *http.Request) (database.FindingFilter, error) {
 		sortParam = sortParam[1:]
 	}
 	filter := database.FindingFilter{
-		Severity:   strings.ToLower(read("severity")),
-		Category:   strings.ToLower(read("category")),
-		Analyzer:   strings.ToLower(read("analyzer")),
-		Rule:       read("rule"),
-		Path:       read("path"),
-		PathPrefix: read("path_prefix"),
-		Status:     strings.ToLower(read("status")),
-		DiffClass:  strings.ToLower(read("diff_class")),
-		Query:      read("q"),
-		Sort:       sortParam,
-		Order:      orderParam,
+		Severity:    strings.ToLower(read("severity")),
+		Category:    strings.ToLower(read("category")),
+		Analyzer:    strings.ToLower(read("analyzer")),
+		Rule:        read("rule"),
+		MissingRule: read("missing_rule") == "true",
+		Path:        read("path"),
+		PathPrefix:  read("path_prefix"),
+		Status:      strings.ToLower(read("status")),
+		DiffClass:   strings.ToLower(read("diff_class")),
+		Query:       read("q"),
+		Sort:        sortParam,
+		Order:       orderParam,
 	}
 	if descending && filter.Order == "" {
 		filter.Order = "desc"

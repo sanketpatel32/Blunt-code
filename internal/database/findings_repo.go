@@ -65,8 +65,9 @@ type FindingFilter struct {
 	Category   string
 	Analyzer   string
 	// Rule matches rule_id exactly (case-insensitively), like Analyzer.
-	Rule string
-	Path string
+	Rule        string
+	MissingRule bool
+	Path        string
 	// PathPrefix matches workspace-relative paths by normalized prefix (both
 	// slash styles accepted, case-insensitive). Path keeps its substring
 	// semantics for backward compatibility.
@@ -241,6 +242,9 @@ func (d *DB) buildFindingQuery(ctx context.Context, scan core.Scan, filter Findi
 	}
 	addEquals("findings.analyzer_id", filter.Analyzer)
 	addEquals("COALESCE(findings.rule_id,'')", filter.Rule)
+	if filter.MissingRule {
+		where = append(where, "COALESCE(findings.rule_id,'')=''")
+	}
 	if filter.Path != "" {
 		// pathPrefixEscaper + the ESCAPE clause keep % and _ literal here, the
 		// same contract the prefix filter below honors; a substring path

@@ -327,7 +327,11 @@ export interface Suppression {
   created_at: string;
 }
 
+export type FindingGroup = Pick<Finding, 'category' | 'severity' | 'analyzer_id' | 'rule_id' | 'title'> & { count: number };
+
 export interface FindingPage {
+  /** First page with group_by=rule, counted before pagination. */
+  groups?: FindingGroup[];
   items: Finding[];
   total: number;
   limit: number;

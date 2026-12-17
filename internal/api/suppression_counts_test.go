@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -173,4 +174,57 @@ func TestFindingsFirstPageCarriesFacets(t *testing.T) {
 	if strings.Contains(second.Body.String(), `"facets"`) {
 		t.Fatalf("facets ride only on page 1: %s", second.Body.String())
 	}
+}
+
+func TestFindingsGroupBeforePaging(t *testing.T) {
+	s := testServer(t)
+	ctx := context.Background()
+	work, err := s.db.CreateWorkspace(ctx, core.Workspace{RootPath: t.TempDir(), Name: "Rule totals"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, err := s.db.CreateScan(ctx, core.Scan{WorkspaceID: work.ID, State: "queued"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []analyzers.Finding{}
+	for i := 0; i < 236; i++ {
+		id := strconv.Itoa(i)
+		rule, level := "rule-B", analyzers.SeverityMedium
+		if i < 21 {
+			rule, level = "rule-A", analyzers.SeverityHigh
+		}
+		items = append(items, finding("ruff", rule, id+".py", id, level, analyzers.CategorySecurity))
+	}
+	if _, err := s.db.SaveAnalyzerResult(ctx, scan.ID, database.AnalyzerRunInput{AnalyzerID: "ruff", Version: "test", State: "succeeded"}, items, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.CompleteScan(ctx, scan.ID, "completed", ""); err != nil {
+		t.Fatal(err)
+	}
+	check := func(query string, want ...int) {
+		t.Helper()
+		resp := get(t, s, http.MethodGet, "/api/v1/scans/"+scan.ID+"/findings?page=1&page_size=1&group_by=rule&status=new,persistent"+query)
+		var body struct {
+			Groups []database.FindingGroup
+			Total  int
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil || len(body.Groups) != len(want) {
+			t.Fatalf("%v: %s", err, resp.Body.String())
+		}
+		sum := 0
+		for i, n := range want {
+			if body.Groups[i].Count != n {
+				t.Fatalf("unexpected groups: %+v", body.Groups)
+			}
+			sum += n
+		}
+		if body.Total != sum {
+			t.Fatalf("total = %d, want %d", body.Total, sum)
+		}
+	}
+	check("", 21, 215)
+	check("&category=security&rule=rule-b", 215)
+	check("&severity=high", 21)
+	check("&missing_rule=true")
 }

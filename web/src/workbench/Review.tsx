@@ -4,11 +4,20 @@ import { useTask } from './useTask';
 import { useEffect, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { Button } from './Controls';
-import { Info, LockKeyhole, Download, GitPullRequest, ChevronRight, ListFilter, X } from 'lucide-react';
+import {
+  Info,
+  LockKeyhole,
+  Download,
+  GitPullRequest,
+  ChevronLeft,
+  ChevronRight,
+  ListFilter,
+  X,
+} from 'lucide-react';
 import { api, type CloudAIPreview } from '../api';
 import { useLoad } from '../hooks/useLoad';
 import { date, findingFixSuggestion, findingLocation, analyzerName } from '../lib/format';
-import type { Finding, Scan } from '../types';
+import type { Finding, FindingGroup, Scan } from '../types';
 import { Blank, Pending, Row, Sheet, CopyText, type Open } from './ui';
 
 const priorities = ['critical', 'high', 'medium', 'low', 'info'] as const;
@@ -57,9 +66,16 @@ export function Review(props: ReviewProps) {
     );
   return <Results {...props} key={scan.id} />;
 }
+function ruleLabel(group: FindingGroup) {
+  const label = title({ ...group, id: '', message: '' });
+  return label === 'Review this line' ? analyzerName(group.analyzer_id) : label;
+}
+
 function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
   const [params, setParams] = useState(() => new URLSearchParams(query));
   const [tab, setTab] = useState(query ? 'issues' : 'overview');
+  const [returnTo, setReturnTo] = useState<FindingGroup>();
+  const [selected, select] = useState<FindingGroup>();
   const [expanded, expand] = useState<string>();
   const [page, setPage] = useState(Math.max(1, Number(params.get('page')) || 1));
   const [initialDetail, setInitialDetail] = useState<'first' | 'last'>();
@@ -81,17 +97,24 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
   const scope = diff ? { diff_class: 'introduced', ...filters } : filters;
   // Facets cover the entire active result, even when a single category spans many pages.
   const totals = useLoad(
-    (signal) => api.findings(scan.id, { ...scope, status, page: '1', page_size: '1' }, { signal }),
+    (signal) =>
+      api.findings(scan.id, { ...scope, status, page: '1', page_size: '1', group_by: 'rule' }, { signal }),
     [scan.id, params],
   );
+  const groups = totals.data?.groups;
   const data = useLoad(
     async (signal) =>
-      expanded
+      expanded && (selected || !groups)
         ? api.findings(
             scan.id,
             {
               ...scope,
               ...(expanded === '*' ? {} : { category: expanded }),
+              ...(selected && {
+                analyzer: selected.analyzer_id,
+                severity: selected.severity,
+                ...(selected.rule_id ? { rule: selected.rule_id } : { missing_rule: 'true' }),
+              }),
               sort: 'severity',
               order: 'desc',
               status,
@@ -101,7 +124,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
             { signal },
           )
         : null,
-    [scan.id, params, page, expanded],
+    [scan.id, params, page, expanded, selected, groups],
   );
   const report = summary.data;
   const list = data.data;
@@ -112,7 +135,10 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
       </section>
     );
   const total = totals.data.total;
-  const categories = Object.entries(totals.data.facets?.category ?? {})
+  const byCategory: Record<string, number> = Object.create(null);
+  for (const group of groups ?? [])
+    byCategory[group.category] = (byCategory[group.category] ?? 0) + group.count;
+  const categories = Object.entries(groups ? byCategory : (totals.data.facets?.category ?? {}))
     .filter(([, n]) => n > 0)
     .sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
   if (total && !categories.length) categories.push(['*', total]);
@@ -140,6 +166,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
     history.replaceState(history.state, '', location.pathname + (search.size ? '?' + search : ''));
     setParams(search);
     expand(undefined);
+    select(undefined);
     setPage(1);
     setInitialDetail(undefined);
     close();
@@ -183,6 +210,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
   function switchTab(next: string) {
     setTab(next);
     expand(undefined);
+    select(undefined);
     setPage(1);
     setInitialDetail(undefined);
     if (filtered && next !== 'issues') reset();
@@ -330,64 +358,109 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
           </div>
         )}
         {!total && !filtered && <p>{warning || empty}</p>}
-        {categories.map(([key, count]) => (
-          <section key={key} className="category">
+        {selected && expanded ? (
+          <div className="locations-head">
             <button
-              className="category-toggle"
-              aria-expanded={expanded === key}
+              className="text"
               onClick={() => {
-                expand(expanded === key ? undefined : key);
+                select(undefined);
                 setPage(1);
                 setInitialDetail(undefined);
+                requestAnimationFrame(() =>
+                  document.querySelector<HTMLElement>('.rule-row[data-return]')?.focus(),
+                );
               }}
             >
-              <ChevronRight />
-              {key === '*' ? 'All issues' : priority(key.replaceAll('_', ' '))}
-              <span>{count.toLocaleString()}</span>
+              <ChevronLeft /> {priority(expanded.replaceAll('_', ' '))}
             </button>
-            {expanded === key &&
-              (!list || data.error ? (
-                <Pending resource={data} />
-              ) : !list.total ? (
-                <p>No matching issues</p>
-              ) : (
-                <Queue
-                  key={page + ':' + params.toString()}
-                  {...{ scan, list, page, initialDetail, missing, root }}
-                  turn={(next, detail) => {
-                    setInitialDetail(detail);
-                    setPage(next);
-                  }}
-                  blocked={!!blocked || !!dialog}
-                  advice={(issue) => <Advice scan={scan} issue={issue} />}
-                  evidence={(issue) => (
-                    <>
-                      <button
-                        className="tool issue-info"
-                        aria-label="Issue details"
-                        onClick={() => setDialog('evidence')}
-                      >
-                        <Info />
-                        Details
-                      </button>
-                      {dialog === 'evidence' && (
-                        <Evidence
-                          issue={issue}
-                          scan={scan}
-                          close={close}
-                          refresh={() => {
-                            reset();
-                            void totals.reload();
-                            void summary.reload();
-                          }}
-                        />
-                      )}
-                    </>
+            <span>{ruleLabel(selected)}</span>
+            <span className="location-count">{selected.count.toLocaleString()}</span>
+          </div>
+        ) : (
+          categories.map(([key, count]) => (
+            <section key={key} className="category">
+              <button
+                className="category-toggle"
+                aria-expanded={expanded === key}
+                onClick={() => {
+                  expand(expanded === key ? undefined : key);
+                  setPage(1);
+                  setInitialDetail(undefined);
+                }}
+              >
+                <ChevronRight />
+                {key === '*' ? 'All issues' : priority(key.replaceAll('_', ' '))}
+                <span>{count.toLocaleString()}</span>
+              </button>
+              {expanded === key &&
+                groups
+                  ?.filter((g) => g.category === key)
+                  .map((g) => (
+                    <button
+                      key={JSON.stringify([g.analyzer_id, g.rule_id, g.severity])}
+                      className="rule-row"
+                      data-return={g === returnTo || undefined}
+                      onClick={() => {
+                        setReturnTo(g);
+                        select(g);
+                        requestAnimationFrame(() =>
+                          document.querySelector<HTMLElement>('.locations-head button')?.focus(),
+                        );
+                      }}
+                    >
+                      <span className="rule-name">{ruleLabel(g)}</span>
+                      <span className={'rule-priority ' + g.severity}>{priority(g.severity)}</span>
+                      <span className="location-count">{g.count.toLocaleString()}</span>
+                      <ChevronRight />
+                    </button>
+                  ))}
+            </section>
+          ))
+        )}
+        {expanded &&
+          (selected || !groups) &&
+          (!list || data.error ? (
+            <Pending resource={data} />
+          ) : !list.total ? (
+            <p>No matching issues</p>
+          ) : (
+            <Queue
+              key={page + ':' + params.toString()}
+              showTitle={!selected}
+              {...{ scan, list, page, initialDetail, missing, root }}
+              turn={(next, detail) => {
+                if (!detail) document.querySelector('main')?.scrollTo?.(0, 0);
+                setInitialDetail(detail);
+                setPage(next);
+              }}
+              blocked={!!blocked || !!dialog}
+              advice={(issue) => <Advice scan={scan} issue={issue} />}
+              evidence={(issue) => (
+                <>
+                  <button
+                    className="tool issue-info"
+                    aria-label="Issue details"
+                    onClick={() => setDialog('evidence')}
+                  >
+                    <Info />
+                    Details
+                  </button>
+                  {dialog === 'evidence' && (
+                    <Evidence
+                      issue={issue}
+                      scan={scan}
+                      close={close}
+                      refresh={() => {
+                        reset();
+                        void totals.reload();
+                        void summary.reload();
+                      }}
+                    />
                   )}
-                />
-              ))}
-          </section>
-        ))}
+                </>
+              )}
+            />
+          ))}
       </Tabs.Content>
       {dialog === 'filter' && (
         <Sheet title="Filter issues" close={close}>

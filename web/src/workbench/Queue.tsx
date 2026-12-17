@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  ChevronDown,
   FileCode2,
   Flag,
   SkipForward,
@@ -14,20 +13,12 @@ import {
 import type { Finding, FindingPage, Scan } from '../types';
 import { findingLocation, analyzerName } from '../lib/format';
 import { editorUrl } from '../lib/editorUrl';
-import {
-  folder,
-  issueGroups,
-  issueTitle,
-  labels,
-  priority,
-  sensitive,
-  useDecisions,
-  type Decision,
-} from './decisions';
+import { folder, issueGroups, issueTitle, labels, sensitive, useDecisions, type Decision } from './decisions';
 import { Button } from './Controls';
 import { CopyText, Sheet } from './ui';
 
 type Props = {
+  showTitle: boolean;
   scan: Scan;
   list: FindingPage;
   page: number;
@@ -45,6 +36,7 @@ function filename(row: Finding) {
 const icons = { fix: Flag, clear: Check, skip: SkipForward };
 
 export function Queue({
+  showTitle,
   scan,
   list,
   page,
@@ -72,7 +64,6 @@ export function Queue({
   );
   const completed = !!rows.length && reviewed === rows.length && !initialDetail;
   const [inspect, setInspect] = useState(!!initialDetail);
-  const [collapsed, collapse] = useState<Set<string>>(() => new Set<string>());
   const [bulk, setBulk] = useState<Decision>();
   const [finished, finish] = useState(completed);
   const [pause, hold] = useState(false);
@@ -91,8 +82,8 @@ export function Queue({
   const more = Boolean(list.has_next || list.has_more || page * 50 < list.total);
   const nextOk = index + 1 < rows.length || more,
     prevOk = index > 0 || prior;
-  const range = many ? 'Showing ' + ((page - 1) * 50 + 1) + '–' + ((page - 1) * 50 + rows.length) : '';
-  const allSecrets = !many && list.total === rows.length && rows.every(sensitive);
+  const range =
+    (page - 1) * 50 + 1 + '–' + ((page - 1) * 50 + rows.length) + ' of ' + list.total.toLocaleString();
   useEffect(() => {
     const changed = () => hide(document.hidden);
     document.addEventListener('visibilitychange', changed);
@@ -120,12 +111,6 @@ export function Queue({
     if (n >= rows.length) {
       if (more) turn(page + 1, 'first');
       return;
-    }
-    const parent = groups.find((g) => g.items.includes(rows[n]));
-    if (parent && collapsed.has(parent.key)) {
-      const next = new Set(collapsed);
-      next.delete(parent.key);
-      collapse(next);
     }
     select(n);
     setInspect(true);
@@ -210,6 +195,41 @@ export function Queue({
           {reviewed === rows.length ? 'View summary' : reviewed + ' reviewed'}
         </button>
       )}
+      <div className="findings">
+        {rows.map((row, i) => {
+          const decision = marks.get(row.id),
+            Icon = decision ? icons[decision] : null;
+          return (
+            <button
+              className="item"
+              key={row.id}
+              aria-current={inspect && row.id === issue?.id}
+              onClick={() => change(i)}
+            >
+              <FileCode2 />
+              <span className="row-copy">
+                {showTitle && <span>{issueTitle(row)}</span>}
+                <span className="filename" title={findingLocation(row)}>
+                  {filename(row)}
+                </span>
+                {folder(row) !== '.' && <small>{folder(row)}</small>}
+              </span>
+
+              {row.start_line != null && (
+                <span className="line-no">{row.start_line ? 'Line ' + row.start_line : ''}</span>
+              )}
+              {Icon && decision && (
+                <span className="decision-state">
+                  <Icon className={'row-state ' + decision} aria-label={labels[decision]} />
+                  {labels[decision]}
+                </span>
+              )}
+              <ArrowRight className="indicator" />
+            </button>
+          );
+        })}
+        {!rows.length && <Button onClick={() => turn(1)}>First page</Button>}
+      </div>
       {many && (
         <div className="pages">
           <span>{range}</span>
@@ -217,80 +237,12 @@ export function Queue({
             <ArrowLeft />
             Previous
           </Button>
-          <span>
-            {page} / {Math.ceil(list.total / 50)}
-          </span>
           <Button disabled={!more} onClick={() => turn(page + 1)}>
             Next
             <ArrowRight />
           </Button>
         </div>
       )}
-      <div className="findings">
-        {groups.map((g) => {
-          const f = g.items[0],
-            single = g.items.length === 1,
-            expanded = !collapsed.has(g.key);
-          const showLine = single || g.items.some((row) => row.start_line !== f.start_line);
-          const showFolder = g.items.some((row) => folder(row) !== folder(f));
-          return (
-            <section className="group" key={g.key}>
-              {!single && (
-                <button
-                  className="group-label"
-                  aria-expanded={expanded}
-                  onClick={() => {
-                    const next = new Set(collapsed);
-                    if (expanded) next.add(g.key);
-                    else next.delete(g.key);
-                    collapse(next);
-                  }}
-                >
-                  <ChevronDown />
-                  <span>{allSecrets && groups.length === 1 ? 'Affected files' : g.label}</span>
-                  {groups.length > 1 && <span className="count">{g.items.length}</span>}
-                  {!showLine && !!f.start_line && <span className="count">Line {f.start_line}</span>}
-                  <span className={'level ' + f.severity}>{priority(f.severity)}</span>
-                </button>
-              )}
-              {(expanded || single) &&
-                g.items.map((row) => {
-                  const decision = marks.get(row.id),
-                    Icon = decision ? icons[decision] : null;
-                  return (
-                    <button
-                      className="item"
-                      key={row.id}
-                      aria-current={inspect && row.id === issue?.id}
-                      onClick={() => change(rows.indexOf(row))}
-                    >
-                      <FileCode2 />
-                      <span className="row-copy">
-                        {single && <span>{g.label}</span>}
-                        <span className="filename" title={findingLocation(row)}>
-                          {filename(row)}
-                        </span>
-                        {showFolder && folder(row) !== '.' && <small>{folder(row)}</small>}
-                      </span>
-                      {single && <span className={'level ' + row.severity}>{priority(row.severity)}</span>}
-                      {showLine && (
-                        <span className="line-no">{row.start_line ? 'Line ' + row.start_line : ''}</span>
-                      )}
-                      {Icon && decision && (
-                        <span className="decision-state">
-                          <Icon className={'row-state ' + decision} aria-label={labels[decision]} />
-                          {labels[decision]}
-                        </span>
-                      )}
-                      <ArrowRight className="indicator" />
-                    </button>
-                  );
-                })}
-            </section>
-          );
-        })}
-        {!rows.length && <Button onClick={() => turn(1)}>First page</Button>}
-      </div>
       {inspect && issue && (
         <Sheet
           title={finished ? (many ? 'Page reviewed' : 'Review complete') : 'Review issue'}

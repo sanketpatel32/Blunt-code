@@ -82,9 +82,18 @@ it('groups repeated findings and never loads a secret line', async () => {
     id: String(i),
     relative_path: 'sample' + i + '.ts',
   }));
-  vi.mocked(api.findings).mockResolvedValue({ items, total: 24, limit: 50, offset: 0, has_more: false });
+  vi.mocked(api.findings).mockResolvedValue({
+    items,
+    total: 24,
+    limit: 50,
+    offset: 0,
+    has_more: false,
+    groups: [{ ...issue, count: 24 }],
+  });
   await review({ ...scan, total_findings: 24 });
-  expect(host.querySelectorAll('.group-label')).toHaveLength(1);
+  expect(host.querySelectorAll('.rule-row')).toHaveLength(1);
+  expect(host.querySelector('.item')).toBeNull();
+  await click('.rule-row');
   expect(host.querySelectorAll('.item')).toHaveLength(24);
   expect(host.textContent).not.toContain('private example');
   expect(api.findingPreview).not.toHaveBeenCalled();
@@ -322,7 +331,7 @@ it('opens an overview and only fetches rows for the chosen category', async () =
     page_size: '50',
   });
   expect(host.querySelectorAll('.item')).toHaveLength(1);
-  await click('.category:last-child .category-toggle');
+  await click('.category-toggle[aria-expanded=true]');
   expect(host.querySelector('.item')).toBeNull();
 });
 it('scans an explicit PR even if listing fails and never submits on selection', async () => {
@@ -357,4 +366,38 @@ it('separates newly introduced PR issues from existing and fixed results', async
   expect(vi.mocked(api.findings).mock.lastCall?.[1].diff_class).toBe('introduced');
   await click('.result-actions button');
   expect(vi.mocked(api.findings).mock.lastCall?.[1].diff_class).toBe('existing');
+});
+
+it('groups all 236 locations before paging and restores the category on return', async () => {
+  const groups = [
+    { ...issue, rule_id: 'a', severity: 'high' as const, count: 21 },
+    { ...issue, rule_id: 'b', severity: 'medium' as const, count: 215 },
+  ];
+  vi.mocked(api.findings).mockImplementation(async (_, query) => ({
+    items: [issue],
+    total: query.rule ? 215 : 236,
+    groups,
+    limit: 1,
+    offset: 0,
+    has_more: true,
+  }));
+  await review({ ...scan, total_findings: 236 });
+  expect(Array.from(host.querySelectorAll('.rule-row .location-count'), (el) => el.textContent)).toEqual([
+    '21',
+    '215',
+  ]);
+  expect(host.querySelector('.pages')).toBeNull();
+  expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({ group_by: 'rule', page_size: '1' });
+  await click('.rule-row:last-child');
+  expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({
+    rule: 'b',
+    severity: 'medium',
+    analyzer: 'secrets',
+    category: 'security',
+    page: '1',
+  });
+  expect(host.querySelector('.pages')).toBeTruthy();
+  await click('.locations-head button');
+  expect(host.querySelectorAll('.rule-row')).toHaveLength(2);
+  expect(host.querySelector('.pages')).toBeNull();
 });
