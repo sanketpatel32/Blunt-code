@@ -340,3 +340,21 @@ it('scans an explicit PR even if listing fails and never submits on selection', 
   await click('.pr-form .check');
   expect(start).toHaveBeenCalledWith('shop', '123', 'local');
 });
+
+it('separates newly introduced PR issues from existing and fixed results', async () => {
+  const pr = { ...scan, kind: 'diff', pr_meta: { pr_number: 42 } };
+  vi.spyOn(api, 'diffSummary').mockResolvedValue({
+    scan_id: scan.id,
+    state: 'completed',
+    verdict: 'pass',
+    incomplete: false,
+    counts: { introduced: 0, related: 0, existing: 17, fixed: 2, not_evaluated: 0 },
+  });
+  await review(pr);
+  expect(host.textContent).toContain('PR #42');
+  expect(host.textContent).toContain('No new issues found');
+  expect(host.textContent).toContain('17 existing');
+  expect(vi.mocked(api.findings).mock.lastCall?.[1].diff_class).toBe('introduced');
+  await click('.result-actions button');
+  expect(vi.mocked(api.findings).mock.lastCall?.[1].diff_class).toBe('existing');
+});

@@ -65,6 +65,11 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
   const [initialDetail, setInitialDetail] = useState<'first' | 'last'>();
   const [dialog, setDialog] = useState<'filter' | 'evidence' | 'warnings' | null>(null);
   const summary = useLoad((signal) => api.reportSummary(scan.id, { signal }), [scan.id]);
+  const diff = scan.kind === 'diff';
+  const changes = useLoad(
+    async (signal) => (diff ? api.diffSummary(scan.id, { signal }) : null),
+    [scan.id, diff],
+  );
   const status = params.get('status') || 'new,persistent';
   const filters = Object.fromEntries(
     [...params].filter(
@@ -72,9 +77,11 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
     ),
   );
   const filtered = Object.keys(filters).length > 0 || status !== 'new,persistent';
+  // A PR also stores unchanged and fixed rows. Never count those as introduced.
+  const scope = diff ? { diff_class: 'introduced', ...filters } : filters;
   // Facets cover the entire active result, even when a single category spans many pages.
   const totals = useLoad(
-    (signal) => api.findings(scan.id, { ...filters, status, page: '1', page_size: '1' }, { signal }),
+    (signal) => api.findings(scan.id, { ...scope, status, page: '1', page_size: '1' }, { signal }),
     [scan.id, params],
   );
   const data = useLoad(
@@ -83,7 +90,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
         ? api.findings(
             scan.id,
             {
-              ...filters,
+              ...scope,
               ...(expanded === '*' ? {} : { category: expanded }),
               sort: 'severity',
               order: 'desc',
@@ -115,7 +122,11 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
     scan.kind !== 'diff' &&
     ((scan.total_findings != null && total !== scan.total_findings) ||
       (counts?.new != null && counts.persistent != null && counts.new + counts.persistent !== total));
-  const partial = scan.state === 'completed_with_warnings' || !!report.warnings?.length;
+  const partial =
+    !!changes.data?.incomplete ||
+    scan.diff_verdict === 'incomplete' ||
+    scan.state === 'completed_with_warnings' ||
+    !!report.warnings?.length;
   const warning = missing
     ? 'Project folder unavailable'
     : mismatch
@@ -162,11 +173,11 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
         : priority(scan.profile || 'Project') + ' scan';
   const empty =
     scan.kind === 'diff'
-      ? 'No issues listed for these changes'
+      ? 'No new issues found'
       : scan.profile === 'local'
         ? 'No local issues found'
         : 'No active issues found';
-  const severity = report.severity_counts;
+  const severity = diff ? undefined : report.severity_counts;
   const levels = priorities.filter((key) => severity?.[key]);
   const runs = scan.analyzer_runs ?? [];
   function switchTab(next: string) {
@@ -206,7 +217,11 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
         <div className="scan-stamp">
           {title} · {when(scan)}
         </div>
-        <h1>{!total ? warning || empty : total.toLocaleString() + (total === 1 ? ' issue' : ' issues')}</h1>
+        <h1>
+          {!total
+            ? warning || empty
+            : total.toLocaleString() + (diff ? ' new' : '') + (total === 1 ? ' issue' : ' issues')}
+        </h1>
         {warning &&
           (!total ? (
             <button className="text" onClick={() => setDialog('warnings')}>
@@ -259,7 +274,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
               )}
             </div>
             <button className="all-issues" onClick={() => switchTab('issues')}>
-              View all issues <ChevronRight />
+              {diff ? 'View new issues' : 'View all issues'} <ChevronRight />
             </button>
           </div>
         )}
@@ -269,7 +284,23 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
               Dismissed ({counts.suppressed})
             </button>
           )}
-          {!!report.comparison?.fixed_count && (
+          {diff &&
+            changes.data &&
+            (['related', 'existing', 'fixed', 'not_evaluated'] as const).map((key) =>
+              changes.data?.counts[key] ? (
+                <button
+                  key={key}
+                  className="text"
+                  onClick={() => {
+                    switchTab('issues');
+                    reset(new URLSearchParams({ diff_class: key }));
+                  }}
+                >
+                  {changes.data.counts[key].toLocaleString()} {key.replace('_', ' ')}
+                </button>
+              ) : null,
+            )}
+          {!diff && !!report.comparison?.fixed_count && (
             <button className="text" onClick={() => open('comparison')}>
               {report.comparison.fixed_count} fixed
             </button>
@@ -288,12 +319,13 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
         </button>
       </Tabs.Content>
       <Tabs.Content value="issues">
+        {diff && !filtered && <div className="scan-stamp">Introduced in these changes</div>}
         {filtered && (
           <div className="scan-stamp">
             {total.toLocaleString()} matches ·{' '}
-            {Object.values(filters)
+            {Object.values(scope)
               .concat(status === 'new,persistent' ? [] : [status])
-              .map(priority)
+              .map((label) => priority(label.replaceAll('_', ' ')))
               .join(' · ')}
           </div>
         )}
@@ -383,15 +415,29 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
                 ))}
               </select>
             </label>
-            <label className="row">
-              Status
-              <select name="status" defaultValue={status}>
-                <option value="new,persistent">Active</option>
-                <option value="new">New</option>
-                <option value="persistent">Still present</option>
-                <option value="suppressed">Dismissed</option>
-              </select>
-            </label>
+            {diff && (
+              <label className="row">
+                Change
+                <select name="diff_class" defaultValue={params.get('diff_class') ?? ''}>
+                  <option value="">Introduced</option>
+                  <option value="related">Related</option>
+                  <option value="existing">Existing</option>
+                  <option value="fixed">Fixed</option>
+                  <option value="not_evaluated">Not evaluated</option>
+                </select>
+              </label>
+            )}
+            {!diff && (
+              <label className="row">
+                Status
+                <select name="status" defaultValue={status}>
+                  <option value="new,persistent">Active</option>
+                  <option value="new">New</option>
+                  <option value="persistent">Still present</option>
+                  <option value="suppressed">Dismissed</option>
+                </select>
+              </label>
+            )}
             <div className="actions">
               <button type="button" className="text" onClick={() => reset()}>
                 Clear

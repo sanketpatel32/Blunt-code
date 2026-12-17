@@ -11,7 +11,7 @@ const profiles: Record<string, [string, string]> = {
   local: ['Local', 'Built-in checks only. No downloads.'],
   quick: ['Quick', 'A shorter set of checks for everyday changes.'],
   standard: ['Standard', 'Checks code and dependencies with matching tools.'],
-  deep: ['Deep', 'Runs additional checks and may take longer.'],
+  deep: ['Deep', 'Runs all enabled tools that apply to the selected files.'],
   pentest: ['Security', 'Checks the files for security issues. No live website is targeted.'],
 };
 type Setup = {

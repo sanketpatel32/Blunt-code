@@ -294,6 +294,7 @@ function Dismissed({ id }: { id: string }) {
 }
 function Pulls({ id, view }: { id: string; view: (s: string) => void }) {
   const [input, setInput] = useState('');
+  const [profile, setProfile] = useState('local');
   const prs = useLoad((signal) => api.pullRequests(id, undefined, { signal }), [id]);
   const { busy, run, feedback } = useTask();
   const unavailable = prs.error?.startsWith('WORKSPACE_REMOTE_UNSUPPORTED:')
@@ -309,7 +310,7 @@ function Pulls({ id, view }: { id: string; view: (s: string) => void }) {
         className="pr-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!busy && ref) void run(async () => view((await api.startPRScan(id, ref, 'local')).id));
+          if (!busy && ref) void run(async () => view((await api.startPRScan(id, ref, profile)).id));
         }}
       >
         <label htmlFor="pr-number">PR number or URL</label>
@@ -321,7 +322,23 @@ function Pulls({ id, view }: { id: string; view: (s: string) => void }) {
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
-        <p>Fetch the changes from the remote and check them locally. No comment will be posted.</p>
+        <div className="switcher" role="group" aria-label="PR scan type">
+          {['local', 'quick', 'standard', 'deep'].map((key) => (
+            <button
+              type="button"
+              key={key}
+              disabled={busy}
+              aria-pressed={profile === key}
+              onClick={() => setProfile(key)}
+            >
+              {key[0].toUpperCase() + key.slice(1)}
+            </button>
+          ))}
+        </div>
+        <p>
+          Fetch the PR and compare changes without posting a comment.
+          {profile !== 'local' && ' Tools may download and contact external services.'}
+        </p>
         {feedback}
         <div className="actions">
           <button className="small check" disabled={busy || !ref}>

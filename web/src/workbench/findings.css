@@ -526,3 +526,7 @@ dialog:has(> .sheet-content > .undo) > .tray h1 {
     border-top: 1px solid var(--line);
   }
 }
+
+.result-actions {
+  flex-wrap: wrap;
+}
