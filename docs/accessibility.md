@@ -28,7 +28,7 @@ All tests are in `web/src` (`npx vitest run`).
 | Live regions for loading/errors/counts | `src/App.test.tsx` (screen-reader loading label), `src/components/toasts.test.tsx` (role=status/alert, Escape dismiss, focus pauses countdown), plus per-page `role="status"` assertions (history, files, about, report foot) |
 | Charts carry text alternatives | `src/components/SeverityTrendChart.test.tsx` — SR summary, keyboard-focus tooltip, tooltip quiet for SR |
 | Non-color severity/status cues | Findings rows and filter chips pair a colored dot (`aria-hidden`) with the text label; `StatsOverview`/`HomePage` severity bars are `role="img"` with computed labels plus a text legend; scan states always render as visible text (`scanStateDisplay` labels); `prefers-contrast: more` adds severity row edges (`web/src/css/styles.css`) |
-| Reduced motion | Global kill switch in `web/src/css/animations.css` + `src/hooks/useCountUp.test.tsx` (count-up jumps under reduced motion) |
+| Reduced motion | Reduced-motion rules in `web/src/styles.css` |
 | Router edge behavior | `src/lib/router.test.ts` (all shapes, aliases, hostile ids stay inert data); `src/App.navigation.test.tsx` — popstate back/forward, unknown scan id renders the error panel (never executes the id), hostile `?q=` renders as an inert input value |
 | Locale behavior | `src/lib/i18n.test.tsx` — six locales ship labels/names; no orphan keys outside English; translated-missing → English → raw-key fallback; switching updates `<html lang>` and persists; no dictionary key shadows internal severity/state identifiers |
 

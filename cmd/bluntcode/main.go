@@ -541,7 +541,7 @@ func staticHandler() http.Handler {
 
 // assetLike reports whether a static-handler miss path refers to a concrete
 // file rather than a client-side route. Paths under /assets/ always do; at
-// the root the file's extension decides, so llms.txt and logo-showcase.html
+// the root the file's extension decides, so llms.txt and bluntcode-mark.svg
 // (which exist in the embed FS and never reach the fallback) keep working
 // while a missing favicon.ico or stale bundle 404s.
 func assetLike(name string) bool {
