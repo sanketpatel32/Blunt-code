@@ -24,11 +24,12 @@ import (
 	"time"
 
 	"bluntcode/internal/analyzers"
+	"bluntcode/internal/discovery"
 )
 
 const (
 	ID      = "todo"
-	version = "1.0.0"
+	version = "1.0.1"
 )
 
 const remediation = "Finish the tracked work and delete the marker, or move it into the issue tracker so the debt stays visible outside the code."
@@ -276,7 +277,7 @@ func readCapped(path string) (data []byte, binary bool, err error) {
 
 // scanFile detects markers in one file's content and caps the per-file result.
 func scanFile(rel string, data []byte) (diagnostics []rawDiagnostic, truncated bool) {
-	matches := detect(data)
+	matches := detect(data, discovery.Language(rel) == string(analyzers.LanguageMarkdown))
 	if len(matches) > maxFindingsPerFile {
 		matches = matches[:maxFindingsPerFile]
 		truncated = true

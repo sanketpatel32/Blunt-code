@@ -62,9 +62,13 @@ func TestMarkerDetection(t *testing.T) {
 		{"todo attribution near-miss missing follower", "// TODO(name). punctuation ends it", nil},
 		{"todo followed by period", "// TODO.", nil},
 		{"todo followed by hyphen", "// TODO-maybe", nil},
-		// A marker inside a string literal is accepted noise: the scan is
-		// line-oriented by design.
-		{"marker inside string literal", `const label = "TODO: ship it";`, []string{ruleTODO}},
+		{"marker inside string literal", `const label = "TODO: ship it";`, nil},
+		{"apostrophes in comment", "// don't TODO: forget what's left", []string{ruleTODO}},
+		{"placeholder panic", `panic("TODO: implement")`, []string{ruleTODO}},
+		{"placeholder throw", `throw new Error("FIXME: implement")`, []string{ruleFIXME}},
+		{"placeholder raise", `raise NotImplementedError('TODO: implement')`, []string{ruleTODO}},
+		{"double quoted docstring", `"""TODO: document"""`, []string{ruleTODO}},
+		{"single quoted docstring", `'''TODO: document'''`, []string{ruleTODO}},
 		// Multiple markers on one line each fire.
 		{"two markers one line", "// TODO: alpha FIXME: beta", []string{ruleTODO, ruleFIXME}},
 		{"repeated same marker one line", "// TODO first TODO second", []string{ruleTODO, ruleTODO}},
@@ -76,7 +80,7 @@ func TestMarkerDetection(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := rulesOf(detect([]byte(c.input)))
+			got := rulesOf(detect([]byte(c.input), false))
 			if len(got) != len(c.wantRules) {
 				t.Fatalf("detect(%q) rules = %v, want %v", c.input, got, c.wantRules)
 			}
@@ -91,7 +95,7 @@ func TestMarkerDetection(t *testing.T) {
 
 func TestMarkerLinesAreOneBasedPerOccurrence(t *testing.T) {
 	data := []byte("# TODO: first\nprint(1)\n# TODO: second\nprint(2)\n# TODO: third\n")
-	ms := detect(data)
+	ms := detect(data, false)
 	if len(ms) != 3 {
 		t.Fatalf("detect returned %d matches, want 3: %+v", len(ms), ms)
 	}
@@ -104,7 +108,7 @@ func TestMarkerLinesAreOneBasedPerOccurrence(t *testing.T) {
 
 func TestMatchPositionAndMessage(t *testing.T) {
 	data := []byte("import os\n  // FIXME: refactor this before release\nx = 1\n")
-	ms := detect(data)
+	ms := detect(data, false)
 	if len(ms) != 1 {
 		t.Fatalf("detect returned %d matches, want 1: %+v", len(ms), ms)
 	}

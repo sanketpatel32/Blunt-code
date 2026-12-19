@@ -22,6 +22,8 @@ records differ for older versions:
 ## [Unreleased]
 
 ### Fixed
+- Static security checks skip Markdown and plain text. The secrets detector still checks both. Comparisons and empty `innerHTML` assignments no longer trigger alerts. The revised HTML warning has a new fingerprint so that dismissing a false positive cannot silence a later assignment. Review previous suppressions for this rule after rescanning.
+- The task tracker skips quoted examples on a single line and fenced code in Markdown. Nearby task comments keep their original line and column.
 - The Windows portable install guide now checks the downloaded ZIP and launches the matching executable. The source build guide lists the Go and Node.js versions used by the project.
 - The quick start explains offline checks and the WebView2 requirement. The CI and contributor guides now point to published Linux packages and document how to capture the web app with the loopback harness.
 

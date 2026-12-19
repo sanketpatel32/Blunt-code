@@ -440,3 +440,24 @@ func TestUntrustedIgnoresBluntcodeInlineDirective(t *testing.T) {
 		t.Fatalf("untrusted scan findings = %d, want seeded finding", got)
 	}
 }
+
+func TestIgnoreExamplesButKeepRealMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		file, text   string
+		line, column int
+	}{
+		{"guide.markdown", "~~~~go\r\n~~~\r\n// BUG: example\r\n~~~~\r\nFIXME: restore docs", 5, 1},
+		{"label.ts", "const label = \"TODO: ship it\"; // FIXME: handle retry", 1, 35},
+		{"note.py", "status = 'BUG: sample'  # FIXME: handle retry", 1, 27},
+		{"test.go", "s := `// TODO: sample`\n/* FIXME: handle retry */", 2, 4},
+		{"view.js", "const url = 'https://example.test/BUG: path';\n// FIXME: handle retry", 2, 4},
+		{"README.md", "Use `TODO: example` in a comment.\n```ts\n// BUG: example\n```\n- FIXME: handle retry", 5, 3},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			got, _ := scanFile(tc.file, []byte(tc.text))
+			if len(got) != 1 || got[0].Rule != ruleFIXME || got[0].Line != tc.line || got[0].Column != tc.column {
+				t.Fatalf("diagnostics = %+v", got)
+			}
+		})
+	}
+}

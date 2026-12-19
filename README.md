@@ -268,11 +268,13 @@ bluntcode agent scan "C:\my-app" --profile quick --fail-on high+  # forces --jso
 | **Checkov** 3.3.16 | Terraform, Dockerfile, K8s, CloudFormation | IaC misconfigurations against 1000+ built-in policies (deep) |
 | **SonarQube** | Polyglot project-wide | Code smells, hotspots, metrics (cold boot ≤10 min, `BLUNTCODE_SONAR_STARTUP_TIMEOUT`) |
 | **Secrets** (built-in) | 40+ types inc. `.env`/Dockerfile/YAML | AWS, GitHub, Slack, JWT, Stripe, OpenAI, Anthropic, Azure |
-| **TODO** (built-in) | Code & config where comments exist | `TODO/FIXME/HACK/XXX/BUG` with owner `TODO(jane):` |
+| **TODO** (built-in) | Code, configuration and Markdown outside fenced examples | `TODO/FIXME/HACK/XXX/BUG` with owner `TODO(jane):` |
 | **License Scanner** (built-in) | LICENSE/COPYING + package.json/pyproject/Cargo/composer | Copyleft (AGPL high, GPL medium), file-vs-manifest conflicts, undeclared workspaces |
-| **Pentest Suite** (built-in) | All file types | Static OWASP Top 10 pattern pass (injection sinks, weak crypto, debug endpoints); dynamic probing runs in pentest scans given `--target <url>` (`dast-probe`) or via `bluntcode pentest probe` |
+| **Pentest Suite** (built-in) | Source and configuration files, excluding Markdown and plain text | Static OWASP Top 10 pattern pass (injection sinks, weak crypto, debug endpoints); dynamic probing runs in pentest scans given `--target <url>` (`dast-probe`) or via `bluntcode pentest probe` |
 
 **Profiles** · Local `bluntcode scan . --profile local` (built-in security and secrets only) · Quick `Ruff+Biome` · Standard `+Gitleaks+Semgrep+SonarQube+Pentest` · Deep `+OSV+Trivy+Checkov+Ruff extended` · Pentest `Deep + live DAST probe of --target <url>` (static-only without a target)
+
+The task tracker skips single-line quoted labels and Markdown code fences. It still reports markers in common placeholder errors such as `panic("TODO: implement")`. Static HTML findings ask you to check where a value came from. A match alone cannot establish that the value is unsafe.
 
 Ignore at source: `// bluntcode:ignore` or `// bluntcode:ignore secrets.aws-access-key-id reason: test key` · or suppress by fingerprint with reason (500 chars) · or `.bluntcodeignore` patterns (`dir/**`, `**/name`, basename, `#` comments, 1000/64 KiB cap).
 

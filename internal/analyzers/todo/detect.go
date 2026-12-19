@@ -11,6 +11,7 @@ package todo
 // todo.<marker> and the set is fixed unless a rule is retired deliberately.
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -52,11 +53,17 @@ var rulesByMarker = map[string]string{
 	"BUG":   ruleBUG,
 }
 
-// markerRe matches the tracked markers with word boundaries on both sides, so
-// markers that are part of a longer identifier (TODOS, TODONT, TODO_LIST,
-// BUGFIX) never fire. \b in RE2 is the ASCII word boundary, which is exactly
-// the letters/digits/underscore set identifiers are built from.
-var markerRe = regexp.MustCompile(`\b(TODO|FIXME|HACK|XXX|BUG)\b`)
+// Consume complete quoted examples before matching markers. Keep the original
+// bytes so columns and the message following a real marker stay intact.
+const quotedExample = `"(?:\\.|[^"\\])*"|(?:^|[[:space:](=,:\[])'(?:\\.|[^'\\])*'|` + "`[^`]*`"
+
+// A placeholder failure and a Python docstring can record real unfinished
+// work. Consume just their opening delimiter so markers remain visible.
+const taskOpener = `(?:\bpanic|\bthrow\s+new\s+Error|\bNotImplementedError)\s*\(\s*["']|"""|'''`
+
+var markerRe = regexp.MustCompile(taskOpener + "|" + quotedExample + `|\b(TODO|FIXME|HACK|XXX|BUG)\b`)
+
+var fenceRe = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 
 // match is one raw detection: the marker occurrence plus everything a finding
 // needs. The message never carries the raw line beyond the marker and its
@@ -73,7 +80,8 @@ type match struct {
 // detect runs the marker scan over one file's content, line by line. A marker
 // counts only when it is followed by a colon, whitespace, or the end of the
 // line: `TODO:` and `TODO refactor` are debt, `TODOS` and `TODOING` are not. // bluntcode:ignore
-func detect(data []byte) []match {
+func detect(data []byte, markdown bool) []match {
+	var fence []byte
 	var out []match
 	lineNo, lineStart := 1, 0
 	for lineStart < len(data) {
@@ -87,7 +95,19 @@ func detect(data []byte) []match {
 		if contentEnd > lineStart && data[contentEnd-1] == '\r' {
 			contentEnd--
 		}
-		out = append(out, detectLine(lineNo, data[lineStart:contentEnd])...)
+		line := data[lineStart:contentEnd]
+		if markdown {
+			if m := fenceRe.FindSubmatch(line); m != nil {
+				if fence == nil {
+					fence = m[1]
+				} else if bytes.HasPrefix(m[1], fence) && len(bytes.TrimSpace(line[len(m[0]):])) == 0 {
+					fence = nil
+				}
+			}
+		}
+		if fence == nil {
+			out = append(out, detectLine(lineNo, line)...)
+		}
 		lineNo++
 		lineStart = lineEnd + 1
 	}
@@ -100,7 +120,10 @@ func detect(data []byte) []match {
 // match and flows into the finding message verbatim.
 func detectLine(lineNo int, line []byte) []match {
 	var out []match
-	for _, loc := range markerRe.FindAllIndex(line, -1) {
+	for _, loc := range markerRe.FindAllSubmatchIndex(line, -1) {
+		if loc[2] < 0 {
+			continue
+		}
 		marker := string(line[loc[0]:loc[1]])
 		attribution, debt := followerCountsAsDebt(line, loc[1])
 		if !debt {
