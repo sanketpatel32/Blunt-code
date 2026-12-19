@@ -1,7 +1,8 @@
 # Contributing
 
-Use Go 1.26.3 or newer (the `go` line in `go.mod`) and Node.js 20.19+ or
-22.12+ (the engine range Vite 7 declares in `web/package-lock.json`). Run
+Use Go 1.26.3 or newer (the `go` line in `go.mod`) and Node.js 24 to match CI.
+Vite also accepts Node.js 20 from 20.19.0 onward, or Node.js 22.12.0 and later
+(`^20.19.0 || >=22.12.0` in `web/package-lock.json`). Run
 `powershell -File scripts\verify.ps1` before submitting changes — it is the
 whole local gate (gofmt, go vet, go build, go test, web typecheck, web tests,
 contrast audit). CI (`.github/workflows/ci.yml`) runs the same gates on every
@@ -14,10 +15,9 @@ modification.
 
 ## Linux and non-Windows development
 
-The **supported runtime** for real scans and the full desktop stack is **Windows
-10/11** (see README). On Linux, `openCore` / managed Sonar paths reject
-non-Windows hosts by design — you will not get a faithful “full backend + large
-corpus scan” loop without Windows.
+Use Windows 10 or 11 to test the desktop app and managed SonarQube.
+Linux AMD64 supports headless scans with the [Linux package](docs/ci.md#linux-package-ci-templates).
+Check [analyzer availability](docs/analyzers.md) before comparing results across platforms.
 
 **What you can still verify honestly on Linux (or macOS):**
 
@@ -45,24 +45,7 @@ control when seeding is off. Do **not** enable these in production or on real
 project databases — the endpoint is for isolated test data and bounded presets
 only.
 
-**Multi-width screenshots (opt-in):** with the API running and demo seed enabled,
-`cd web && BASE=http://127.0.0.1:8787 node e2e/visual-scale.mjs` (optional
-`DEMO_TOKEN=…`) seeds the `large` preset and writes PNGs under
-`/opt/cursor/artifacts/bluntcode-scale/`. This exercises the web shell against
-synthetic data; it does **not** replace Windows-native analyzer runs.
-
-**Home ledger paging (opt-in, Windows):** the full desktop server path requires
-Windows (managed Sonar bootstrap fails on Linux). On **Windows**, point
-`LOCALAPPDATA` at a **fresh empty directory** so the SQLite DB is isolated, set
-`BLUNTCODE_DEMO_SEED=1`, start `bluntcode --no-browser --port 9876`, then run:
-
-`cd web && BASE=http://127.0.0.1:9876 npm run verify:synthetic-board`
-
-This calls `POST /api/v1/system/seed-demo` (`large`), asserts each Overview
-ledger page renders **25** rows matching the footer range, checks that **Next**
-does not repeat workspace ids, and writes PNGs under
-`/opt/cursor/artifacts/bluntcode-synthetic-verify/` (set `SKIP_SHOTS=1` for
-assertions only). **Vitest** on any OS still pins the same contract with mocks.
+For multi-width screenshots with synthetic data, follow the [loopback harness guide](cmd/loopback-harness/README.md). Use a fresh data directory for each run.
 
 Version bumps move `internal/build/version.go`, `web/package.json`,
 `scripts/package.ps1`, `CHANGELOG.md` and every agent-doc copy together —

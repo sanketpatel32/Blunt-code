@@ -21,6 +21,10 @@ records differ for older versions:
 
 ## [Unreleased]
 
+### Fixed
+- The Windows portable install guide now checks the downloaded ZIP and launches the matching executable. The source build guide lists the Go and Node.js versions used by the project.
+- The quick start explains offline checks and the WebView2 requirement. The CI and contributor guides now point to published Linux packages and document how to capture the web app with the loopback harness.
+
 ## [0.54.0] - 2026-12-13
 
 ### Added
@@ -564,7 +568,7 @@ _Not tagged or released; these changes first shipped in 0.39.1._
 Thirteen loops, all found by measuring the rendered app in a real browser against
 a real corpus (10 workspaces, 2,899 findings, 13 scans) rather than by reading the
 source. Full write-up, with before/after numbers and a reproduction script, in
-[`UI_POLISH_153_LOOPS.md`](UI_POLISH_153_LOOPS.md).
+[`UI_POLISH_153_LOOPS.md`](https://github.com/sanketpatel32/Blunt-code/blob/240c367eecf5a78104c3abdc3411ece6af763523/UI_POLISH_153_LOOPS.md).
 
 ### Fixed
 - **The severity ramp existed, and three surfaces refused to use it.** `--color-sev-*` has been the app's ordered severity ramp since v0.19, but the Insights donut and the search facet each carried their own hand-rolled map, and each was wrong differently. The donut painted `critical` **and `high`** the same colour — the two worst bands indistinguishable, which is the one distinction a severity ramp exists to draw — painted `info` with `--color-success` (green is this app's *good*, so 608 informational findings read as "fine"), and painted `low` with the interactive accent blue. The search facet had the mirror bug: `low` **and** `info` were both faint ink, so the two mildest bands were indistinguishable in the one panel whose job is choosing between them. One `SEVERITY_COLOR` map in `lib/chartData.ts` now serves every surface, and a test asserts five distinct values with no severity wearing the accent or a success hue.

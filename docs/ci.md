@@ -141,10 +141,10 @@ or another system runtime. Replace `X.Y.Z` with the release version, verify
 the checksum before extracting, and set `XDG_DATA_HOME` to a workspace-local
 directory so the scan database and managed tools stay disposable.
 
-> **Not published yet.** Releases so far ship only the Windows zip, so the
-> download URLs below return 404 until a release includes the Linux tarball.
-> Until then, build it from source with `scripts/package-linux.sh` and host it
-> where your pipeline can fetch it.
+Choose a [release](https://github.com/sanketpatel32/Blunt-code/releases)
+that includes the Linux AMD64 archive and its matching checksum, such as
+[v0.54.0](https://github.com/sanketpatel32/Blunt-code/releases/tag/v0.54.0).
+Use the numeric version without the leading `v` in `BC_VERSION`.
 
 ### GitHub Actions pull-request diff gate
 

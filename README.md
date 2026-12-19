@@ -5,8 +5,8 @@
 <h1 align="center">Blunt Code</h1>
 
 <p align="center">
-  <strong>Your code has problems. Blunt Code names them.</strong><br/>
-  Local-first code quality & security scanning for Windows — no account or cloud connection required.
+  <strong>Check a Windows project for secrets and security issues locally.</strong><br/>
+  Start with the built-in checks, then add linters and dependency scans as needed.
 </p>
 
 <p align="center">
@@ -14,7 +14,6 @@
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0a66ff" alt="platform" />
   <img src="https://img.shields.io/badge/privacy-local%20by%20default-0a6522" alt="privacy" />
   <img src="https://img.shields.io/badge/license-MIT-8a8a8a" alt="license" />
-  <img src="https://img.shields.io/badge/UI-shadcn%20%2B%20Tailwind-111827" alt="ui" />
 </p>
 
 <p align="center">
@@ -41,9 +40,9 @@
 
 ## 🔍 What is this?
 
-- **Twelve analyzers, one app.** Ruff, Biome, Gitleaks, Semgrep, SonarQube, OSV Scanner (deep), Trivy (deep), Checkov (deep), the Pentest & Vulnerability Suite (static OWASP patterns + a live DAST probe on pentest scans given `--target`), plus built-in secrets, TODO/FIXME, and license detectors — one installer, zero `PATH` fights, no global Python/Java/Node.
-- **Everything stays on your machine.** Loopback-only server (`127.0.0.1`), findings in local SQLite, reports on disk. Offline after the first tool download.
-- **Built for real workflows.** Suppress at the source line, gate CI on `--fail-on high+`, diff against a baseline, export SARIF — then get back to writing code.
+- **Start offline.** Choose **Check project** or run `bluntcode scan . --profile local`. The built-in checks need no account or tool downloads.
+- **Choose additional checks.** [Advanced profiles](#-analyzers--profiles) add tools such as Ruff, Biome, Semgrep and SonarQube. Review the [network requests](docs/privacy.md) before enabling integrations.
+- **Use the results.** Inspect findings in the desktop app, compare against a baseline, export SARIF or gate CI with `--fail-on high+`.
 
 ```mermaid
 flowchart LR
@@ -60,6 +59,7 @@ flowchart LR
     C --> D9["Checkov"]
     C --> D10["License"]
     C --> D11["TODO"]
+    C --> D12["Pentest Suite"]
     D1 --> E["Dedup + fingerprint"]
     D2 --> E
     D3 --> E
@@ -71,6 +71,7 @@ flowchart LR
     D9 --> E
     D10 --> E
     D11 --> E
+    D12 --> E
     E --> F[("SQLite<br>local db")]
     F --> G["Reports<br>MD · HTML · SARIF · CSV · JSON"]
     F --> H["CI gate<br>exit 0 · 1 · 2 · 3 · 4 · 130"]
@@ -92,23 +93,31 @@ curl -fsSL -o "%TEMP%\install-bluntcode.cmd" https://github.com/sanketpatel32/Bl
 ```
 Installs to `%LOCALAPPDATA%\Programs\BluntCode`, verifies SHA-256, creates Start Menu shortcut, launches app. No admin.
 
-**Options** `install-latest.ps1 -Version 0.38.0 -Silent -DesktopShortcut -WhatIf -WaitForCloseSeconds 30`
+To preview the installation, download `install-latest.ps1` from the [latest release](https://github.com/sanketpatel32/Blunt-code/releases/latest), review it, then run `.\install-latest.ps1 -WhatIf` from its folder. If your PowerShell policy blocks downloaded scripts, use the portable ZIP below.
 
 **Portable ZIP**
 
-1. Download `BluntCode-0.38.0-windows-amd64.zip` + `.sha256` from [Releases](https://github.com/sanketpatel32/Blunt-code/releases/latest)
-2. Verify & run:
-```powershell
-$pkg='.\BluntCode-0.38.0-windows-amd64.zip'
-if((Get-FileHash $pkg -Algorithm SHA256).Hash -ne (Get-Content "$pkg.sha256").Split()[0]){throw 'checksum mismatch'}
-Expand-Archive $pkg -DestinationPath .\BluntCode -Force; .\BluntCode\BluntCode*\bluntcode.exe
-```
-> `irm | iex` never saves a `.ps1`, so ExecutionPolicy doesn't apply. For a saved `uninstall.ps1`: `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1`.
+1. From the [latest release](https://github.com/sanketpatel32/Blunt-code/releases/latest), save the Windows AMD64 ZIP and its matching `.zip.sha256` file in a new folder.
+2. Open PowerShell in that folder. This checks the download against the published checksum, extracts it and starts the app.
 
-**From source** — Go 1.26+ and Node 18+:
 ```powershell
-git clone https://github.com/sanketpatel32/Blunt-code.git; cd Blunt-code
-.\scripts\build.ps1; .\bluntcode.exe
+$zip = @(Get-ChildItem -File -Filter 'BluntCode-*-windows-amd64.zip')
+if ($zip.Count -ne 1) { throw 'Expected one Blunt Code Windows ZIP in this folder.' }
+$pkg = $zip[0]
+$expected = (Get-Content -LiteralPath "$($pkg.FullName).sha256" -Raw -ErrorAction Stop).Split(' ')[0]
+if ((Get-FileHash -LiteralPath $pkg.FullName -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
+    throw 'Checksum mismatch. Download both files again from the same release.'
+}
+Expand-Archive -LiteralPath $pkg.FullName -DestinationPath .\BluntCode -ErrorAction Stop
+& ".\BluntCode\$($pkg.BaseName)\bluntcode.exe"
+```
+
+**From source** — Use Go 1.26.3 or newer and Node.js 24 (the version used in CI). See [build requirements](CONTRIBUTING.md) for other supported Node.js versions.
+```powershell
+git clone https://github.com/sanketpatel32/Blunt-code.git
+Set-Location Blunt-code
+.\scripts\build.ps1
+.\bluntcode.exe
 ```
 
 ---
@@ -138,7 +147,7 @@ Keyboard: `g h/w/t/s/a` navigate · `n` add workspace · `/` search · `?` help 
 | **CI-grade CLI** | Profiles, gates, baselines, watch mode — see [CLI](#-cli) |
 | **Tested** | 1,100+ automated tests (Go + web) |
 
-<details><summary><strong>What's new in 0.23.x</strong> — provenance, coverage-aware baselines, hardened exports</summary>
+<details><summary><strong>How Blunt Code tracks scan coverage and protects exports</strong></summary>
 
 - **Auditable scan provenance (IMP-07..16 hardening theme)** — scan snapshots record content digests, effective configuration, analyzer/rule/parser versions, and dirty-tree state, so a stored result can be tied to the exact bytes that produced it.
 - **Coverage-aware baselines** — versioned fingerprints separate logical-issue from occurrence identity, and prior-scan comparisons mark findings `not_evaluated` instead of `Fixed` when the analyzer that would have caught them was disabled, failed, or excluded; incremental cache reuse keys on input digests and tool versions, never mtime alone.
@@ -152,7 +161,7 @@ Keyboard: `g h/w/t/s/a` navigate · `n` add workspace · `/` search · `?` help 
 
 ## 💻 CLI
 
-Blunt Code includes full headless CLI support for every core capability. Every operation in the web UI can be run from your terminal or CI/CD pipeline, with shared SQLite concurrency so CLI queries never conflict with a running GUI instance.
+Run scans, inspect results and export reports from a terminal or CI runner. The examples below assume `bluntcode` is on your PATH. In the extracted Windows folder, use `.\bluntcode.exe` instead.
 
 For exhaustive documentation, see the [CLI Reference Manual](docs/CLI.md) or visit `/cli` in the web application.
 
@@ -230,20 +239,7 @@ bluntcode cli [command]              # Interactive built-in command documentatio
 
 ### In CI — GitHub Actions
 
-```yaml
-quality:
-  runs-on: windows-latest
-  steps:
-    - uses: actions/checkout@v4
-    - name: Run Blunt Code Security Gate
-      run: |
-        bluntcode scan . --profile standard --fail-on high+ --format sarif --output audit.sarif
-    - name: Upload SARIF to GitHub Security Tab
-      uses: github/codeql-action/upload-sarif@v3
-      if: always()
-      with:
-        sarif_file: audit.sarif
-```
+The [Windows workflow](docs/ci.md#a-complete-github-actions-workflow) builds the scanner from this repository, isolates its data and uploads the report even when the gate fails. For a packaged Linux binary, see the [Linux CI templates](docs/ci.md#linux-package-ci-templates).
 
 ### For AI agents
 
@@ -310,10 +306,10 @@ Loopback only (`127.0.0.1`), no account, no telemetry. The only outbound request
 |---|---|
 | **OS** | Windows 10 / 11 64-bit (amd64) |
 | **Rights** | Standard user — no admin |
-| **Network** | Online only first run (tools download). Offline after |
-| **Deps** | None — no global Python/Java/Node required |
+| **Network** | Built-in local checks work offline. Tool downloads, vulnerability database updates and online integrations need network access. |
+| **Dependencies** | The desktop window uses Microsoft Edge WebView2. Use `--no-browser` for server-only mode. No global Python, Java or Node.js installation is required for the packaged app. |
 
-Cross-building or running pieces on Linux/macOS is possible for development, but **full scans, managed analyzers, and the official verify script target Windows** — see [CONTRIBUTING.md](CONTRIBUTING.md#linux-and-non-windows-development) for what to run where and how to interpret Linux `go test` vs. Windows verification.
+The desktop app and full verification script target Windows. For headless scans, the [CI guide](docs/ci.md) covers the Linux AMD64 package and [analyzer availability](docs/analyzers.md).
 
 ---
 
@@ -351,10 +347,11 @@ Installer auto-cleans Start Menu shortcut and refuses while app is running.
 
 ```powershell
 .\scripts\verify.ps1          # gofmt + vet + build + tests + web gates
-.\scripts\package.ps1 -Version 0.38.0
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) · [docs/architecture.md](docs/architecture.md) — shadcn tokens live in `web/src/tokens.css` (`--color-paper/ink/accent`, `--radius-*`, `--shadow-*`), components in `web/src/components/ui/*`.
+Maintainers can follow the [release checklist](docs/release.md) to build and sign packages.
+
+See the [contributor guide](CONTRIBUTING.md) and [architecture notes](docs/architecture.md). The desktop [workbench](web/src/workbench) defines its colors and spacing in [app.css](web/src/workbench/app.css).
 
 ---
 
