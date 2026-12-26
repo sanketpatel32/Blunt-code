@@ -1177,6 +1177,8 @@ func scanAnalyzerDisplayName(id string) string {
 		return "Semgrep"
 	case "duplication":
 		return "Duplicate code"
+	case "structure":
+		return "Project structure"
 	}
 	return id
 }

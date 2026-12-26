@@ -103,7 +103,7 @@ type Capability struct {
 // capabilityOrder is the presentation order (registry order).
 var capabilityOrder = []string{
 	"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy",
-	"iac-checkov", "semgrep", "duplication", "pentest", "secrets", "correctness", "todo", "license-scan",
+	"iac-checkov", "semgrep", "duplication", "structure", "pentest", "secrets", "correctness", "todo", "license-scan",
 	"dast-probe",
 }
 
@@ -161,6 +161,13 @@ var capabilityTable = map[string]Capability{
 		InputKinds: []InputKind{InputSource}, ManagedTool: "semgrep",
 		Network: NetworkNone, TimeoutClass: TimeoutFast,
 		Description: "Pattern-based security scanner running the bundled local rulepack; no rule downloads, metrics off.",
+	},
+	"structure": {
+		ID: "structure", DisplayName: "Project structure", Category: "code-quality",
+		Execution: ExecutionInProcess, Profiles: []string{ProfileLocal, ProfileStandard, ProfileDeep, ProfilePentest},
+		InputKinds: []InputKind{InputSource}, Network: NetworkNone,
+		TimeoutClass: TimeoutFast, Reuse: ReuseScopeWorkspace,
+		Description: "Find unused code, import cycles and dependency candidates in Go, JavaScript and TypeScript projects.",
 	},
 	"duplication": {
 		ID: "duplication", DisplayName: "Duplicate code", Category: "code-quality",

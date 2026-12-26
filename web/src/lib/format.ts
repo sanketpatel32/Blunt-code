@@ -170,7 +170,7 @@ export function scanStateDisplay(state?: string | null): { label: string; varian
  *  catalog ids and the bare short ids the backend sometimes reports map here,
  *  so a pill never shows a raw internal id. */
 export const analyzerDisplayNames: Record<string, string> = {
-  biome: 'Biome', ruff: 'Ruff', semgrep: 'Semgrep', sonarqube: 'SonarQube', duplication: 'Duplicate code',
+  biome: 'Biome', ruff: 'Ruff', semgrep: 'Semgrep', sonarqube: 'SonarQube', duplication: 'Duplicate code', structure: 'Project structure',
   'gitleaks-secrets': 'Gitleaks', gitleaks: 'Gitleaks', 'osv-dependencies': 'OSV', osv: 'OSV',
   'container-trivy': 'Trivy', trivy: 'Trivy', 'iac-checkov': 'Checkov', checkov: 'Checkov',
   'license-scan': 'License Scanner', correctness: 'Source checks', secrets: 'Secrets', pentest: 'Pentest', todo: 'Todo Scanner',

@@ -687,7 +687,7 @@ func (s *Service) prepareDiff(ctx context.Context, scan core.Scan, work core.Wor
 		return nil, err
 	}
 	makePolicy := func(root, kind string) ScanPolicy {
-		return ScanPolicy{Kind: kind, ForceUntrusted: req.Untrusted, RootOverride: root, IgnoreRules: req.IgnoreRules, AllowEmpty: true, ExcludeAnalyzers: []string{"license-scan", "duplication", "dast-probe"}}
+		return ScanPolicy{Kind: kind, ForceUntrusted: req.Untrusted, RootOverride: root, IgnoreRules: req.IgnoreRules, AllowEmpty: true, ExcludeAnalyzers: []string{"license-scan", "duplication", "structure", "dast-probe"}}
 	}
 	basePolicy := makePolicy(baseRoot, core.ScanKindDiffBase)
 	headPolicy := makePolicy(headRoot, core.ScanKindDiff)

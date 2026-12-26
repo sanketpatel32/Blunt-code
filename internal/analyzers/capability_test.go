@@ -8,7 +8,7 @@ import "testing"
 var shippedAnalyzerIDs = []string{
 	"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy",
 	"iac-checkov", "semgrep", "duplication", "pentest", "secrets", "correctness", "todo", "license-scan",
-	"dast-probe",
+	"dast-probe", "structure",
 }
 
 func TestCapabilityInventoryCoversShippedAnalyzers(t *testing.T) {
@@ -75,6 +75,7 @@ func TestProfileAllowsMatchesHistoricalGating(t *testing.T) {
 		{"iac-checkov", false, false, true, true},
 		{"semgrep", false, true, true, true},
 		{"duplication", false, false, true, true},
+		{"structure", false, true, true, true},
 		{"pentest", false, true, true, true},
 		{"secrets", false, true, true, true},
 		{"correctness", false, true, true, true},
@@ -170,7 +171,7 @@ func TestAllowedOfflineFollowsNetworkUse(t *testing.T) {
 
 func TestLocalCheckHasNoExternalTools(t *testing.T) {
 	for _, id := range append(shippedAnalyzerIDs, "future-tool") {
-		if ProfileAllows(ProfileLocal, id) != (id == "secrets" || id == "pentest" || id == "correctness") {
+		if ProfileAllows(ProfileLocal, id) != (id == "secrets" || id == "pentest" || id == "correctness" || id == "structure") {
 			t.Errorf("wrong local coverage for %s", id)
 		}
 	}

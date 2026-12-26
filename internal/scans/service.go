@@ -533,7 +533,7 @@ func (s *Service) run(ctx context.Context, scan core.Scan, work core.Workspace, 
 	if opts.Incremental {
 		incremental = s.prepareIncremental(ctx, scan, work, files, fileHashes, filesByLanguage)
 		if incremental != nil {
-			routing = scanRouting{files: incremental.changedByLanguage, full: filesByLanguage, incremental: true, anyChange: incremental.changedCount > 0}
+			routing = scanRouting{files: incremental.changedByLanguage, full: filesByLanguage, incremental: true, anyChange: incremental.workspaceChanged}
 		}
 	}
 	// The analyzer phase itself lives in executePolicy. The full-scan

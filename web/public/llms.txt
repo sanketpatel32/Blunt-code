@@ -1,11 +1,11 @@
 # Blunt Code — llms.txt for AI agents
 
 > Blunt Code checks local projects on Windows and Linux. Run `bluntcode agent scan . --profile local` for an offline JSON summary without opening a window.
-- **Version:** 0.62.0 (2026-12-27)
+- **Version:** 0.63.0 (2026-12-27)
 - **Repo:** https://github.com/sanketpatel32/Blunt-code
 - **Platform:** Windows 10/11 amd64 (desktop and CLI), Linux amd64 (CLI)
 - **License:** MIT (`LICENSE`), third-party notices (`THIRD_PARTY_NOTICES.md`)
-- **Latest release ZIP:** `BluntCode-0.62.0-windows-amd64.zip` + `.sha256` + `.sha256.sig`
+- **Latest release ZIP:** `BluntCode-0.63.0-windows-amd64.zip` + `.sha256` + `.sha256.sig`
 
 ## Agent skill and terminal scans
 
@@ -122,10 +122,10 @@ Auth: every route except `GET /api/v1/health` needs the per-launch token: `Autho
 
 ## Scan profiles & analyzers
 
-Use --profile local for built-in source checks (merge conflicts, duplicate JSON and YAML keys and invalid package.json or composer.json), secrets and static security checks without installing external tools.
+Use --profile local for built-in source checks (merge conflicts, duplicate JSON and YAML keys and invalid package.json or composer.json), project structure, secrets and static security checks without installing external tools. Filter by `--analyzer structure` in `findings list` to review unused Go functions, unreachable statements, import cycles, high import counts, long Go functions and possible unused exports, modules and npm dependencies. Confirm usage before deleting anything.
 
 - **quick:** ruff+biome
-- **standard:** quick + built-in source, secrets, static security, TODO and license checks + Gitleaks and Semgrep
+- **standard:** quick + built-in source, project structure, secrets, static security, TODO and license checks + Gitleaks and Semgrep
 - **deep:** standard + built-in duplicate detection + Ruff C901 and extended linting + Biome cognitive complexity + osv-dependencies (OSV Scanner lockfile CVE scan) + container-trivy (Trivy CVE/secrets/misconfig filesystem scan) + iac-checkov (Checkov Terraform/Dockerfile/K8s/CloudFormation policy scan)
 - **pentest:** deep + dast-probe (live HTTP probe of `--target <url>` / API `target_url`; skipped without a target; loopback-only offline)
 - **secrets:** AWS/GH/Slack/Google/JWT/Stripe/OpenAI/Anthropic/Azure, entropy + placeholder filtering, msg = `prefix + length` never secret

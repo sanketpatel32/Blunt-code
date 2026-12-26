@@ -116,7 +116,7 @@ Set-Location Blunt-code
 | Area | What you get |
 |---|---|
 | **Private by design** | Loopback-only server (`127.0.0.1`), per-launch bearer auth, zero telemetry (bundled analyzers' telemetry off too), opt-in update check, local SQLite at `%LOCALAPPDATA%\BluntCode\bluntcode.db` |
-| **14 analyzers, 5 profiles** | Built-in source checks, secrets, static pentest, TODO/FIXME, and license scanners, plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, built-in duplicate detection, and live DAST probing |
+| **15 analyzers, 5 profiles** | Built-in source checks, project structure, secrets, static pentest, TODO/FIXME, and license scanners, plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, built-in duplicate detection, and live DAST probing |
 | **Diff & PR review** | Merge-base `--diff BASE` scans, `pre-commit`/`pre-push` git hooks, GitHub & Bitbucket PR inbox with isolated git fetches, opt-in auto-poll, and preview-before-post summary comments |
 | **Scan comparison** | Inspect new, persistent and fixed findings by file and line. Search the entire comparison and copy matching locations. |
 | **Review filters** | Narrow issues by tool, category, rule, file path, priority and status. Save named filters locally per project. Undo or redo up to 50 decisions on a page. |
@@ -187,7 +187,7 @@ Agents sharing a Blunt Code data directory reserve different files. Use `list_cl
 
 `check_fix` previews an edit without starting a project scan. `verify_fix` can reuse unchanged files on Local and Quick scans. It requires a fresh check of the edited file and flags increases in findings there before releasing the claim.
 
-The default `local` profile runs source, secrets and static security checks offline. Append `"--profile", "quick"` for Ruff and Biome, or choose `standard` or `deep` for broader checks. These profiles may download tools or contact external services. Each server is limited to one directory and one profile. The agent uses its own permissions to edit files and run tests.
+The default `local` profile runs source, project structure, secrets and static security checks offline. Append `"--profile", "quick"` for Ruff and Biome, or choose `standard` or `deep` for broader checks. These profiles may download tools or contact external services. Each server is limited to one directory and one profile. The agent uses its own permissions to edit files and run tests.
 
 Use `list_findings` for every unsuppressed occurrence, including work another agent has claimed. Use `list_issues` for the grouped queue. Only issues marked `claimable` support automatic verification. See the [tool reference](docs/CLI.md#local-mcp-tools) for filters, coverage and privacy.
 
@@ -207,6 +207,7 @@ For future Windows sessions, use [agent setup](#for-ai-agents) with `--path` or 
 
 | Task | Command |
 |---|---|
+| Review unused code and dependencies after a Local scan | `bluntcode findings list <scan-id> --analyzer structure` |
 | Print the built-in agent guide | `bluntcode agent docs` |
 | Get a JSON summary without opening a window | `bluntcode agent scan . --profile local --fail-on high+` |
 | Read findings from that scan | `bluntcode findings list <scan-id> --json` |
@@ -248,6 +249,7 @@ Pinned versions come from [internal/tools/manifest.json](https://github.com/sank
 | **OSV Scanner** `2.8.1` | Managed (Win, Linux) | Lockfiles & manifests | Known CVEs matched against local per-ecosystem OSV databases |
 | **Trivy** `0.77.0` | Managed (Win) | Dependencies, Dockerfile, YAML, JSON, TOML | CVEs, secrets, and misconfigs; excluded in untrusted diff/PR scans |
 | **Checkov** `3.4.17` | Managed (Win) | Terraform, Dockerfile, K8s, CloudFormation | IaC policy checks (`--skip-download`, Prisma/update checks off) |
+| **Project structure** | Built-in (Win, Linux) | Go, JS/TS, private npm packages | [Dead code, dependency usage and import cycles](docs/analyzers.md#project-structure) |
 | **Duplicate code** | Built-in (Win, Linux) | Python, JS/TS | [Repeated blocks of 10 or more lines](docs/analyzers.md#duplicate-code-and-complexity), with both locations |
 | **DAST Probe** | Built-in (Win, Linux) | `--target <url>` | Live HTTP probe (security headers, CSP, CORS reflection, banners, exposed paths); loopback-only in offline mode |
 
@@ -255,9 +257,9 @@ Pinned versions come from [internal/tools/manifest.json](https://github.com/sank
 
 | Profile | Analyzers included | Notes |
 |---|---|---|
-| `local` | Source checks, Secrets, Pentest Suite | Offline, no downloads, no overall A–D grade |
+| `local` | Source checks, Project structure, Secrets, Pentest Suite | Offline, no downloads, no overall A–D grade |
 | `quick` | Ruff, Biome | Fast lint pass |
-| `standard` *(default)* | Ruff, Biome, Gitleaks, Semgrep, Pentest Suite, Source checks, Secrets, TODO, License Scanner | Balanced daily scan |
+| `standard` *(default)* | Ruff, Biome, Gitleaks, Semgrep, Pentest Suite, Source checks, Project structure, Secrets, TODO, License Scanner | Balanced daily scan |
 | `deep` | `standard` + OSV Scanner, Trivy, Checkov, duplicate code and Ruff/Biome complexity rules | Full static/SCA/IaC pass; first run downloads tools and vuln DBs |
 | `pentest` | `deep` + DAST Probe | Static-only unless `--target <url>` is passed |
 

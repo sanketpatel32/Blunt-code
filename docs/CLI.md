@@ -54,9 +54,9 @@ bluntcode scan <path> [options]
 
 ### Flags
 - `--profile local|quick|standard|deep|pentest`: Analyzer depth (default: `standard`).
-  - `local` runs built-in source, secret and static checks offline.
+  - `local` includes [project structure](analyzers.md#project-structure), source, secret and static checks offline.
   - `quick`: Fast lint pass only (Ruff, Biome).
-  - `standard`: Adds Semgrep, Gitleaks, source checks, the static pentest pattern pass, license-scan, and the built-in secrets/todo scans.
+  - `standard`: Adds Semgrep, Gitleaks, source checks, project structure, the static pentest pattern pass, license-scan, and the built-in secrets/todo scans.
   - `deep`: The full catalog — everything in standard plus OSV (dependency CVEs), Trivy (containers), Checkov (IaC), [duplicate blocks and complexity checks](analyzers.md#duplicate-code-and-complexity).
   - `pentest`: Everything in deep, plus the `dast-probe` analyzer: a live HTTP probe (security headers, CSP, CORS origin reflection, banner leaks, exposed sensitive paths) of the URL given with `--target`. Without `--target` the probe is skipped and the scan is static-only.
 - `--target <url>`: Pentest profile only. The running app the DAST probe requests; only that host is contacted (cross-host redirects are refused), and offline mode accepts loopback targets only.

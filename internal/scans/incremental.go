@@ -73,7 +73,8 @@ type incrementalState struct {
 	// added or modified files only, in discovery order like scanInputs.
 	changedByLanguage map[analyzers.Language][]string
 	// changedCount is the number of added plus modified files.
-	changedCount int
+	changedCount     int
+	workspaceChanged bool
 	// reusedFindings maps analyzer id to the previous scan's findings on
 	// unchanged files, and projectFindings maps analyzer id to the previous
 	// scan's path-less findings. Project-level findings cannot be attributed
@@ -276,6 +277,9 @@ func (s *Service) prepareIncremental(ctx context.Context, scan core.Scan, work c
 		state.changedCount++
 		state.changedByLanguage[analyzers.Language(file.Language)] = append(state.changedByLanguage[analyzers.Language(file.Language)], filepath.Join(work.RootPath, file.RelativePath))
 	}
+	// A deleted caller can leave a function unused or break a cycle without
+	// changing the contents of any remaining file.
+	state.workspaceChanged = state.changedCount > 0 || len(previousHashes) > len(state.unchanged)
 	for _, adapter := range s.registry.All() {
 		if len(filesForLanguages(state.changedByLanguage, adapter.SupportedLanguages()...)) > 0 {
 			state.changedForAnalyzer[adapter.ID()] = true
@@ -286,7 +290,7 @@ func (s *Service) prepareIncremental(ctx context.Context, scan core.Scan, work c
 		// any change anywhere re-runs them. scanRouting hands them the full
 		// selection; this flag keeps a failed walker from having stale
 		// findings copied forward as if its result were still authoritative.
-		if analyzers.ReusesWorkspaceScope(adapter.ID()) && state.changedCount > 0 {
+		if analyzers.ReusesWorkspaceScope(adapter.ID()) && state.workspaceChanged {
 			state.changedForAnalyzer[adapter.ID()] = true
 		}
 	}

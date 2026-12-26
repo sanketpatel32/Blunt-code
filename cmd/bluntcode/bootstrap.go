@@ -28,6 +28,7 @@ import (
 	"bluntcode/internal/analyzers/ruff"
 	"bluntcode/internal/analyzers/secrets"
 	"bluntcode/internal/analyzers/semgrep"
+	"bluntcode/internal/analyzers/structure"
 	"bluntcode/internal/analyzers/todo"
 	analyzerstrivy "bluntcode/internal/analyzers/trivy"
 	"bluntcode/internal/config"
@@ -276,6 +277,7 @@ func registerBuiltinAnalyzers(registry *analyzers.Registry, offline func() bool)
 	_ = registry.Register(secrets.New())
 	_ = registry.Register(correctness.Adapter{})
 	_ = registry.Register(duplication.Adapter{})
+	_ = registry.Register(structure.Adapter{})
 	_ = registry.Register(todo.New())
 	_ = registry.Register(license.New())
 	probe := dastprobe.New()

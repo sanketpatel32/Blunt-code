@@ -33,6 +33,8 @@ PowerShell assigns only stdout to `$raw`. If your host merges streams, add `2> $
 
 ## Inspect and verify
 
+For dead code, import cycles or dependency cleanup in Blunt Code 0.63+, run the Local profile from the project root. Filter with `bluntcode findings list <scan-id> --analyzer structure --json` or `list_findings` with `analyzer: "structure"`. Confirm usage across build variants, aliases, scripts and dynamically loaded code before proposing a removal. Structure findings require review. After authorized changes, rerun the project scan and tests.
+
 The scan JSON is a summary. Only query findings with a nonempty `scan_id` from this run. Omitting it can select a different scan.
 
 ```powershell

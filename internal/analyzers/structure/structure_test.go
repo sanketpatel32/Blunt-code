@@ -1,0 +1,122 @@
+package structure
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"bluntcode/internal/analyzers"
+)
+
+func inspect(t *testing.T, sources map[string]string) []analyzers.Finding {
+	t.Helper()
+	root := t.TempDir()
+	req := analyzers.ScanRequest{WorkspaceRoot: root}
+	for file, body := range sources {
+		name := filepath.Join(root, file)
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		req.Files = append(req.Files, name)
+	}
+	a := Adapter{}
+	plan, err := a.Plan(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := a.Run(t.Context(), plan, nil)
+	if err != nil || len(result.Warnings) != 0 {
+		t.Fatal(err, result.Warnings)
+	}
+	rows, _, err := a.Normalize(t.Context(), result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Fingerprint == "" || r.StartLine < 1 || sources[r.RelativePath] == "" || r.AnalyzerID != ID {
+			t.Fatal(r)
+		}
+	}
+	return rows
+}
+
+func TestGoPackage(t *testing.T) {
+	rows := inspect(t, map[string]string{
+		"app/a.go":      "package app\nfunc used(){}\nfunc unused(){}\nfunc init(){}\nfunc Exported(){}\ntype S int\nfunc(s S) method(){}\nfunc publicCall(){return; println(1)}",
+		"app/b_test.go": "package app\nfunc helper(){used();publicCall()}",
+		"other/x.go":    "package other\nfunc Example(){unused()}",
+	})
+	if len(rows) != 2 || rows[0].RuleID != "unreachable-statement" || rows[0].StartLine != 8 || rows[1].RuleID != "unused-function" || rows[1].StartLine != 3 {
+		t.Fatal(rows)
+	}
+}
+
+func TestModules(t *testing.T) {
+	rows := inspect(t, map[string]string{
+		"package.json": `{"private":true,"dependencies":{"@org/ui":"1","used":"2","stale":"3","runner":"4","plugin":"5"},"scripts":{"build":"runner build"},"optionalDependencies":{"plugin":"5"}}`,
+		"a.ts": `import {
+			one as renamed
+		} from './b.js'
+		import '@org/ui/icon'
+		require('used/subpath')
+		// import 'stale'
+		const text = "import 'stale'"
+		`,
+		"b.ts":         "export const one=1;\nexport function two(){}\nexport * from './sub'",
+		"sub/index.ts": "import '../a'",
+	})
+	if len(rows) != 3 || rows[0].RuleID != "import-cycle" || !strings.Contains(rows[0].Message, "a.ts -> b.ts -> sub/index.ts -> a.ts") || rows[1].RuleID != "unused-export" || rows[1].StartLine != 2 || rows[2].RuleID != "unused-dependency" || !strings.Contains(rows[2].Message, "stale") {
+		t.Fatal(rows)
+	}
+}
+
+func TestConservativeRouting(t *testing.T) {
+	rows := inspect(t, map[string]string{
+		"package.json":        `{"private":true,"dependencies":{"lazy":"1","used":"2"}}`,
+		"src/a.ts":            `import type {T} from './b'; import('lazy'); import * as stuff from './z'; require("used")`,
+		"src/b.ts":            `import './a'; export type T = string`,
+		"src/z.ts":            `export function available(){}; import('./a')`,
+		"nested/package.json": `{"private":true,"dependencies":{"dynamic":"2"}}`,
+		"nested/index.ts":     "require(pluginName)",
+		"public/package.json": `{"dependencies":{"peer":"1"}}`,
+		"public/entry.js":     "import {a} from './api'",
+		"public/api.js":       "export const b=3",
+	})
+	if len(rows) != 0 {
+		t.Fatal(rows)
+	}
+}
+
+func TestThresholds(t *testing.T) {
+	var imports strings.Builder
+	for i := range 25 {
+		fmt.Fprintf(&imports, "import 'p%d';\n", i)
+	}
+	rows := inspect(t, map[string]string{"large.go": "package large\nfunc Big(){\n" + strings.Repeat("println()\n", 100) + "}", "large.ts": imports.String()})
+	if len(rows) != 2 || rows[0].RuleID != "long-function" || rows[1].RuleID != "high-fan-out" {
+		t.Fatal(rows)
+	}
+}
+
+func TestPrivateHelperAndDependencyLocations(t *testing.T) {
+	files := map[string]string{
+		"package.json":       "{\n\"private\":true,\n\"dependencies\":{\n\"leftover\":\"1\"\n}}",
+		"src/main.ts":        "import {type T} from './lib/value'\nexport {T}\nimport './next'",
+		"src/lib/value.ts":   "import '../main'\nexport type T = number",
+		"src/next.ts":        "export const x=1",
+		"src/helpers/old.ts": "export const obsolete=1",
+	}
+	rows := inspect(t, files)
+	if len(rows) != 2 || rows[0].RuleID != "unreferenced-module" || rows[0].RelativePath != "src/helpers/old.ts" || rows[1].StartLine != 4 {
+		t.Fatal(rows)
+	}
+	files["src/main.ts"] += "\nimport.meta.glob('./helpers/*.ts')"
+	if rows := inspect(t, files); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+}

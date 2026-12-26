@@ -17,11 +17,30 @@ import (
 	"testing"
 
 	"bluntcode/internal/analyzers"
+	"bluntcode/internal/analyzers/structure"
 	"bluntcode/internal/config"
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
 	"bluntcode/internal/events"
 )
+
+func TestStructureRechecksWhenLastCallerIsDeleted(t *testing.T) {
+	f := newIncrementalFixture(t, []analyzers.Analyzer{structure.Adapter{}}, map[string]string{
+		"lib.go":    "package lib\nfunc helper(){}",
+		"caller.go": "package lib\nfunc Public(){helper()}",
+	})
+	first := f.waitForTerminal(t, f.startScanWithOptions(t, ScanOptions{}).ID)
+	if first.State != "completed" || first.TotalFindings != 0 {
+		t.Fatal(first.State, first.TotalFindings)
+	}
+	if err := os.Remove(filepath.Join(f.work.RootPath, "caller.go")); err != nil {
+		t.Fatal(err)
+	}
+	second := f.waitForTerminal(t, f.startScanWithOptions(t, ScanOptions{Incremental: true}).ID)
+	if second.State != "completed" || second.Snapshot.Incremental == nil || second.TotalFindings != 1 {
+		t.Fatal(second.State, second.TotalFindings)
+	}
+}
 
 // fileEchoAnalyzer is a deterministic per-file fake: Normalize emits one
 // finding per file of the most recent Plan call, with the file's content in

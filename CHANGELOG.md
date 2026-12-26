@@ -19,6 +19,14 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.63.0] - 2026-12-27
+
+### Added
+- Eight [Project structure checks](docs/analyzers.md#project-structure) run offline. Find circular JavaScript and TypeScript imports, unused export and module candidates, and potentially unused npm dependencies in private packages. Go checks cover unused private functions, unreachable statements and long functions. Both ecosystems report files with many imports.
+
+### Fixed
+- Incremental scans refresh workspace-wide checks when a file disappears, even if the remaining files are unchanged.
+
 ## [0.62.0] - 2026-12-27
 
 ### Added

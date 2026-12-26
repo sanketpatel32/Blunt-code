@@ -3,6 +3,27 @@
 
 Local checks run inside Blunt Code. Managed linters and scanners run as child processes with separate arguments. Each analyzer reports findings in the same format.
 
+## Project structure
+
+Run `bluntcode agent scan . --profile local` from the project root. Use the returned ID with `bluntcode findings list <scan-id> --analyzer structure`. The analyzer reads selected files without executing your code, installing packages or contacting a registry.
+
+| Rule | What it reports |
+|---|---|
+| `import-cycle` | A chain of relative JavaScript or TypeScript imports that leads back to an active module. The finding points to the closing import. |
+| `unreachable-statement` | A statement immediately after a Go return in the same block. Labeled statements are skipped. |
+| `unused-function` | An unexported Go function whose identifier has no other reference in selected files of the same package. Methods, entry points and test helpers are skipped. |
+| `unused-export` | A named declaration in a module with known named importers, where none of those imports use the name. |
+| `unreferenced-module` | A helper with named exports in a `lib`, `utils` or `helpers` folder with no incoming relative imports in an otherwise linked private package. |
+| `unused-dependency` | A runtime dependency in a private npm package with no detected use in imports or package scripts. Peer and optional dependencies are skipped. |
+| `high-fan-out` | A file with at least 25 direct imports in Go or 25 distinct module paths in JavaScript or TypeScript. |
+| `long-function` | A Go function or method longer than 100 lines, including comments and blank lines. |
+
+Cycles and unreachable statements have medium severity. The other findings are low-severity review suggestions. Check build tags, generated callers, package entry points, path aliases, plugins and framework conventions before removing anything. The Go checker reads syntax without type checking. The JavaScript and TypeScript checker recognizes common literal imports, re-exports and `require` calls. Type-only imports and lazy `import()` calls count as usage without adding a runtime cycle edge.
+
+Unused export, module and dependency suggestions require `"private": true` in the nearest selected `package.json`. Nonliteral imports can disable those suggestions. Read failures and parse errors in Go suppress unused-code suggestions. The analyzer limits reads to 2 MiB per file and 64 MiB total, bounds the file set and import graph, and caps results at 3,000 findings.
+
+Local, Standard, Deep and Security scans include this analyzer. Incremental scans reconsider relationships after additions, edits or deletions. Diff and pull request scans omit it because the changed files alone cannot establish project-wide usage.
+
 ## Duplicate code and complexity
 
 Full **Deep** and **Security** (`pentest`) scans use three complementary checks.
@@ -48,7 +69,7 @@ The analyzer reports at most 500 findings per file and 10,000 per run. An unread
 | OSV Scanner 2.8.1 | Managed raw executable | Managed raw binary |
 | Trivy 0.77.0 | Managed zip | Not available yet |
 | Checkov 3.4.17 | Managed uv + wheel | Not available yet |
-| Built-in source checks, duplicate code, secrets, TODO, license, static pentest, and DAST probe | In-process | In-process |
+| Built-in source checks, project structure, duplicate code, secrets, TODO, license, static pentest, and DAST probe | In-process | In-process |
 
 The uv 0.14.0 support tool is managed on both Windows x64 and Linux x64 for
 the private Semgrep/Checkov Python installations; it is not an analyzer. A

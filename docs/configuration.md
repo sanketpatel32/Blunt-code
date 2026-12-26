@@ -82,7 +82,7 @@ Choose a profile with `--profile` or **Scan project**. The desktop calls the `pe
 
 | Profile | Scope |
 |---|---|
-| `local` | Built-in source, secret and static security checks without downloads |
+| `local` | Built-in source, project structure, secret and static security checks without downloads |
 | `quick` | Ruff and Biome for the matching languages |
 | `standard` | Local and Quick plus Gitleaks, Semgrep, TODO and license checks |
 | `deep` | Standard plus duplicate blocks, complexity, OSV, Trivy and Checkov when applicable |

@@ -61,7 +61,7 @@ export function ScanReviewDialog({ workspaceId, workspaceName, profile, confirmL
             {plan.analyzers.filter((row) => !row.planned).map((row) => <p key={row.id}>{row.display_name} - {row.reason}</p>)}
           </details>}
           {setup && setup.tools > 0 && setupRows.length > 0 && <p className="availability-note"><strong>First run setup:</strong> {setupNames} {setupRows.length === 1 ? 'needs' : 'need'} managed tools; expect {setupSize}. This can take several minutes.</p>}
-          {profile === 'local' && <p>Only built-in static security and secret checks run. No tool downloads.</p>}
+          {profile === 'local' && <p>Checks source files, project structure, secrets and security patterns offline.</p>}
           <label className="scan-review-incremental">
             <input type="checkbox" checked={incremental} onChange={(event) => setIncremental(event.target.checked)} />
             <span>Incremental — re-scan only files changed since the last completed scan (falls back to a full scan when there is none)</span>

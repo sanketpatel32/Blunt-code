@@ -171,7 +171,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
           : mismatch ? 'Review findings'
           : total === 0
             ? incomplete ? 'No findings' : current.profile === 'local' ? 'No local findings' : 'No active findings'
-            : localCheck ? 'Local security findings' : bandFor(riskGrade(score)).label;
+            : localCheck ? 'Local findings' : bandFor(riskGrade(score)).label;
   /* Real counts, still exact. `count()` formats 2899 as "2,899" for reading;
      the aria-label keeps the raw digits so assistive tech is not read a
      comma-separated number one character at a time. */
@@ -214,7 +214,7 @@ export function ScanPage({ id, go, notify }: { id: string; go?: (r: Route) => vo
               {/* The scan's identity rides the meta line under the verdict,
                   not an eyebrow above it (54): profile, outcome, then times. */}
               <span className={`scan-state-badge variant-${state.variant}`}>{state.label}</span>
-              <span>{current.profile === 'local' ? 'Secrets and static security only' : (current.profile || 'Unknown') + ' profile'}</span>
+              <span>{current.profile === 'local' ? 'Built-in offline checks' : (current.profile || 'Unknown') + ' profile'}</span>
               <span>Started {startedText}</span>
               <span aria-hidden="true">·</span>
               <span>{live ? `elapsed ${durationText}` : durationText}</span>
