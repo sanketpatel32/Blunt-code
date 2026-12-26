@@ -25,7 +25,7 @@ function palette(block) {
     [...block.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/gi)].map(([, name, hex]) => [name, linear(hex)]),
   );
 }
-const colors = palette(css);
+const [dark, light] = css.split(":root[data-theme='light']");
 let failures = 0;
 function check(name, bg, fg, min = 4.5) {
   const r = ratio(bg, fg);
@@ -41,11 +41,16 @@ function check(name, bg, fg, min = 4.5) {
 }
 console.log('pair'.padEnd(64), 'ratio   AA-normal(4.5)');
 
-for (const ink of ['text', 'secondary', 'weak', 'blue', 'amber', 'green']) {
-  for (const bg of ['bg', 'surface', 'raised', 'rail'])
-    check(ink + ' on ' + bg, colors[bg], colors[ink]);
+for (const [theme, colors] of [
+  ['Dark', palette(dark)],
+  ['Light', { ...palette(dark), ...palette(light.split('}')[0]) }],
+]) {
+  console.log(theme);
+  for (const ink of ['text', 'secondary', 'weak', 'blue', 'amber', 'green', 'critical', 'high', 'low']) {
+    for (const bg of ['bg', 'surface', 'raised', 'rail']) check(ink + ' on ' + bg, colors[bg], colors[ink]);
+  }
+  check('Primary action', colors.accent, linear('#ffffff'));
 }
-check('Primary action', colors.accent, linear('#ffffff'));
 if (failures) {
   console.error(`${failures} pairing(s) below WCAG AA.`);
   process.exitCode = 1;

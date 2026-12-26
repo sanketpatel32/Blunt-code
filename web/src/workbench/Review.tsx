@@ -8,7 +8,14 @@ import {
   Info,
   LockKeyhole,
   Download,
-  GitPullRequest,
+  ArrowUpRight,
+  CircleCheck,
+  CodeXml,
+  LayoutDashboard,
+  ListChecks,
+  TriangleAlert,
+  Workflow,
+  Wrench,
   ChevronLeft,
   ChevronRight,
   ListFilter,
@@ -18,7 +25,7 @@ import { api, type CloudAIPreview } from '../api';
 import { useLoad } from '../hooks/useLoad';
 import { date, findingFixSuggestion, findingLocation, analyzerName } from '../lib/format';
 import type { Finding, FindingGroup, Scan } from '../types';
-import { Blank, Pending, Row, Sheet, CopyText, type Open } from './ui';
+import { Blank, Pending, Row, Sheet, type Open } from './ui';
 
 const priorities = ['critical', 'high', 'medium', 'low', 'info'] as const;
 const when = (s: Scan) => {
@@ -102,14 +109,15 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
     [scan.id, params],
   );
   const groups = totals.data?.groups;
+  const queue = tab === 'queue';
   const data = useLoad(
     async (signal) =>
-      expanded && (selected || !groups)
+      queue || (expanded && (selected || !groups))
         ? api.findings(
             scan.id,
             {
               ...scope,
-              ...(expanded === '*' ? {} : { category: expanded }),
+              ...(expanded && expanded !== '*' ? { category: expanded } : {}),
               ...(selected && {
                 analyzer: selected.analyzer_id,
                 severity: selected.severity,
@@ -124,7 +132,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
             { signal },
           )
         : null,
-    [scan.id, params, page, expanded, selected, groups],
+    [scan.id, params, page, expanded, selected, groups, queue],
   );
   const report = summary.data;
   const list = data.data;
@@ -149,6 +157,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
     ((scan.total_findings != null && total !== scan.total_findings) ||
       (counts?.new != null && counts.persistent != null && counts.new + counts.persistent !== total));
   const partial =
+    (diff && (!!changes.error || changes.loading)) ||
     !!changes.data?.incomplete ||
     scan.diff_verdict === 'incomplete' ||
     scan.state === 'completed_with_warnings' ||
@@ -175,6 +184,14 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
     <Sheet title="Check details" close={close}>
       {missing && <p>These are saved results. Restore the project folder to check again.</p>}
       {mismatch && <p>The saved total differs from the issue list. Run another check to confirm.</p>}
+      {changes.error && (
+        <p>
+          Couldn’t load the comparison.{' '}
+          <button className="text" onClick={changes.reload}>
+            Retry comparison
+          </button>
+        </p>
+      )}
       {report.warnings?.map((s, i) => (
         <p key={i}>{s}</p>
       ))}
@@ -184,12 +201,6 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
         </Row>
       ))}
     </Sheet>
-  );
-  const details = warning && (
-    <button className="text" onClick={() => setDialog('warnings')}>
-      <Info />
-      {warning}
-    </button>
   );
   const title = scan.pr_meta?.pr_number
     ? 'PR #' + scan.pr_meta.pr_number
@@ -204,8 +215,14 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
       : scan.profile === 'local'
         ? 'No local issues found'
         : 'No active issues found';
-  const severity = diff ? undefined : report.severity_counts;
-  const levels = priorities.filter((key) => severity?.[key]);
+  const severity = groups?.length
+    ? Object.fromEntries(
+        priorities.map((key) => [key, groups.reduce((n, g) => n + (g.severity === key ? g.count : 0), 0)]),
+      )
+    : diff
+      ? undefined
+      : report.severity_counts;
+  const levels = priorities.filter((key) => severity?.[key] != null);
   const runs = scan.analyzer_runs ?? [];
   function switchTab(next: string) {
     setTab(next);
@@ -213,98 +230,251 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
     select(undefined);
     setPage(1);
     setInitialDetail(undefined);
-    if (filtered && next !== 'issues') reset();
+    if (filtered && next !== 'issues' && next !== 'queue') reset();
   }
+  function drill(fields: Record<string, string>) {
+    switchTab('issues');
+    reset(new URLSearchParams(fields));
+    if (fields.category) expand(fields.category);
+  }
+  const filterHead = (
+    <div className="heading list-heading">
+      <div>
+        <h1>{queue ? 'Review queue' : 'Issues'}</h1>
+        {(diff || filtered) && (
+          <div className="scan-stamp">
+            {diff && title + ' · '}
+            {filtered
+              ? total.toLocaleString() +
+                (total === 1 ? ' match · ' : ' matches · ') +
+                Object.values(scope)
+                  .concat(status === 'new,persistent' ? [] : [status])
+                  .map((label) => priority(label.replaceAll('_', ' ')))
+                  .join(' · ')
+              : 'Introduced in these changes'}
+          </div>
+        )}
+      </div>
+      <div className="tools">
+        {filtered && (
+          <Button variant="plain" onClick={() => reset()}>
+            <X />
+            Clear filters
+          </Button>
+        )}
+        <Button onClick={() => setDialog('filter')}>
+          <ListFilter />
+          Filter
+        </Button>
+      </div>
+    </div>
+  );
+  const reviewList =
+    !list || data.error ? (
+      <Pending resource={data} />
+    ) : !list.total ? (
+      <p>No matching issues</p>
+    ) : (
+      <Queue
+        split={queue}
+        key={tab + page + ':' + params.toString()}
+        showTitle={!selected}
+        {...{ scan, list, page, initialDetail, missing, root }}
+        turn={(next, detail) => {
+          if (!detail) document.querySelector('main')?.scrollTo?.(0, 0);
+          setInitialDetail(detail);
+          setPage(next);
+        }}
+        blocked={!!blocked || !!dialog}
+        advice={(issue) => <Advice scan={scan} issue={issue} />}
+        evidence={(issue) => (
+          <>
+            <button
+              className="tool issue-info"
+              aria-label="Issue details"
+              onClick={() => setDialog('evidence')}
+            >
+              <Info />
+              Details
+            </button>
+            {dialog === 'evidence' && (
+              <Evidence
+                issue={issue}
+                scan={scan}
+                close={close}
+                refresh={() => {
+                  reset();
+                  void totals.reload();
+                  void summary.reload();
+                }}
+              />
+            )}
+          </>
+        )}
+      />
+    );
   return (
     <Tabs.Root className="dashboard" value={tab} onValueChange={switchTab} activationMode="manual">
       <div className="dash-head">
         <Tabs.List aria-label="Scan results">
-          <Tabs.Trigger value="overview">Overview</Tabs.Trigger>
-          <Tabs.Trigger value="issues">Issues</Tabs.Trigger>
-          <Tabs.Trigger value="tools">Tools</Tabs.Trigger>
+          <Tabs.Trigger value="overview">
+            <LayoutDashboard />
+            Overview
+          </Tabs.Trigger>
+          <Tabs.Trigger value="issues">
+            <ListFilter />
+            Issues
+          </Tabs.Trigger>
+          <Tabs.Trigger value="queue">
+            <ListChecks />
+            Review queue
+          </Tabs.Trigger>
+          <Tabs.Trigger value="tools">
+            <Wrench />
+            Tools
+          </Tabs.Trigger>
         </Tabs.List>
-        {tab === 'issues' ? (
-          <Button onClick={filtered ? () => reset() : () => setDialog('filter')}>
-            {filtered ? <X /> : <ListFilter />}
-            {filtered ? 'Clear filters' : 'Filter'}
+        <div className="tools">
+          <Button variant="plain" onClick={() => open('ci')} aria-label="Automate" title="Automate">
+            <Workflow />
+            <span className="wide-label">Automate</span>
           </Button>
-        ) : (
-          <div className="tools">
-            <Button variant="plain" onClick={() => open('ci')} aria-label="Automate">
-              <GitPullRequest />
-              <span className="wide-label">Automate</span>
-            </Button>
-            <Button onClick={() => open('export')} aria-label="Export">
-              <Download />
-              <span className="wide-label">Export</span>
-            </Button>
-          </div>
-        )}
+          <Button variant="plain" onClick={() => open('export')} aria-label="Export" title="Export">
+            <Download />
+            <span className="wide-label">Export</span>
+          </Button>
+        </div>
       </div>
+      {warning && (
+        <div className="notice warning" role="status">
+          <TriangleAlert />
+          <strong>{warning}</strong>
+          <span>{missing ? 'Showing saved results.' : 'Results may be incomplete.'}</span>
+          <button className="text" onClick={() => setDialog('warnings')}>
+            Check details
+          </button>
+        </div>
+      )}
       <Tabs.Content value="overview">
         <div className="scan-stamp">
           {title} · {when(scan)}
         </div>
-        <h1>
-          {!total
-            ? warning || empty
-            : total.toLocaleString() + (diff ? ' new' : '') + (total === 1 ? ' issue' : ' issues')}
-        </h1>
-        {warning &&
-          (!total ? (
-            <button className="text" onClick={() => setDialog('warnings')}>
-              Details
-            </button>
-          ) : (
-            details
-          ))}
+        <div className="heading overview-title">
+          <h1>
+            {!total
+              ? warning
+                ? 'Check results'
+                : empty
+              : total.toLocaleString() + (diff ? ' new' : '') + (total === 1 ? ' issue' : ' issues')}
+          </h1>
+          {!!total && (
+            <Button variant="primary" onClick={() => switchTab('queue')}>
+              <ListChecks />
+              Review issues
+            </Button>
+          )}
+        </div>
+        {!total && !warning && (
+          <div className="clean-result">
+            <CircleCheck />
+            <div>
+              <h2>{diff ? 'No issues introduced' : 'Review complete'}</h2>
+              <p className="muted">
+                {scan.profile === 'local'
+                  ? 'Local checks cover secrets, source mistakes and static security patterns.'
+                  : 'No active issues were reported by the tools that ran.'}
+              </p>
+              <button className="text" onClick={() => switchTab('tools')}>
+                View tool results <ChevronRight />
+              </button>
+            </div>
+          </div>
+        )}
         {!!total && (
-          <div className="breakdown">
-            <div className="summary-pair">
-              <div>
-                <div className="metric-key">Category</div>
-                {categories.map(([key, count]) => (
-                  <button
-                    className="break-row"
-                    key={key}
-                    onClick={() => {
-                      switchTab('issues');
-                      if (key !== '*') reset(new URLSearchParams({ category: key }));
-                    }}
-                  >
-                    <span>{key === '*' ? 'All issues' : priority(key.replaceAll('_', ' '))}</span>
-                    <span>{count.toLocaleString()}</span>
-                    <ChevronRight />
-                  </button>
-                ))}
-              </div>
-              {!!levels.length && (
-                <div>
-                  <div className="metric-key">Priority</div>
+          <>
+            {!!levels.length && (
+              <section className="priorities" aria-label="Issues by priority">
+                <div className="spectrum" aria-hidden>
+                  {levels
+                    .filter((key) => severity?.[key])
+                    .map((key) => (
+                      <span key={key} className={key} style={{ flexGrow: severity?.[key] }} />
+                    ))}
+                </div>
+                <div className="priority-list">
                   {levels.map((key) => (
                     <button
                       key={key}
-                      className={'break-row ' + key}
-                      onClick={() => {
-                        switchTab('issues');
-                        reset(new URLSearchParams({ severity: key }));
-                      }}
+                      disabled={!severity?.[key]}
+                      className={'level ' + key}
+                      onClick={() => drill({ severity: key })}
                     >
                       <span>{priority(key)}</span>
-                      <span className="bar">
-                        <i style={{ width: Math.min(100, (100 * (severity?.[key] ?? 0)) / total) + '%' }} />
-                      </span>
-                      <span>{severity?.[key]?.toLocaleString()}</span>
+                      <strong>{severity?.[key]?.toLocaleString()}</strong>
                       <ChevronRight />
                     </button>
                   ))}
                 </div>
-              )}
+              </section>
+            )}
+            <div className="breakdown">
+              <section className="summary-card">
+                <div className="pair">
+                  <h2>Top issues</h2>
+                  <button className="all-issues text" onClick={() => switchTab('issues')}>
+                    {diff ? 'All new issues' : 'All issues'} <ArrowUpRight />
+                  </button>
+                </div>
+                {groups?.length ? (
+                  groups.slice(0, 5).map((g) => (
+                    <button
+                      key={JSON.stringify([g.category, g.analyzer_id, g.rule_id, g.severity])}
+                      className="top-rule"
+                      onClick={() => {
+                        switchTab('issues');
+                        expand(g.category);
+                        select(g);
+                        setReturnTo(g);
+                      }}
+                    >
+                      <span className={'rule-priority ' + g.severity}>{priority(g.severity)}</span>
+                      <span>{ruleLabel(g)}</span>
+                      <strong>{g.count.toLocaleString()}</strong>
+                      <ChevronRight />
+                    </button>
+                  ))
+                ) : (
+                  <p className="muted">Open All issues to inspect this report.</p>
+                )}
+              </section>
+              <section className="summary-card">
+                <div className="pair">
+                  <h2>Categories</h2>
+                </div>
+                {categories.map(([key, count]) => (
+                  <button
+                    className="break-row"
+                    key={key}
+                    onClick={() => drill(key === '*' ? {} : { category: key })}
+                  >
+                    {key.includes('secur') || key.includes('secret') ? (
+                      <LockKeyhole />
+                    ) : key === 'correctness' ? (
+                      <CircleCheck />
+                    ) : (
+                      <CodeXml />
+                    )}
+                    <span>{key === '*' ? 'All issues' : priority(key.replaceAll('_', ' '))}</span>
+                    <strong>{count.toLocaleString()}</strong>
+                    <ChevronRight />
+                    <span className="bar">
+                      <i style={{ width: Math.min(100, (count / total) * 100) + '%' }} />
+                    </span>
+                  </button>
+                ))}
+              </section>
             </div>
-            <button className="all-issues" onClick={() => switchTab('issues')}>
-              {diff ? 'View new issues' : 'View all issues'} <ChevronRight />
-            </button>
-          </div>
+          </>
         )}
         <div className="result-actions">
           {!!counts?.suppressed && (
@@ -347,17 +517,8 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
         </button>
       </Tabs.Content>
       <Tabs.Content value="issues">
-        {diff && !filtered && <div className="scan-stamp">Introduced in these changes</div>}
-        {filtered && (
-          <div className="scan-stamp">
-            {total.toLocaleString()} matches ·{' '}
-            {Object.values(scope)
-              .concat(status === 'new,persistent' ? [] : [status])
-              .map((label) => priority(label.replaceAll('_', ' ')))
-              .join(' · ')}
-          </div>
-        )}
-        {!total && !filtered && <p>{warning || empty}</p>}
+        {filterHead}
+        {!total && <p>{filtered ? 'No matching issues' : warning || empty}</p>}
         {selected && expanded ? (
           <div className="locations-head">
             <button
@@ -417,50 +578,11 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
             </section>
           ))
         )}
-        {expanded &&
-          (selected || !groups) &&
-          (!list || data.error ? (
-            <Pending resource={data} />
-          ) : !list.total ? (
-            <p>No matching issues</p>
-          ) : (
-            <Queue
-              key={page + ':' + params.toString()}
-              showTitle={!selected}
-              {...{ scan, list, page, initialDetail, missing, root }}
-              turn={(next, detail) => {
-                if (!detail) document.querySelector('main')?.scrollTo?.(0, 0);
-                setInitialDetail(detail);
-                setPage(next);
-              }}
-              blocked={!!blocked || !!dialog}
-              advice={(issue) => <Advice scan={scan} issue={issue} />}
-              evidence={(issue) => (
-                <>
-                  <button
-                    className="tool issue-info"
-                    aria-label="Issue details"
-                    onClick={() => setDialog('evidence')}
-                  >
-                    <Info />
-                    Details
-                  </button>
-                  {dialog === 'evidence' && (
-                    <Evidence
-                      issue={issue}
-                      scan={scan}
-                      close={close}
-                      refresh={() => {
-                        reset();
-                        void totals.reload();
-                        void summary.reload();
-                      }}
-                    />
-                  )}
-                </>
-              )}
-            />
-          ))}
+        {expanded && (selected || !groups) && reviewList}
+      </Tabs.Content>
+      <Tabs.Content value="queue">
+        {filterHead}
+        {total ? reviewList : <p>{filtered ? 'No matching issues' : warning || empty}</p>}
       </Tabs.Content>
       {dialog === 'filter' && (
         <Sheet title="Filter issues" close={close}>
@@ -547,12 +669,23 @@ function Advice({ issue, scan }: { issue: Finding; scan: Scan }) {
   const fix = hidden ? undefined : findingFixSuggestion(issue);
   const preview = useLoad(
     async (signal) =>
-      issue.relative_path && (!hidden || reveal) ? api.findingPreview(scan.id, issue.id, { signal }) : null,
+      issue.relative_path && (!hidden || reveal)
+        ? api.findingPreview(scan.id, issue.id, { signal, mask: !hidden })
+        : null,
     [scan.id, issue.id, reveal],
   );
   const lines = preview.data?.lines
-    ?.filter((l) => (issue.start_line ? l.number === issue.start_line : true))
-    .slice(0, 4);
+    ?.filter((line) => {
+      if (hidden) return line.number === issue.start_line;
+      if (!issue.start_line) return true;
+      if (issue.rule_id === 'merge-conflict')
+        return (
+          line.number >= issue.start_line &&
+          line.number <= (preview.data?.highlight_end_line ?? issue.start_line)
+        );
+      return Math.abs(line.number - issue.start_line) <= 2;
+    })
+    .slice(0, issue.rule_id === 'merge-conflict' ? 20 : 5);
   if (hidden)
     return (
       <>
@@ -567,29 +700,35 @@ function Advice({ issue, scan }: { issue: Finding; scan: Scan }) {
             {reveal ? (
               <code>{preview.loading ? 'Loading…' : (lines?.[0]?.text ?? 'Line unavailable')}</code>
             ) : (
-              <span aria-label="Line hidden">••••••••••••</span>
+              <span aria-label="Line hidden">Line hidden</span>
             )}
             <button className="small" aria-pressed={reveal} onClick={() => show(!reveal)}>
               {reveal ? 'Hide' : 'Reveal line'}
             </button>
           </div>
         )}
+        {!!issue.start_line && <small>Hides again after 30 seconds or when you leave this issue.</small>}
       </>
     );
   const label = title(issue);
+  const firstLine = issue.rule_id === 'duplicate-json-key' ? issue.metadata?.first_line : undefined;
   const guide = issue.remediation?.trim();
-  const headline = guide && guide.length < 120 ? guide : label;
-  const more = guide && guide !== headline ? guide : issue.message;
   return (
     <>
-      <h1 tabIndex={-1}>{headline}</h1>
-      {more && more !== headline && (more !== label || headline !== label) && (
-        <p className="bodycopy">{more}</p>
+      <h1 tabIndex={-1}>{label}</h1>
+      {typeof firstLine === 'number' ? (
+        <p className="bodycopy">
+          This key already appears on line {firstLine}. Parsers may ignore one value.
+        </p>
+      ) : (
+        issue.message && issue.message !== label && <p className="bodycopy">{issue.message}</p>
       )}
+
+      {preview.loading && issue.relative_path && <small role="status">Loading source…</small>}
       {(!!lines?.length || fix) && (
         <div role="group" className="code" aria-label="Code" tabIndex={0}>
           {lines?.map((l) => (
-            <div key={l.number}>
+            <div key={l.number} className={l.number === issue.start_line ? 'match' : undefined}>
               <b>{l.number}</b>
               <code>{l.text}</code>
             </div>
@@ -602,14 +741,10 @@ function Advice({ issue, scan }: { issue: Finding; scan: Scan }) {
           )}
         </div>
       )}
-      {preview.error && <p className="muted">Source unavailable</p>}
-      {fix ? (
-        <CopyText value={fix} label="Copy suggestion" />
-      ) : (
-        <CopyText
-          label="Copy issue"
-          value={[findingLocation(issue), issue.message, guide].filter(Boolean).join('\n')}
-        />
+      {preview.data?.note && <small>{preview.data.note}</small>}
+      {guide && guide !== label && guide !== issue.message && <p className="bodycopy">{guide}</p>}
+      {(preview.error || (preview.data && !lines?.length)) && (
+        <p className="muted">Source unavailable. Check the file location or run a fresh scan.</p>
       )}
     </>
   );

@@ -922,6 +922,19 @@ func TestFindingPreviewReturnsContainedSourceExcerpt(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"number":2`) || !strings.Contains(response.Body.String(), "second issue") || !strings.Contains(response.Body.String(), `"highlight_start_line":2`) {
 		t.Fatalf("preview: %d %s", response.Code, response.Body.String())
 	}
+	if err := os.WriteFile(filepath.Join(root, "src", "main.ts"), []byte("password=private-fixture-value\nsecond issue\nthird\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	masked := httptest.NewRecorder()
+	testHandler(s).ServeHTTP(masked, httptest.NewRequest(http.MethodGet, request.URL.String()+"?mask=true", nil))
+	if masked.Code != 200 || strings.Contains(masked.Body.String(), "private-fixture-value") || !strings.Contains(masked.Body.String(), "second issue") {
+		t.Fatalf("masked preview: %s", masked.Body.String())
+	}
+	raw := httptest.NewRecorder()
+	testHandler(s).ServeHTTP(raw, httptest.NewRequest(http.MethodGet, request.URL.String(), nil))
+	if !strings.Contains(raw.Body.String(), "private-fixture-value") {
+		t.Error("explicit local preview must still return original source")
+	}
 }
 
 // TestFindingPreviewHandlesDeletedAndMissingPaths locks the behavior for rows

@@ -7,7 +7,7 @@ import "testing"
 // analyzer is added or removed.
 var shippedAnalyzerIDs = []string{
 	"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy",
-	"iac-checkov", "semgrep", "sonarqube", "pentest", "secrets", "todo", "license-scan",
+	"iac-checkov", "semgrep", "sonarqube", "pentest", "secrets", "correctness", "todo", "license-scan",
 	"dast-probe",
 }
 
@@ -77,6 +77,7 @@ func TestProfileAllowsMatchesHistoricalGating(t *testing.T) {
 		{"sonarqube", false, false, true, true},
 		{"pentest", false, true, true, true},
 		{"secrets", false, true, true, true},
+		{"correctness", false, true, true, true},
 		{"todo", false, true, true, true},
 		{"license-scan", false, true, true, true},
 		{"dast-probe", false, false, false, true},
@@ -102,7 +103,7 @@ func TestInstallableAndArtifactPolicy(t *testing.T) {
 			t.Errorf("managed tool analyzer %q should be installable", id)
 		}
 	}
-	for _, id := range []string{"pentest", "secrets", "todo", "license-scan", "dast-probe", "unknown"} {
+	for _, id := range []string{"pentest", "secrets", "correctness", "todo", "license-scan", "dast-probe", "unknown"} {
 		if InstallableTool(id) {
 			t.Errorf("in-process or unknown analyzer %q must not be installable", id)
 		}
@@ -158,7 +159,7 @@ func TestAllowedOfflineFollowsNetworkUse(t *testing.T) {
 			t.Errorf("AllowedOffline(%q) = %v, want %v (network %q)", id, got, want, cap.Network)
 		}
 	}
-	for _, id := range []string{"pentest", "secrets", "todo", "license-scan", "ruff", "semgrep", "sonarqube"} {
+	for _, id := range []string{"pentest", "secrets", "correctness", "todo", "license-scan", "ruff", "semgrep", "sonarqube"} {
 		if !AllowedOffline(id) {
 			t.Errorf("local-only analyzer %q must be allowed offline", id)
 		}
@@ -172,7 +173,7 @@ func TestAllowedOfflineFollowsNetworkUse(t *testing.T) {
 
 func TestLocalCheckHasNoExternalTools(t *testing.T) {
 	for _, id := range append(shippedAnalyzerIDs, "future-tool") {
-		if ProfileAllows(ProfileLocal, id) != (id == "secrets" || id == "pentest") {
+		if ProfileAllows(ProfileLocal, id) != (id == "secrets" || id == "pentest" || id == "correctness") {
 			t.Errorf("wrong local coverage for %s", id)
 		}
 	}

@@ -173,7 +173,7 @@ export const analyzerDisplayNames: Record<string, string> = {
   biome: 'Biome', ruff: 'Ruff', semgrep: 'Semgrep', sonarqube: 'SonarQube',
   'gitleaks-secrets': 'Gitleaks', gitleaks: 'Gitleaks', 'osv-dependencies': 'OSV', osv: 'OSV',
   'container-trivy': 'Trivy', trivy: 'Trivy', 'iac-checkov': 'Checkov', checkov: 'Checkov',
-  'license-scan': 'License Scanner', secrets: 'Secrets', pentest: 'Pentest', todo: 'Todo Scanner',
+  'license-scan': 'License Scanner', correctness: 'Source checks', secrets: 'Secrets', pentest: 'Pentest', todo: 'Todo Scanner',
 };
 
 export function analyzerName(id: string) {

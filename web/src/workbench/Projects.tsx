@@ -7,11 +7,14 @@ import {
   CircleDashed,
   CirclePause,
   FolderOpen,
+  FolderGit2,
+  Pin,
+  ShieldCheck,
   Info,
   LoaderCircle,
   Plus,
   Search,
-  SlidersHorizontal,
+  ArrowDownWideNarrow,
   X,
 } from 'lucide-react';
 import { isTerminalScanState } from '../lib/scanEvents';
@@ -50,7 +53,12 @@ function outcome(w: Workspace) {
       action: 'Recheck',
       tone: 'ok',
     };
-  return { icon: Info, label: count + (count === 1 ? ' issue' : ' issues'), action: 'Review', tone: 'warn' };
+  return {
+    icon: Info,
+    label: count + (count === 1 ? ' issue' : ' issues'),
+    action: 'Review',
+    tone: s.critical_count || s.high_count ? 'danger' : 'warn',
+  };
 }
 function spark(points: number[]) {
   if (points.length < 2) return <span aria-label="No trend yet">—</span>;
@@ -71,22 +79,24 @@ function spark(points: number[]) {
     </svg>
   );
 }
-export function FolderArt({ big = false }: { big?: boolean }) {
-  return (
-    <span className={'folder-art' + (big ? ' large' : '')} aria-hidden>
-      <i />
-      <b />
-      <span>‹ ›</span>
-    </span>
-  );
+const orders = { recent: 'Last checked', name: 'Name', issues: 'Most issues' };
+function bucket(w: Workspace) {
+  const s = w.latest_scan;
+  if (w.root_missing || (s && isTerminalScanState(s.state) && s.state !== 'completed')) return 'incomplete';
+  if (s?.state === 'completed' && (s.total_findings ?? 0) > 0) return 'review';
+  return 'other';
 }
 export function Projects({
+  pins,
+  togglePin,
   items,
   open,
   choose,
   start,
   busy,
 }: {
+  pins: string[];
+  togglePin: (id: string) => void;
   busy: boolean;
   items: Workspace[];
   open: Open;
@@ -95,9 +105,11 @@ export function Projects({
 }) {
   const [q, search] = useState(''),
     [order, sort] = useState('recent');
-  const visible = items.filter((w) =>
+  const [scope, setScope] = useState('all');
+  const matches = items.filter((w) =>
     (w.name + ' ' + w.root_path).toLowerCase().includes(q.toLowerCase().trim()),
   );
+  const visible = matches.filter((w) => scope === 'all' || bucket(w) === scope);
   const stamp = (w: Workspace) => w.latest_scan?.started_at || w.last_scan_at || '';
   visible.sort((a, b) =>
     order === 'name'
@@ -110,68 +122,87 @@ export function Projects({
   if (!items.length)
     return (
       <section className="empty intro">
-        <FolderArt big />
+        <span className="folder-tile">
+          <FolderGit2 />
+        </span>
         <h1>Open a project</h1>
+        <p className="bodycopy">Choose a folder to check its files on this computer.</p>
         <Button variant="primary" onClick={() => open('add')}>
           <FolderOpen />
           Open folder
         </Button>
+        <p className="assurance">
+          <ShieldCheck />
+          Local scans work offline and leave your files unchanged.
+        </p>
       </section>
     );
   return (
     <section className="library">
       <div className="heading">
         <h1>Projects</h1>
-        <div className="tools">
-          <div className="finder">
-            <Search />
-            <input
-              id="project-search"
-              type="search"
-              placeholder="Find a project"
-              aria-label="Find a project"
-              value={q}
-              onChange={(e) => search(e.target.value)}
-            />
-            {q ? (
-              <button aria-label="Clear search" onClick={() => search('')}>
-                <X />
-              </button>
-            ) : (
-              <kbd>Ctrl K</kbd>
-            )}
-          </div>
-          <Menu.Root modal={false}>
-            <Menu.Trigger className="sort" aria-label="Sort projects" title="Sort projects">
-              <SlidersHorizontal />
-            </Menu.Trigger>
-            <Menu.Portal>
-              <Menu.Content className="sort-menu" align="end" sideOffset={6} collisionPadding={10}>
-                <Menu.RadioGroup value={order} onValueChange={sort}>
-                  {Object.entries({ recent: 'Last checked', name: 'Name', issues: 'Most issues' }).map(
-                    ([value, label]) => (
-                      <Menu.RadioItem key={value} value={value}>
-                        {label}
-                        <Menu.ItemIndicator>
-                          <Check />
-                        </Menu.ItemIndicator>
-                      </Menu.RadioItem>
-                    ),
-                  )}
-                </Menu.RadioGroup>
-              </Menu.Content>
-            </Menu.Portal>
-          </Menu.Root>
-          <Button variant="primary" onClick={() => open('add')}>
-            <Plus />
-            Add project
-          </Button>
+        <Button variant="primary" onClick={() => open('add')}>
+          <Plus />
+          Add project
+        </Button>
+      </div>
+      <div className="tools library-tools">
+        <div className="finder">
+          <Search />
+          <input
+            id="project-search"
+            type="search"
+            placeholder="Find a project"
+            aria-label="Find a project"
+            value={q}
+            onChange={(e) => search(e.target.value)}
+          />
+          {q ? (
+            <button aria-label="Clear search" onClick={() => search('')}>
+              <X />
+            </button>
+          ) : (
+            <kbd>Ctrl K</kbd>
+          )}
         </div>
+        <div className="switcher project-filters" role="group" aria-label="Project status">
+          {Object.entries({ all: 'All', review: 'Needs review', incomplete: 'Incomplete' }).map(
+            ([value, label]) => (
+              <button key={value} aria-pressed={scope === value} onClick={() => setScope(value)}>
+                {label}{' '}
+                <span>
+                  {value === 'all' ? matches.length : matches.filter((w) => bucket(w) === value).length}
+                </span>
+              </button>
+            ),
+          )}
+        </div>
+        <Menu.Root modal={false}>
+          <Menu.Trigger className="sort" aria-label="Sort projects" title="Sort projects">
+            <ArrowDownWideNarrow />
+            {orders[order as keyof typeof orders]}
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Content className="sort-menu" align="end" sideOffset={6} collisionPadding={10}>
+              <Menu.RadioGroup value={order} onValueChange={sort}>
+                {Object.entries(orders).map(([value, label]) => (
+                  <Menu.RadioItem key={value} value={value}>
+                    {label}
+                    <Menu.ItemIndicator>
+                      <Check />
+                    </Menu.ItemIndicator>
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </Menu.Content>
+          </Menu.Portal>
+        </Menu.Root>
       </div>
       {visible.length ? (
         <div className={'library-list' + (trend ? ' with-trend' : '')}>
           <div className="project-grid column-key" aria-hidden>
-            <span>Name</span>
+            <span>Project</span>
+            <span />
             <span>Latest result</span>
             {trend && <span className="trend">Issue trend</span>}
             <span className="checked">Last checked</span>
@@ -180,16 +211,26 @@ export function Projects({
           {visible.map((w) => {
             const { label, action, tone, icon: Icon } = outcome(w);
             const time = stamp(w);
-            const duplicate = items.some((p) => p.id !== w.id && p.name === w.name);
-            const parent = w.root_path?.replaceAll('\\', '/').split('/').slice(0, -1).join('/');
+            const pinned = pins.includes(w.id);
             return (
               <div className="project-grid project-row" key={w.id}>
                 <button className="project-name" title={w.root_path} onClick={() => choose(w.id)}>
-                  <FolderArt />
+                  <span className="folder-tile">
+                    <FolderGit2 />
+                  </span>
                   <span className="ellipsis">
                     {w.name}
-                    {duplicate && <small>{parent}</small>}
+                    <small>{w.root_path}</small>
                   </span>
+                </button>
+                <button
+                  className="icon pin"
+                  aria-pressed={pinned}
+                  aria-label={'Pin ' + w.name}
+                  title={pinned ? 'Unpin project' : 'Pin project'}
+                  onClick={() => togglePin(w.id)}
+                >
+                  <Pin />
                 </button>
                 <span className={'result ' + tone}>
                   <Icon />
@@ -218,7 +259,14 @@ export function Projects({
       ) : (
         <div className="empty">
           <h2>No projects found</h2>
-          <Button onClick={() => search('')}>Clear search</Button>
+          <Button
+            onClick={() => {
+              search('');
+              setScope('all');
+            }}
+          >
+            Reset filters
+          </Button>
         </div>
       )}
     </section>

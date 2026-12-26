@@ -1,6 +1,6 @@
 import { useTask } from './useTask';
 import { useState } from 'react';
-import { Folder, File, SlidersHorizontal, Wrench } from 'lucide-react';
+import { Folder, FolderGit2, File, SlidersHorizontal, Wrench, Globe, ShieldCheck, Play } from 'lucide-react';
 import { api } from '../api';
 import { useLoad } from '../hooks/useLoad';
 import type { Workspace, PathOverride, TreeNode } from '../types';
@@ -8,12 +8,15 @@ import { formatBytes } from '../lib/format';
 import { Pending, Row, Sheet, Toggle, type Open, type Panel } from './ui';
 
 const profiles: Record<string, [string, string]> = {
-  local: ['Local', 'Built-in checks only. No downloads.'],
-  quick: ['Quick', 'A shorter set of checks for everyday changes.'],
-  standard: ['Standard', 'Checks code and dependencies with matching tools.'],
-  deep: ['Deep', 'Runs all enabled tools that apply to the selected files.'],
-  pentest: ['Security', 'Checks the files for security issues. No live website is targeted.'],
+  local: ['Local', 'Built-in checks only. No tool downloads.'],
+  quick: ['Quick', 'Run matching linters for everyday changes.'],
+  standard: ['Standard', 'Check code with the tools that match this project.'],
+  deep: ['Deep', 'Run all enabled checks that apply to these files.'],
+  pentest: ['Security', 'Run security checks on files without probing a live site.'],
 };
+export function ProfileDescription({ profile }: { profile: string }) {
+  return <p className="muted">{profiles[profile]?.[1]}</p>;
+}
 type Setup = {
   w: Workspace;
   open: Open;
@@ -65,6 +68,29 @@ export function CheckSetup({ w, open, close, panel, view, profile, setProfile }:
   const checks = p?.analyzers?.filter((a) => a.planned) ?? [];
   const network = checks.filter((c) => c.network === 'outbound');
   const downloads = checks.filter((c) => !c.ready && c.managed_tool);
+  const disclosure =
+    p &&
+    Array.isArray(p.analyzers) &&
+    checks.length > 0 &&
+    (network.length || downloads.length ? (
+      <div className="notice warning" role="status">
+        <Globe />
+        <div>
+          {!!downloads.length && (
+            <p>
+              May download {downloads.map((c) => c.display_name).join(', ')}
+              {p.setup?.download_bytes ? ' (about ' + formatBytes(p.setup.download_bytes) + ')' : ''}.
+            </p>
+          )}
+          {!!network.length && <p>Network access · {network.map((c) => c.display_name).join(', ')}</p>}
+        </div>
+      </div>
+    ) : (
+      <div className="notice" role="status">
+        <ShieldCheck />
+        No planned tool needs external network access.
+      </div>
+    ));
   if (panel === 'setup')
     return (
       <Sheet title="What will run" close={close} back={back}>
@@ -80,13 +106,14 @@ export function CheckSetup({ w, open, close, panel, view, profile, setProfile }:
             </Row>
           ))
         )}
+        {disclosure}
       </Sheet>
     );
   return (
     <Sheet title="Scan project" close={close}>
       <div className="plan-name">
-        <Folder />
-        {w.name}
+        <FolderGit2 />
+        {w.name} <small>{w.root_path}</small>
       </div>
       <div className="switcher profiles">
         {Object.entries(profiles).map(([key, [label]]) => (
@@ -95,13 +122,13 @@ export function CheckSetup({ w, open, close, panel, view, profile, setProfile }:
           </button>
         ))}
       </div>
-      <p className="muted">{profiles[profile]?.[1]}</p>
+      <ProfileDescription profile={profile} />
       <div className="settings-group">
         <Row onClick={() => open('files')} value={p ? p.selected_files + ' selected' : '…'}>
           <File />
           Files
         </Row>
-        <Row onClick={() => open('setup')} value={p ? checks.length : '…'}>
+        <Row onClick={() => open('setup')} value={p ? checks.length + ' planned' : '…'}>
           <Wrench />
           Tools
         </Row>
@@ -114,13 +141,10 @@ export function CheckSetup({ w, open, close, panel, view, profile, setProfile }:
         <Pending resource={plan} />
       ) : (
         <>
-          {!!downloads.length && (
-            <p>
-              May download {downloads.map((c) => c.display_name).join(', ')}
-              {p.setup?.download_bytes ? ' (about ' + formatBytes(p.setup.download_bytes) + ')' : ''}.
-            </p>
+          {disclosure}
+          {p.selected_files > 0 && !checks.length && (
+            <p>No matching checks. Choose a different profile or adjust Files.</p>
           )}
-          {!!network.length && <p>Network access · {network.map((c) => c.display_name).join(', ')}</p>}
           {p.selected_files === 0 && <p>No supported files selected.</p>}
           {w.root_missing && <p>Restore the project folder to continue.</p>}
         </>
@@ -133,7 +157,7 @@ export function CheckSetup({ w, open, close, panel, view, profile, setProfile }:
           className="small check"
           disabled={
             !p?.selected_files ||
-            !Array.isArray(p.analyzers) ||
+            !checks.length ||
             busy ||
             w.root_missing ||
             (!!jobs && (!Number.isInteger(+jobs) || +jobs < 1 || +jobs > 32))
@@ -148,6 +172,7 @@ export function CheckSetup({ w, open, close, panel, view, profile, setProfile }:
             })
           }
         >
+          <Play />
           {busy ? 'Starting…' : 'Start scan'}
         </button>
       </div>

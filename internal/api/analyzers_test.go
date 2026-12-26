@@ -87,8 +87,8 @@ func TestListAnalyzersServesCapabilityInventory(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(payload.Items) != 13 {
-		t.Fatalf("inventory served %d analyzers, want the 13 shipped entries", len(payload.Items))
+	if len(payload.Items) != 14 {
+		t.Fatalf("inventory served %d analyzers, want the 14 shipped entries", len(payload.Items))
 	}
 	byID := map[string]int{}
 	for i, item := range payload.Items {

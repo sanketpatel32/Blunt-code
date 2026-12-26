@@ -3,3 +3,7 @@
 internal/analyzers/semgrep/rules/*.yaml text eol=lf
 # Shell/PowerShell scripts stay LF so hashed release assets are reproducible.
 *.sh text eol=lf
+
+# Keep Vite from combining CRLF and LF in the embedded HTML.
+web/index.html text eol=lf
+cmd/bluntcode/static/index.html text eol=lf

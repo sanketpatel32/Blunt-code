@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
-  ChevronLeft,
+  Blocks,
+  ChevronDown,
+  FolderGit2,
+  Layers,
+  Menu,
+  Moon,
+  Search,
+  Sun,
+  Terminal,
   History,
   Settings,
-  Ellipsis,
   RefreshCw,
   Play,
   GitPullRequest,
@@ -17,7 +24,7 @@ import type { Scan, Workspace } from '../types';
 import { Projects } from './Projects';
 import { Button } from './Controls';
 import { Panels } from './Panels';
-import { Blank, Pending, type Panel } from './ui';
+import { Blank, Pending, Sheet, type Panel } from './ui';
 import { Review } from './Review';
 import { useTask } from './useTask';
 
@@ -32,7 +39,39 @@ const destination: Partial<Record<Route['page'], Panel>> = {
   pulls: 'pulls',
   rules: 'advanced',
 };
+function storedPins(): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem('bluntcode-pins') || '[]');
+    if (Array.isArray(ids)) return ids.filter((id) => typeof id === 'string');
+  } catch {
+    /* Storage may be disabled. */
+  }
+  return [];
+}
+
 export function Workbench() {
+  const [pins, setPins] = useState(storedPins);
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark');
+  function togglePin(id: string) {
+    const next = pins.includes(id) ? pins.filter((p) => p !== id) : [...pins, id];
+    setPins(next);
+    try {
+      localStorage.setItem('bluntcode-pins', JSON.stringify(next));
+    } catch {
+      /* Session only. */
+    }
+  }
+  function switchTheme() {
+    const theme = dark ? 'light' : 'dark';
+    setDark(!dark);
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#ffffff' : '#141924');
+    try {
+      localStorage.setItem('bluntcode-theme', theme);
+    } catch {
+      /* Session only. */
+    }
+  }
   const [route, navigate] = useState(() => parseRoute());
   const [panel, open] = useState<Panel | null>(destination[route.page] ?? null);
   const [target, setTarget] = useState<string>();
@@ -160,114 +199,198 @@ export function Workbench() {
               ? detail
               : null;
   const home = !requested && !id && route.page !== 'not-found';
+  const pinned = items.filter((p) => pins.includes(p.id));
+  const navigation = (
+    <nav className="rail-links" aria-label="Workspace">
+      <button aria-current={home ? 'page' : undefined} onClick={() => choose('')}>
+        <Layers />
+        Projects
+      </button>
+      {!!items.length && (
+        <button onClick={() => open('projects')}>
+          <Search />
+          <span>Switch project</span> {!home && <kbd>Ctrl K</kbd>}
+        </button>
+      )}
+      {!!pinned.length && (
+        <section className="pins" aria-label="Pinned projects">
+          <h2>Pinned</h2>
+          {pinned.map((p) => (
+            <button
+              key={p.id}
+              title={p.root_path}
+              aria-current={current?.id === p.id ? 'page' : undefined}
+              onClick={() => choose(p.id)}
+            >
+              <FolderGit2 />
+              <span className="ellipsis">{p.name}</span>
+            </button>
+          ))}
+        </section>
+      )}
+      <div className="utilities">
+        <button onClick={() => open('tools')}>
+          <Blocks />
+          Manage tools
+        </button>
+        <button onClick={() => open('cli')}>
+          <Terminal />
+          CLI reference
+        </button>
+        <button aria-label="Settings" title="Settings (Ctrl+,)" onClick={() => open('settings')}>
+          <Settings />
+          Settings
+        </button>
+        <button className="theme" onClick={switchTheme}>
+          {dark ? <Sun /> : <Moon />}
+          {dark ? 'Light mode' : 'Dark mode'}
+        </button>
+      </div>
+    </nav>
+  );
+  const wordmark = (
+    <div className="wordmark">
+      <span className="brand-mark" aria-hidden />
+      Blunt Code
+    </div>
+  );
   return (
     <div className="window">
-      <header className="toolbar">
-        {home ? (
-          <div className="wordmark">
-            <img src="/workbench.svg" alt="" />
-            Blunt Code
-          </div>
-        ) : (
-          <>
-            <Button className="back-home" variant="plain" onClick={() => choose('')}>
-              <ChevronLeft />
-              Projects
-            </Button>
-            {current && (
-              <>
-                <span className="separator" />
-                <button className="current" title={current.root_path} onClick={() => open('project')}>
-                  <span className="ellipsis">{current.name}</span>
-                  <Ellipsis />
-                </button>
-              </>
-            )}
-          </>
-        )}
-        <nav aria-label="App">
-          {current && (
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
+      >
+        Skip to content
+      </a>
+      <div className="rail">
+        {wordmark}
+        {navigation}
+      </div>
+      <div className="workspace">
+        <header className={'toolbar' + (home ? ' home' : '')}>
+          <Button
+            className="icon menu-toggle"
+            variant="plain"
+            aria-label="Open navigation"
+            onClick={() => open('navigation')}
+          >
+            <Menu />
+          </Button>
+          {current ? (
             <>
-              <Button variant="plain" aria-label="History" title="History" onClick={() => open('history')}>
-                <History />
-                <span className="wide-label">History</span>
-              </Button>
-              {!running && !current.root_missing && (
+              <button className="current" title={current.root_path} onClick={() => open('project')}>
+                <FolderGit2 />
+                <span className="ellipsis">{current.name}</span>
+                <ChevronDown />
+              </button>
+              <div className="project-tools">
+                <Button variant="plain" aria-label="History" title="History" onClick={() => open('history')}>
+                  <History />
+                  <span className="wide-label">History</span>
+                </Button>
+                {!running && !current.root_missing && (
+                  <>
+                    <Button onClick={() => open('pulls')} aria-label="Scan PR" title="Scan a pull request">
+                      <GitPullRequest />
+                      <span className="pr-label">Scan PR</span>
+                    </Button>
+                    <Button
+                      variant={scan?.state === 'completed' && scan.total_findings ? 'normal' : 'primary'}
+                      aria-label="Scan project"
+                      onClick={() => open('check')}
+                    >
+                      <Play />{' '}
+                      <span>
+                        Scan<span className="wide-label"> project</span>
+                      </span>
+                    </Button>
+                  </>
+                )}
+              </div>
+            </>
+          ) : (
+            wordmark
+          )}
+        </header>
+        <main id="main" tabIndex={-1} key={route.page + ':' + (id ?? '') + ':' + (requested ?? '')}>
+          {pending ? (
+            <div className="empty">
+              <Pending resource={pending} />
+            </div>
+          ) : home ? (
+            <>
+              {quick.feedback}
+              <Projects
+                pins={pins}
+                togglePin={togglePin}
+                busy={quick.busy}
+                items={items}
+                {...{ open, choose, start }}
+              />
+            </>
+          ) : !current || route.page === 'not-found' ? (
+            <Blank title="Project unavailable">
+              <Button onClick={() => choose('')}>View projects</Button>
+            </Blank>
+          ) : !scan ? (
+            <Blank title={current.root_missing ? 'Folder unavailable' : 'Ready to scan'}>
+              {current.root_missing ? (
+                <Button onClick={() => start(current)}>
+                  <FolderOpen /> Manage project
+                </Button>
+              ) : (
                 <>
-                  <Button onClick={() => open('pulls')} title="Scan a pull request">
-                    <GitPullRequest /> Scan PR
-                  </Button>
-                  <Button variant="primary" onClick={() => open('check')}>
-                    <Play /> Scan<span className="wide-label">project</span>
+                  <p className="bodycopy">
+                    Start with a local scan to check this folder without downloading tools.
+                  </p>
+                  <Button onClick={() => open('check')}>
+                    <Play /> Choose scan
                   </Button>
                 </>
               )}
-            </>
+            </Blank>
+          ) : running ? (
+            <Progress scan={scan} reload={data.reload} />
+          ) : (
+            <Review
+              key={scan.id + (route.q ?? '')}
+              scan={scan}
+              open={open}
+              query={route.q}
+              root={current.root_path}
+              blocked={!!panel}
+              missing={!!current.root_missing}
+            />
           )}
-          <Button
-            variant="plain"
-            className="icon"
-            aria-label="Settings"
-            title="Settings (Ctrl+,)"
-            onClick={() => open('settings')}
-          >
-            <Settings />
-          </Button>
-        </nav>
-      </header>
-      <main key={route.page + ':' + (id ?? '') + ':' + (requested ?? '')}>
-        {pending ? (
-          <div className="empty">
-            <Pending resource={pending} />
-          </div>
-        ) : home ? (
-          <>
-            {quick.feedback}
-            <Projects busy={quick.busy} items={items} {...{ open, choose, start }} />
-          </>
-        ) : !current || route.page === 'not-found' ? (
-          <Blank title="Project unavailable">
-            <Button onClick={() => choose('')}>View projects</Button>
-          </Blank>
-        ) : !scan ? (
-          <Blank title={current.root_missing ? 'Folder unavailable' : 'Ready to scan'}>
-            {current.root_missing && (
-              <Button onClick={() => start(current)}>
-                <FolderOpen /> Manage project
-              </Button>
-            )}
-          </Blank>
-        ) : running ? (
-          <Progress scan={scan} reload={data.reload} />
-        ) : (
-          <Review
-            key={scan.id + (route.q ?? '')}
-            scan={scan}
-            open={open}
-            query={route.q}
-            root={current.root_path}
-            blocked={!!panel}
-            missing={!!current.root_missing}
+        </main>
+      </div>
+      {panel === 'navigation' ? (
+        <Sheet title="Blunt Code" close={close}>
+          {navigation}
+        </Sheet>
+      ) : (
+        panel && (
+          <Panels
+            {...{
+              panel,
+              projects: items,
+              current: info.data ?? modalProject,
+              scan: target ? modalProject?.latest_scan : scan,
+              open,
+              view,
+              choose,
+              close,
+            }}
+            refresh={() => {
+              void projects.reload();
+              void recent.reload();
+            }}
           />
-        )}
-      </main>
-      {panel && (
-        <Panels
-          {...{
-            panel,
-            projects: items,
-            current: info.data ?? modalProject,
-            scan: target ? modalProject?.latest_scan : scan,
-            open,
-            view,
-            choose,
-            close,
-          }}
-          refresh={() => {
-            void projects.reload();
-            void recent.reload();
-          }}
-        />
+        )
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import { useTask } from './useTask';
 import { useState, type ReactNode } from 'react';
-import { FolderOpen, Plus } from 'lucide-react';
+import { FolderOpen, Plus, Globe } from 'lucide-react';
 import { api } from '../api';
 import { openSigned } from '../session';
 import { useLoad } from '../hooks/useLoad';
@@ -9,7 +9,7 @@ import { date } from '../lib/format';
 import { isTerminalScanState } from '../lib/scanEvents';
 import { CopyText, Pending, Sheet, Row, type Open, type Panel } from './ui';
 import { Preferences } from './Preferences';
-import { CheckSetup } from './CheckSetup';
+import { CheckSetup, ProfileDescription } from './CheckSetup';
 
 type Context = {
   projects: Workspace[];
@@ -335,10 +335,15 @@ function Pulls({ id, view }: { id: string; view: (s: string) => void }) {
             </button>
           ))}
         </div>
-        <p>
-          Fetch the PR and compare changes without posting a comment.
-          {profile !== 'local' && ' Tools may download and contact external services.'}
-        </p>
+        <ProfileDescription profile={profile} />
+        <div className="notice warning">
+          <Globe />
+          <span>
+            All PR scans fetch code from the remote, including Local.
+            {profile !== 'local' && ' Tools may download and contact external services.'}
+          </span>
+        </div>
+        <small>Review starts with introduced issues. No comment is posted.</small>
         {feedback}
         <div className="actions">
           <button className="small check" disabled={busy || !ref}>

@@ -115,7 +115,7 @@ type Capability struct {
 // capabilityOrder is the presentation order (registry order).
 var capabilityOrder = []string{
 	"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy",
-	"iac-checkov", "semgrep", "sonarqube", "pentest", "secrets", "todo", "license-scan",
+	"iac-checkov", "semgrep", "sonarqube", "pentest", "secrets", "correctness", "todo", "license-scan",
 	"dast-probe",
 }
 
@@ -196,6 +196,12 @@ var capabilityTable = map[string]Capability{
 		InputKinds: []InputKind{InputSource},
 		Network:    NetworkNone, KeepArtifactFindings: true, TimeoutClass: TimeoutFast,
 		Description: "Built-in credential detector over the selected files (40+ languages) with entropy floors and placeholder rejection.",
+	},
+	"correctness": {
+		ID: "correctness", DisplayName: "Source checks", Category: "correctness",
+		Execution: ExecutionInProcess, Profiles: []string{ProfileLocal, ProfileStandard, ProfileDeep, ProfilePentest},
+		InputKinds: []InputKind{InputSource}, Network: NetworkNone, TimeoutClass: TimeoutFast,
+		Description: "Finds unresolved merge conflicts, duplicate JSON keys and invalid JSON manifests.",
 	},
 	"todo": {
 		ID: "todo", DisplayName: "TODO Comment Tracker", Category: "maintainability",

@@ -15,7 +15,7 @@ func TestOfflineKeepsLocalOnlyBuiltins(t *testing.T) {
 		registry := analyzers.NewRegistry()
 		current := offline
 		registerBuiltinAnalyzers(registry, func() bool { return current })
-		for _, id := range []string{"pentest", "secrets", "todo", "license-scan", dastprobe.ID} {
+		for _, id := range []string{"pentest", "secrets", "correctness", "todo", "license-scan", dastprobe.ID} {
 			adapter, ok := registry.Get(id)
 			if !ok {
 				t.Errorf("offline=%v: built-in %s not registered", offline, id)

@@ -1,5 +1,5 @@
 dialog {
-  width: min(488px, calc(100% - 32px));
+  width: min(572px, calc(100% - 32px));
   max-width: none;
   max-height: calc(100dvh - 40px);
   border: 1px solid var(--line);
@@ -41,15 +41,17 @@ dialog.wide {
   grid-template-columns: 34px minmax(0, 1fr) 34px;
   align-items: center;
   gap: 10px;
-  padding: 12px 15px;
-  border-bottom: 1px solid var(--line);
+  padding: 22px 24px 5px;
+}
+.tray:has(> span:first-child) {
+  grid-template-columns: minmax(0, 1fr) 34px;
+}
+.tray > span:first-child {
+  display: none;
 }
 .tray h1 {
-  font:
-    600 16px/1.25 'Segoe UI',
-    system-ui,
-    sans-serif;
-  text-align: center;
+  font-size: 21px;
+  text-align: start;
   letter-spacing: -0.016em;
   overflow-wrap: anywhere;
 }
@@ -59,7 +61,7 @@ dialog.wide {
   border: 1px solid var(--line);
 }
 .sheet-content {
-  padding: 20px 22px 22px;
+  padding: 20px 26px 26px;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -84,7 +86,7 @@ dialog.wide {
 .sheet-content textarea {
   min-height: 36px;
   background: var(--inset);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field);
   border-radius: 8px;
   padding: 7px 11px;
   max-width: 100%;
@@ -392,7 +394,7 @@ dialog:is(
   [aria-label='Check options'],
   [aria-label='What will run']
 ) {
-  height: min(520px, calc(100dvh - 36px));
+  min-height: min(480px, calc(100dvh - 36px));
 }
 dialog[aria-label='Scan project'] .sheet-content {
   flex: 1;
@@ -406,4 +408,81 @@ dialog[aria-label='Scan project'] .actions {
 dialog .settings-group,
 dialog .switcher {
   flex: none;
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 17px;
+  background: var(--rail);
+  border-radius: 10px;
+  margin-block: 14px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.notice svg {
+  color: var(--green);
+  width: 20px;
+  height: 20px;
+}
+.notice.warning {
+  background: color-mix(in srgb, var(--amber) 11%, var(--surface));
+  color: var(--amber);
+}
+.notice.warning svg {
+  color: currentColor;
+}
+.notice.warning .text {
+  margin-inline-start: auto;
+  color: inherit;
+  white-space: normal;
+}
+.sheet-content .notice p {
+  margin: 0;
+}
+.sheet-content .notice p + p {
+  margin-top: 6px;
+}
+.sheet-content .switcher {
+  flex-wrap: wrap;
+  background: var(--rail);
+}
+.sheet-content .switcher button {
+  min-height: 36px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.sheet-content .settings-group {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.sheet-content .settings-group .row {
+  min-height: 55px;
+}
+.sheet-content .plan-name {
+  flex-wrap: wrap;
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 24px;
+}
+.plan-name small {
+  font: 13px/1.5 var(--mono);
+  min-width: 0;
+}
+.tray .icon {
+  border: 0;
+  background: none;
+}
+@media (max-width: 560px) {
+  .sheet-content .switcher {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  }
+  .notice {
+    flex-wrap: wrap;
+    padding: 12px;
+  }
+  .notice > :not(svg) {
+    flex: 1 1 160px;
+  }
 }

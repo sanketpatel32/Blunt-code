@@ -6,6 +6,12 @@ optional local ruleset, and SonarQube provides broader project analysis.
 All are invoked as direct processes with separate arguments. Blunt Code does
 not use a shell, does not modify user code, and records normalized results.
 
+## Built-in source checks
+
+Local, Standard, Deep and Security scans run the correctness analyzer on selected text files up to 2 MiB. The analyzer reads files without running project code. It reports complete Git conflict blocks, repeated keys within the same JSON object and invalid JSON syntax in package.json and composer.json. Each object has its own key scope. Escaped spellings of the same key count as duplicates. Nonstandard JSON dialects with comments or trailing commas are outside the duplicate check.
+
+The analyzer reports at most 500 findings per file and 10,000 per run. An unreadable or oversized input or a finding limit produces a coverage warning. Binary files are skipped. Findings include source positions, without copying key names or values into reports.
+
 ## Managed tool platform matrix
 
 | Analyzer | windows-amd64 | linux-amd64 |
@@ -18,7 +24,7 @@ not use a shell, does not modify user code, and records normalized results.
 | Trivy 0.74.0 | Managed zip | Not available yet |
 | Checkov 3.3.16 | Managed uv + wheel | Not available yet |
 | SonarQube 26.8.0.126808 | Managed server, scanner, and Java bundle | Not available yet |
-| Built-in secrets, TODO, license, static pentest, and DAST probe | In-process | In-process |
+| Built-in source checks, secrets, TODO, license, static pentest, and DAST probe | In-process | In-process |
 
 The uv 0.11.16 support tool is managed on both Windows x64 and Linux x64 for
 the private Semgrep/Checkov Python installations; it is not an analyzer. A

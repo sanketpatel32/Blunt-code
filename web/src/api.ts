@@ -229,7 +229,8 @@ export const api = {
     const path = `/scans/${encodeURIComponent(id)}/findings?${query}`;
     return dedupedRead(`findings:${path}`, () => request<FindingPage>(path), opts?.signal);
   },
-  findingPreview: (scanId: string, findingId: string, opts?: ReadOptions) => request<SourcePreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/preview`, opts),
+  findingPreview: (scanId: string, findingId: string, opts?: ReadOptions & { mask?: boolean }) =>
+    request<SourcePreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/preview${opts?.mask ? '?mask=true' : ''}`, { signal: opts?.signal }),
   findingLocalAI: (scanId: string, findingId: string) => request<LocalAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/ai-remediation`, { method: 'POST' }),
   cloudAIPreview: (scanId: string, findingId: string) => request<CloudAIPreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/preview`, { method: 'POST' }),
   cloudAISend: (scanId: string, findingId: string, payloadSHA256: string, confirmationSHA256: string) => request<CloudAIResult>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/cloud-ai/send`, { method: 'POST', body: JSON.stringify({ payload_sha256: payloadSHA256, confirmation_sha256: confirmationSHA256 }) }),

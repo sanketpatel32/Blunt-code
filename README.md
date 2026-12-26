@@ -5,7 +5,7 @@
 <h1 align="center">Blunt Code</h1>
 
 <p align="center">
-  <strong>Check a Windows project for secrets and security issues locally.</strong><br/>
+  <strong>Review code, configuration mistakes and security findings locally.</strong><br/>
   Start offline with built-in checks, then add linters, dependency scans, and PR review as needed.
 </p>
 
@@ -40,15 +40,15 @@
 
 ## What is this?
 
-- **Start offline.** Choose **Check project** or run `bluntcode scan . --profile local`. Built-in secret and static security checks need no account or tool downloads.
-- **Scale up as needed.** Five [scan profiles](#analyzers-and-profiles) combine 13 analyzers — built-in detectors plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, SonarQube, and live DAST probing. Review [network requests](docs/privacy.md) before enabling downloads or online integrations.
+- **Start offline.** Choose **Scan project → Local** or run `bluntcode scan . --profile local`. Built-in source, secret and static security checks need no account or tool downloads.
+- **Scale up as needed.** Five [scan profiles](#analyzers-and-profiles) combine 14 analyzers — built-in detectors plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, SonarQube, and live DAST probing. Review [network requests](docs/privacy.md) before enabling downloads or online integrations.
 - **Gate changes and PRs.** Run `--diff BASE` against a merge-base, install `pre-commit`/`pre-push` hooks, or scan GitHub and Bitbucket pull requests with tiered verdicts (`introduced`, `related`, `existing`, `fixed`, `not_evaluated`).
 - **Act on the results.** Triage findings in the desktop workbench, compare against a baseline, export SARIF/HTML/Markdown/CSV/JSON/JSONL, or gate CI with `--fail-on high+`.
 
 ```mermaid
 flowchart LR
     A["Your folder<br>or PR diff"] --> B["bluntcode.exe<br>loopback 127.0.0.1"]
-    B --> C1["Built-in (offline)<br>Secrets · Pentest · TODO · License"]
+    B --> C1["Built-in (offline)<br>Source checks · Secrets · Pentest · TODO · License"]
     B --> C2["External linters & security<br>Ruff · Biome · Gitleaks · Semgrep"]
     B --> C3["Deep & dynamic<br>OSV · Trivy · Checkov · SonarQube · DAST"]
     C1 --> E["Normalize + fingerprint"]
@@ -117,9 +117,9 @@ Set-Location Blunt-code
 
 1. **Launch** from the Start Menu or `bluntcode.exe`. Pass a project folder to jump straight to it, or use `--no-browser` for server-only mode.
 2. **Open a folder** to add a project to the library.
-3. **Exclude paths** (optional) under **Files & paths**, or commit a `.bluntcodeignore` file (`.gitignore` is honored automatically).
-4. **Check project** runs built-in secret and static security checks offline with no downloads. Choose an advanced profile when you want linting, dependency CVEs, IaC checks, or SonarQube, and review any planned downloads first.
-5. **Review findings** in the triage queue with inline source preview, mark items for fix/clear/skip, and copy the location or fingerprint.
+3. **Exclude paths** (optional) under **Scan project → Files**, or commit a `.bluntcodeignore` file (`.gitignore` is honored automatically).
+4. **Scan project → Local** runs built-in source, secret and static security checks offline with no downloads. Choose an advanced profile when you want linting, dependency CVEs, IaC checks, or SonarQube, and review any planned downloads first.
+5. **Review issues** opens the review queue. Inspect the highlighted line, mark an issue for a fix, clear it or skip it. Undo reverses your last decision. These decisions stay in this tab and never modify files or dismiss future findings.
 6. **Export or prune** — export Markdown, HTML, SARIF, CSV, JSON, or JSONL, or prune old runs via history / `bluntcode prune --keep 20`.
 
 **Keyboard shortcuts:** `Ctrl+K` search or pick a project · `Ctrl+,` Settings · in the review queue: `J`/`K` next or previous issue · `R` fix · `N` clear · `S` skip · `E` open in editor.
@@ -131,9 +131,10 @@ Set-Location Blunt-code
 | Area | What you get |
 |---|---|
 | **Private by design** | Loopback-only server (`127.0.0.1`), per-launch bearer auth, zero telemetry (bundled analyzers' telemetry off too), opt-in update check, local SQLite at `%LOCALAPPDATA%\BluntCode\bluntcode.db` |
-| **13 analyzers, 5 profiles** | Built-in secrets, static pentest, TODO/FIXME, and license scanners, plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, SonarQube, and live DAST probing |
+| **14 analyzers, 5 profiles** | Built-in source checks, secrets, static pentest, TODO/FIXME, and license scanners, plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, SonarQube, and live DAST probing |
 | **Diff & PR review** | Merge-base `--diff BASE` scans, `pre-commit`/`pre-push` git hooks, GitHub & Bitbucket PR inbox with isolated git fetches, opt-in auto-poll, and preview-before-post summary comments |
-| **Triage & exports** | Desktop workbench with project library, grouped issue review queue, source preview, suppressions, coverage-paired risk grades `A–D` (standard+ scans), and atomic Markdown, HTML, SARIF, CSV, JSON, and JSONL exports |
+| **Project library** | Pin projects, filter by latest result, search paths and switch between light and dark themes |
+| **Triage & exports** | Grouped issues, keyboard review queue, source preview, suppressions, and atomic Markdown, HTML, SARIF, CSV, JSON, and JSONL exports |
 | **Optional AI remediation** | Deterministic offline guidance by default; opt-in loopback OpenAI-compatible or BYOK cloud HTTPS endpoints with private-key redaction and SHA-256 preview-and-confirm before sending |
 | **CI-grade CLI** | Profiles, severity/count gates, SARIF baselines, incremental scans, watch mode, and bounded analyzer parallelism (`--jobs`, default `3`) |
 | **Tested** | 1,900+ automated tests across Go and web |
@@ -250,6 +251,7 @@ Pinned versions come from [internal/tools/manifest.json](internal/tools/manifest
 
 | Analyzer | Type / OS | Languages & inputs | Checks |
 |---|---|---|---|
+| **Source checks** | Built-in (Win, Linux) | Selected text files up to 2 MiB | Complete Git conflict blocks, duplicate keys in valid JSON objects, invalid `package.json` and `composer.json` syntax |
 | **Secrets** | Built-in (Win, Linux) | 40+ file types incl. `.env`, Dockerfile, YAML | AWS, GitHub, Slack, JWT, Stripe, OpenAI, Anthropic, Azure credentials with entropy & placeholder filtering |
 | **Pentest Suite** | Built-in (Win, Linux) | All source files | Static OWASP Top 10 pattern pass (injection sinks, weak crypto, debug endpoints) |
 | **TODO** | Built-in (Win, Linux) | Code & config comments | `TODO`/`FIXME`/`HACK`/`XXX`/`BUG` debt with owner attribution |
@@ -268,9 +270,9 @@ Pinned versions come from [internal/tools/manifest.json](internal/tools/manifest
 
 | Profile | Analyzers included | Notes |
 |---|---|---|
-| `local` | Secrets, Pentest Suite | Offline, no downloads, no overall A–D grade |
+| `local` | Source checks, Secrets, Pentest Suite | Offline, no downloads, no overall A–D grade |
 | `quick` | Ruff, Biome | Fast lint pass |
-| `standard` *(default)* | Ruff, Biome, Gitleaks, Semgrep, Pentest Suite, Secrets, TODO, License Scanner | Balanced daily scan |
+| `standard` *(default)* | Ruff, Biome, Gitleaks, Semgrep, Pentest Suite, Source checks, Secrets, TODO, License Scanner | Balanced daily scan |
 | `deep` | `standard` + OSV Scanner, Trivy, Checkov, SonarQube, Ruff extended rules | Full static/SCA/IaC pass; first run downloads tools and vuln DBs |
 | `pentest` | `deep` + DAST Probe | Static-only unless `--target <url>` is passed |
 

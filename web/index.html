@@ -3,8 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/workbench.svg" />
-    <meta name="theme-color" content="#17181b" />
+    <link rel="icon" type="image/svg+xml" href="/bluntcode-mark.svg" />
+    <meta name="theme-color" content="#121318" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem('bluntcode-theme');
+          var theme = stored === 'light' || stored === 'dark'
+            ? stored
+            : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#141924' : '#ffffff');
+        } catch (error) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script>
     <title>Blunt Code</title>
   </head>
   <body>

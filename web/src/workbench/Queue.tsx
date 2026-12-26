@@ -11,13 +11,23 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import type { Finding, FindingPage, Scan } from '../types';
-import { findingLocation, analyzerName } from '../lib/format';
+import { findingLocation, findingFixSuggestion, analyzerName } from '../lib/format';
 import { editorUrl } from '../lib/editorUrl';
-import { folder, issueGroups, issueTitle, labels, sensitive, useDecisions, type Decision } from './decisions';
+import {
+  folder,
+  priority,
+  issueGroups,
+  issueTitle,
+  labels,
+  sensitive,
+  useDecisions,
+  type Decision,
+} from './decisions';
 import { Button } from './Controls';
 import { CopyText, Sheet } from './ui';
 
 type Props = {
+  split: boolean;
   showTitle: boolean;
   scan: Scan;
   list: FindingPage;
@@ -36,6 +46,7 @@ function filename(row: Finding) {
 const icons = { fix: Flag, clear: Check, skip: SkipForward };
 
 export function Queue({
+  split,
   showTitle,
   scan,
   list,
@@ -49,7 +60,7 @@ export function Queue({
   blocked,
 }: Props) {
   const groups = issueGroups(list.items ?? []);
-  const rows = groups.flatMap((group) => group.items);
+  const rows = split ? (list.items ?? []) : groups.flatMap((group) => group.items);
   const { marks, mark, last, undo, remember } = useDecisions(scan.id);
   const reviewed = rows.filter((row) => marks.has(row.id)).length;
   const [index, select] = useState(() =>
@@ -63,16 +74,15 @@ export function Queue({
           ),
   );
   const completed = !!rows.length && reviewed === rows.length && !initialDetail;
-  const [inspect, setInspect] = useState(!!initialDetail);
+  const [inspect, setInspect] = useState(split || !!initialDetail);
   const [bulk, setBulk] = useState<Decision>();
   const [finished, finish] = useState(completed);
-  const [pause, hold] = useState(false);
-  const [hidden, hide] = useState(document.hidden);
   const editor = useRef<HTMLAnchorElement>(null);
   const issue = rows[index],
     group = groups.find((g) => g.items.includes(issue));
   const url = issue && !missing && scan.kind !== 'diff' ? editorUrl(root, issue) : undefined;
 
+  const fix = issue && !sensitive(issue) && findingFixSuggestion(issue);
   const fixes = rows.filter((f) => marks.get(f.id) === 'fix');
   const later = rows.filter((f) => marks.get(f.id) === 'skip');
   const similar =
@@ -85,24 +95,16 @@ export function Queue({
   const range =
     (page - 1) * 50 + 1 + '–' + ((page - 1) * 50 + rows.length) + ' of ' + list.total.toLocaleString();
   useEffect(() => {
-    const changed = () => hide(document.hidden);
-    document.addEventListener('visibilitychange', changed);
-    return () => document.removeEventListener('visibilitychange', changed);
-  }, []);
-  useEffect(() => {
-    if (!last || hidden || pause || blocked || bulk || !inspect) return;
-    const id = setTimeout(() => remember(undefined), 5000);
-    return () => clearTimeout(id);
-  }, [last, hidden, pause, blocked, bulk, remember, inspect]);
-  useEffect(() => {
     if (!issue) return;
     document.querySelector<HTMLElement>('.item[aria-current=true]')?.scrollIntoView?.({ block: 'nearest' });
     if (inspect) {
-      const article = document.querySelector<HTMLElement>('.inspector');
+      const article = document.querySelector<HTMLElement>('.inspector, .done');
       if (article?.parentElement) article.parentElement.scrollTop = 0;
+      if (split && window.matchMedia?.('(max-width: 900px)').matches)
+        document.querySelector('main')?.scrollTo?.(0, 0);
       article?.focus({ preventScroll: true });
     }
-  }, [issue, inspect, finished]);
+  }, [issue, inspect, finished, split]);
   function change(n: number) {
     if (n < 0) {
       if (prior) turn(page - 1, 'last');
@@ -165,7 +167,7 @@ export function Queue({
     const Icon = icons[value];
     return (
       <button
-        className="decision"
+        className={value === 'fix' ? 'decision primary' : 'decision'}
         aria-keyshortcuts={key}
         aria-pressed={issue && marks.get(issue.id) === value}
         onClick={() => decide(value)}
@@ -179,78 +181,105 @@ export function Queue({
 
   function close() {
     setInspect(false);
-    hold(false);
-    remember(undefined);
+    if (!split) remember(undefined);
+    requestAnimationFrame(() => document.querySelectorAll<HTMLButtonElement>('.item')[index]?.focus());
   }
+  const summary = finished ? (many ? 'Page reviewed' : 'Review complete') : 'Review issue';
+  const position = 'Row ' + ((page - 1) * 50 + index + 1) + ' of ' + list.total;
+  const undoButton = last && (
+    <div className="undo">
+      <span role="status">{last.message}</span>
+      <button onClick={revert}>
+        <RotateCcw />
+        Undo
+      </button>
+    </div>
+  );
   return (
-    <div className="report">
-      {reviewed > 0 && (
-        <button
-          className="text"
-          onClick={() => {
-            finish(reviewed === rows.length);
-            setInspect(true);
-          }}
-        >
-          {reviewed === rows.length ? 'View summary' : reviewed + ' reviewed'}
-        </button>
-      )}
-      <div className="findings">
-        {rows.map((row, i) => {
-          const decision = marks.get(row.id),
-            Icon = decision ? icons[decision] : null;
-          return (
-            <button
-              className="item"
-              key={row.id}
-              aria-current={inspect && row.id === issue?.id}
-              onClick={() => change(i)}
-            >
-              <FileCode2 />
-              <span className="row-copy">
-                {showTitle && <span>{issueTitle(row)}</span>}
-                <span className="filename" title={findingLocation(row)}>
-                  {filename(row)}
-                </span>
-                {folder(row) !== '.' && <small>{folder(row)}</small>}
-              </span>
-
-              {row.start_line != null && (
-                <span className="line-no">{row.start_line ? 'Line ' + row.start_line : ''}</span>
-              )}
-              {Icon && decision && (
-                <span className="decision-state">
-                  <Icon className={'row-state ' + decision} aria-label={labels[decision]} />
-                  {labels[decision]}
-                </span>
-              )}
-              <ArrowRight className="indicator" />
-            </button>
-          );
-        })}
-        {!rows.length && <Button onClick={() => turn(1)}>First page</Button>}
-      </div>
-      {many && (
-        <div className="pages">
-          <span>{range}</span>
-          <Button disabled={!prior} onClick={() => turn(page - 1)}>
-            <ArrowLeft />
-            Previous
-          </Button>
-          <Button disabled={!more} onClick={() => turn(page + 1)}>
-            Next
-            <ArrowRight />
-          </Button>
+    <div className={split ? 'report split' + (inspect ? ' inspecting' : '') : 'report'}>
+      {split && (
+        <div className="review-head">
+          <div>
+            <span aria-live="polite">
+              Reviewed {reviewed} of {rows.length} on this page
+            </span>
+            <progress value={reviewed} max={rows.length} aria-label="Reviewed on this page" />
+          </div>
+          {undoButton}
         </div>
       )}
+      <div className="queue-list">
+        {!split && reviewed > 0 && (
+          <button
+            className="text"
+            onClick={() => {
+              finish(reviewed === rows.length);
+              setInspect(true);
+            }}
+          >
+            {reviewed === rows.length ? 'View summary' : reviewed + ' reviewed'}
+          </button>
+        )}
+        <div className="findings">
+          {rows.map((row, i) => {
+            const decision = marks.get(row.id),
+              Icon = decision ? icons[decision] : null;
+            return (
+              <button
+                className="item"
+                key={row.id}
+                aria-current={inspect && row.id === issue?.id}
+                onClick={() => change(i)}
+              >
+                {!split && <FileCode2 />}
+                <span className="row-copy">
+                  {showTitle && <span>{issueTitle(row)}</span>}
+                  {split ? (
+                    <small className="queue-path">{findingLocation(row)}</small>
+                  ) : (
+                    <>
+                      <span className="filename" title={findingLocation(row)}>
+                        {filename(row)}
+                      </span>
+                      {folder(row) !== '.' && <small>{folder(row)}</small>}
+                    </>
+                  )}
+                </span>
+
+                {split && <span className={'rule-priority ' + row.severity}>{priority(row.severity)}</span>}
+                {!split && row.start_line != null && (
+                  <span className="line-no">{row.start_line ? 'Line ' + row.start_line : ''}</span>
+                )}
+                {Icon && decision && (
+                  <span className="decision-state">
+                    <Icon className={'row-state ' + decision} aria-label={labels[decision]} />
+                    {labels[decision]}
+                  </span>
+                )}
+                {!decision && <ArrowRight className="indicator" />}
+              </button>
+            );
+          })}
+          {!rows.length && <Button onClick={() => turn(1)}>First page</Button>}
+        </div>
+        {(many || split) && (
+          <div className="pages">
+            <span>{split ? position + ' · Page ' + page + ' of ' + Math.ceil(list.total / 50) : range}</span>
+            <Button aria-label="Previous page" disabled={!prior} onClick={() => turn(page - 1)}>
+              <ArrowLeft />
+              {!split && 'Previous'}
+            </Button>
+            <Button aria-label="Next page" disabled={!more} onClick={() => turn(page + 1)}>
+              {!split && 'Next'}
+              <ArrowRight />
+            </Button>
+          </div>
+        )}
+      </div>
       {inspect && issue && (
-        <Sheet
-          title={finished ? (many ? 'Page reviewed' : 'Review complete') : 'Review issue'}
-          close={close}
-          wide
-        >
+        <InspectorFrame split={split} close={close} title={summary} position={position}>
           {finished ? (
-            <section className="done">
+            <section className="done" tabIndex={-1}>
               <Check />
               <h2>
                 {fixes.length
@@ -286,9 +315,14 @@ export function Queue({
           ) : (
             <article className="inspector" key={issue.id} tabIndex={-1}>
               <div className="byline">
+                {split && (
+                  <span className={'rule-priority detail-priority ' + issue.severity}>
+                    {priority(issue.severity)}
+                  </span>
+                )}
                 <FileCode2 />
                 <span className="file-path" title={findingLocation(issue)}>
-                  {issue.relative_path
+                  {!split && issue.relative_path
                     ? findingLocation({ ...issue, relative_path: filename(issue) })
                     : findingLocation(issue)}
                 </span>
@@ -304,6 +338,17 @@ export function Queue({
                     Open in VS Code <kbd>E</kbd>
                   </a>
                 )}
+                {!sensitive(issue) &&
+                  (fix ? (
+                    <CopyText value={fix} label="Copy suggestion" />
+                  ) : (
+                    <CopyText
+                      label="Copy issue"
+                      value={[findingLocation(issue), issue.message, issue.remediation?.trim()]
+                        .filter(Boolean)
+                        .join('\n')}
+                    />
+                  ))}
                 {issue.relative_path && <CopyText label="Copy location" value={findingLocation(issue)} />}
               </div>
               <div className="decisions">
@@ -311,6 +356,7 @@ export function Queue({
                 {action('clear', 'N', sensitive(issue) ? 'Not a secret' : 'Not an issue')}
                 {action('skip', 'S', 'Skip')}
               </div>
+
               <div className="pager">
                 {similar.length > 0 ? (
                   <button className="text" onClick={() => setBulk('fix')}>
@@ -321,51 +367,34 @@ export function Queue({
                 )}
                 <div className="inline">
                   <button
-                    className="icon"
+                    className="move-issue"
                     aria-label="Previous issue"
                     title="Previous (K)"
                     disabled={!prevOk}
                     onClick={() => change(index - 1)}
                   >
                     <ArrowLeft />
+                    <kbd aria-hidden>K</kbd>
                   </button>
-                  <span>
-                    {(page - 1) * 50 + index + 1} of {list.total}
-                  </span>
+                  <span>{position}</span>
                   <button
-                    className="icon"
+                    className="move-issue"
                     aria-label="Next issue"
                     title="Next (J)"
                     disabled={!nextOk}
                     onClick={() => change(index + 1)}
                   >
+                    <kbd aria-hidden>J</kbd>
                     <ArrowRight />
                   </button>
                 </div>
               </div>
+              <small className="scope-note">Decisions stay in this tab. They don’t change your files.</small>
             </article>
           )}
-          {last && (
-            <div
-              className="undo"
-              onPointerEnter={() => hold(true)}
-              onPointerLeave={() => hold(false)}
-              onFocus={() => hold(true)}
-              onBlur={() => hold(false)}
-            >
-              <span role="status">{last.message}</span>
-              <button
-                onClick={() => {
-                  hold(false);
-                  revert();
-                }}
-              >
-                <RotateCcw />
-                Undo
-              </button>
-            </div>
-          )}
-        </Sheet>
+
+          {!split && undoButton}
+        </InspectorFrame>
       )}
       {bulk && (
         <Sheet title={'Review ' + (similar.length + 1) + ' issues'} close={() => setBulk(undefined)}>
@@ -405,5 +434,38 @@ export function Queue({
         </Sheet>
       )}
     </div>
+  );
+}
+
+function InspectorFrame({
+  split,
+  close,
+  title,
+  position,
+  children,
+}: {
+  split: boolean;
+  close: () => void;
+  title: string;
+  position: string;
+  children: ReactNode;
+}) {
+  if (!split)
+    return (
+      <Sheet title={title} close={close} wide>
+        {children}
+      </Sheet>
+    );
+  return (
+    <section className="inspect-pane" aria-label={title}>
+      <div className="queue-back">
+        <button className="text" onClick={close}>
+          <ArrowLeft />
+          Back to queue
+        </button>
+        {position}
+      </div>
+      {children}
+    </section>
   );
 }

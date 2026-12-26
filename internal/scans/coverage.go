@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"bluntcode/internal/analyzers"
+	"bluntcode/internal/analyzers/correctness"
 	"bluntcode/internal/core"
 	"bluntcode/internal/discovery"
 )
@@ -205,6 +206,8 @@ func analyzerReadCap(analyzerID string) int64 {
 	switch analyzerID {
 	case "secrets", "todo":
 		return 1 << 20
+	case correctness.ID:
+		return correctness.MaxBytes
 	case "pentest":
 		return 2 << 20
 	case "license-scan":

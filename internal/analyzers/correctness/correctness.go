@@ -1,0 +1,256 @@
+// Package correctness finds source mistakes without running project code.
+package correctness
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"bluntcode/internal/analyzers"
+)
+
+const (
+	ID         = "correctness"
+	version    = "1.0.0"
+	MaxBytes   = 2 << 20
+	maxPerFile = 500
+	maxPerScan = 10000
+)
+
+type Adapter struct{}
+
+func (Adapter) ID() string                               { return ID }
+func (Adapter) DisplayName() string                      { return "Source checks" }
+func (Adapter) SupportedLanguages() []analyzers.Language { return analyzers.AllLanguages() }
+func (Adapter) Check(context.Context, analyzers.ToolEnvironment) analyzers.ToolStatus {
+	return analyzers.ToolStatus{Ready: true, Version: version, Detail: "Built in, no downloads"}
+}
+func (Adapter) EnsureInstalled(context.Context, analyzers.ToolEnvironment) error { return nil }
+func (a Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.AnalyzerPlan, error) {
+	files := analyzers.FilesForLanguagesInside(req.WorkspaceRoot, req.Files, a.SupportedLanguages()...)
+	if req.WorkspaceRoot == "" || len(files) == 0 {
+		return analyzers.AnalyzerPlan{}, errors.New("source checks do not apply")
+	}
+	return analyzers.AnalyzerPlan{
+		AnalyzerID: ID, Version: version,
+		Metadata: map[string]any{"files": files, "workspace_root": req.WorkspaceRoot, "untrusted": req.Untrusted},
+	}, nil
+}
+
+func (Adapter) Run(ctx context.Context, plan analyzers.AnalyzerPlan, _ analyzers.EventEmitter) (analyzers.AnalyzerResult, error) {
+	result := analyzers.AnalyzerResult{Plan: plan, StartedAt: time.Now()}
+	root, _ := plan.Metadata["workspace_root"].(string)
+	files, _ := plan.Metadata["files"].([]string)
+	untrusted, _ := plan.Metadata["untrusted"].(bool)
+	if root == "" || len(files) == 0 {
+		return result, errors.New("invalid source check plan")
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return result, err
+	}
+	defer dir.Close()
+	var findings []analyzers.Finding
+	for index, file := range files {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		if len(findings) >= maxPerScan {
+			result.UnevaluatedPaths = append(result.UnevaluatedPaths, files[index:]...)
+			break
+		}
+		rel := analyzers.RelativePath(root, file)
+		data, err := readSource(dir, rel)
+		if err != nil {
+			result.UnevaluatedPaths = append(result.UnevaluatedPaths, file)
+			continue
+		}
+		if bytes.IndexByte(data, 0) >= 0 {
+			result.IgnoredPaths = append(result.IgnoredPaths, file)
+			continue
+		}
+		rows := checkFile(rel, data, untrusted)
+		limit := min(maxPerFile, maxPerScan-len(findings))
+		if len(rows) > limit {
+			rows = rows[:limit]
+			result.UnevaluatedPaths = append(result.UnevaluatedPaths, file)
+		}
+		findings = append(findings, rows...)
+	}
+	if n := len(result.UnevaluatedPaths); n != 0 {
+		result.Warnings = []string{fmt.Sprintf("Source checks could not fully read or evaluate %d files. Check permissions, file size and finding limits.", n)}
+	}
+	result.Stdout, err = json.Marshal(findings)
+	result.FinishedAt = time.Now()
+	return result, err
+}
+
+func readSource(root *os.Root, rel string) ([]byte, error) {
+	info, err := root.Stat(rel)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxBytes {
+		return nil, errors.New("file unavailable or too large")
+	}
+	file, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, MaxBytes+1))
+	if len(data) > MaxBytes {
+		return nil, errors.New("file too large")
+	}
+	return bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), err
+}
+
+func (Adapter) Normalize(_ context.Context, result analyzers.AnalyzerResult) ([]analyzers.Finding, []analyzers.Metric, error) {
+	var findings []analyzers.Finding
+	if err := json.Unmarshal(result.Stdout, &findings); err != nil {
+		return nil, nil, err
+	}
+	analyzers.SetFingerprints(findings)
+	return findings, nil, nil
+}
+
+func checkFile(path string, data []byte, untrusted bool) []analyzers.Finding {
+	var rows []analyzers.Finding
+	if bytes.Contains(data, []byte("<<<<<<< ")) {
+		// Require all three Git markers in sequence. Prose and Markdown rules
+		// alone are not evidence of an unresolved merge.
+		start, line := 0, 0
+		var separator bool
+		var prev []byte
+		for raw := range bytes.SplitSeq(data, []byte{'\n'}) {
+			line++
+			raw = bytes.TrimSuffix(raw, []byte{'\r'})
+			switch {
+			case bytes.HasPrefix(raw, []byte("<<<<<<< ")):
+				start, separator = line, false
+				if !untrusted && analyzers.IgnoreSuppressed("merge-conflict", string(raw), string(prev)) {
+					start = 0
+				}
+			case start > 0 && bytes.Equal(raw, []byte("=======")):
+				separator = true
+			case start > 0 && bytes.HasPrefix(raw, []byte(">>>>>>> ")):
+				if separator {
+					rows = append(rows, analyzers.Finding{
+						AnalyzerID:   ID,
+						RuleID:       "merge-conflict",
+						Category:     analyzers.CategoryCorrectness,
+						Severity:     analyzers.SeverityHigh,
+						Title:        "Unresolved merge conflict",
+						Message:      "Both sides of a Git conflict are still in this file.",
+						Remediation:  "Reconcile the two versions, remove the conflict markers and run the affected tests.",
+						RelativePath: path,
+						StartLine:    start,
+						EndLine:      line,
+						StartColumn:  1,
+					})
+					if len(rows) > maxPerFile {
+						return rows
+					}
+				}
+				start = 0
+			}
+			prev = raw
+		}
+	}
+	if len(rows) > 0 || !strings.EqualFold(filepath.Ext(path), ".json") || !utf8.Valid(data) {
+		return rows
+	}
+	// Some projects intentionally store JSON with comments in .json files.
+	// Only diagnose malformed syntax in manifests that require strict JSON.
+	if !json.Valid(data) {
+		switch filepath.Base(path) {
+		case "package.json", "composer.json":
+			var raw json.RawMessage
+			var syntax *json.SyntaxError
+			if err := json.Unmarshal(data, &raw); errors.As(err, &syntax) {
+				at := max(0, int(syntax.Offset)-1)
+				line := 1 + bytes.Count(data[:at], []byte{'\n'})
+				rows = append(rows, analyzers.Finding{
+					AnalyzerID:   ID,
+					RuleID:       "invalid-manifest",
+					Severity:     analyzers.SeverityHigh,
+					Category:     analyzers.CategoryCorrectness,
+					Title:        "Invalid JSON manifest",
+					Message:      "This manifest cannot be parsed as JSON.",
+					RelativePath: path,
+					StartLine:    line,
+					EndLine:      line,
+					Remediation:  "Check the quotes, commas and closing brackets near this line.",
+				})
+			}
+		}
+		return rows
+	}
+	return duplicateKeys(path, data)
+}
+
+// Token offsets identify quoted keys without retaining names or values in reports.
+// A separate map for each object lets array elements reuse field names.
+func duplicateKeys(path string, data []byte) []analyzers.Finding {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var scopes []map[string]int
+	var rows []analyzers.Finding
+	line, offset, lineStart := 1, 0, 0
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			break
+		}
+		end := int(dec.InputOffset())
+		chunk := data[offset:end]
+		// JSON strings never contain unescaped newlines.
+		line += bytes.Count(chunk, []byte{'\n'})
+		if nl := bytes.LastIndexByte(chunk, '\n'); nl >= 0 {
+			lineStart = offset + nl + 1
+		}
+		switch v := token.(type) {
+		case json.Delim:
+			if v == '{' {
+				scopes = append(scopes, map[string]int{})
+			}
+			if v == '}' {
+				scopes = scopes[:len(scopes)-1]
+			}
+		case string:
+			if len(scopes) == 0 || !bytes.HasPrefix(bytes.TrimLeft(data[end:], " \t\n\r"), []byte(":")) {
+				break
+			}
+			keyStart := offset + bytes.IndexByte(chunk, '"')
+			scope := scopes[len(scopes)-1]
+			if first, ok := scope[v]; ok {
+				rows = append(rows, analyzers.Finding{
+					AnalyzerID:   ID,
+					RuleID:       "duplicate-json-key",
+					Category:     analyzers.CategoryCorrectness,
+					Severity:     analyzers.SeverityMedium,
+					Title:        "Duplicate JSON key",
+					Message:      "The same key appears twice in one object. Parsers may ignore one value.",
+					Remediation:  "Keep one value for this key or give the entries distinct names.",
+					RelativePath: path,
+					StartLine:    line,
+					StartColumn:  utf8.RuneCount(data[lineStart:keyStart]) + 1,
+					EndLine:      line,
+					Metadata:     map[string]any{"first_line": first},
+				})
+			} else {
+				scope[v] = line
+			}
+		}
+		if len(rows) > maxPerFile {
+			break
+		}
+		offset = end
+	}
+	return rows
+}

@@ -19,9 +19,19 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
-## [Unreleased]
+## [0.55.0] - 2026-12-26
+
+### Added
+- Pin projects, filter by scan outcome and switch between light and dark themes.
+- Review issues across categories in one queue, with keyboard navigation, highlighted source, per-page progress and Undo. Narrow windows open details one issue at a time.
+- Built-in source checks find unresolved Git conflicts, duplicate JSON keys and malformed package.json and composer.json files. They work offline and participate in Git comparisons and CI gates.
+
+### Changed
+- The overview links each priority, category and top rule to the issues behind it. Incomplete checks stay visible across report tabs.
+- Scan setup shows planned downloads and network access. PR setup distinguishes remote code fetches from local analysis.
 
 ### Fixed
+- The desktop binary now ships the current workbench. Automatic source previews mask detected credentials, and secret findings require an explicit reveal.
 - The Windows portable install guide now checks the downloaded ZIP and launches the matching executable. The source build guide lists the Go and Node.js versions used by the project.
 - The quick start explains offline checks and the WebView2 requirement. The CI and contributor guides now point to published Linux packages and document how to capture the web app with the loopback harness.
 

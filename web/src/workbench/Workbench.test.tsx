@@ -283,7 +283,7 @@ it('never starts a quick recheck when the plan includes outbound requests', asyn
   expect(host.querySelector('dialog')?.textContent).toContain('Network access');
 });
 
-it('keeps appearance fixed and all five check types available', async () => {
+it('switches themes from the workspace and keeps all five check types available', async () => {
   vi.spyOn(api, 'settings').mockResolvedValue({ offline: true, open_browser: true } as Awaited<
     ReturnType<typeof api.settings>
   >);
@@ -291,9 +291,12 @@ it('keeps appearance fixed and all five check types available', async () => {
     ReturnType<typeof api.scanPlan>
   >);
   await act(async () => root.render(<Workbench />));
+  await click('.theme');
+  expect(localStorage.getItem('bluntcode-theme')).toBe(document.documentElement.dataset.theme);
+  await click('.theme');
   await click('button[aria-label="Settings"]');
   expect(host.querySelector('dialog')?.textContent).toContain('Open window at startup');
-  expect(host.querySelector('dialog')?.textContent).not.toMatch(/theme|appearance|light mode|dark mode/i);
+  expect(host.querySelector('dialog')?.textContent).toContain('AI and privacy');
   await click('button[aria-label="Close"]');
   await click('.next-action');
   expect(Array.from(host.querySelectorAll('.profiles button'), (b) => b.textContent)).toEqual([
@@ -400,4 +403,79 @@ it('groups all 236 locations before paging and restores the category on return',
   await click('.locations-head button');
   expect(host.querySelectorAll('.rule-row')).toHaveLength(2);
   expect(host.querySelector('.pages')).toBeNull();
+});
+
+it('filters the project library and pins only opaque ids', async () => {
+  vi.mocked(api.workspaces).mockResolvedValue([
+    { ...project, latest_scan: { ...scan, total_findings: 2 } },
+    { ...project, name: 'Docs', id: 'docs', latest_scan: { ...scan, state: 'interrupted' } },
+    { ...project, name: 'Clean', id: 'clean', latest_scan: scan },
+  ]);
+  await act(async () => root.render(<Workbench />));
+  await click('.project-filters button:nth-child(2)');
+  expect(host.querySelectorAll('.project-row')).toHaveLength(1);
+  await click('.pin');
+  expect(JSON.parse(localStorage.getItem('bluntcode-pins')!)).toEqual(['shop']);
+  expect(host.querySelector('.pins')?.textContent).toContain(project.name);
+  await click('.pin');
+  await click('.project-filters button:nth-child(3)');
+  expect(host.querySelector('.project-row')?.textContent).toContain('Interrupted');
+  expect(host.querySelectorAll('.project-row')).toHaveLength(1);
+});
+
+it('reviews across rules, preserves progress and never retrieves hidden evidence automatically', async () => {
+  const other: Finding = {
+    ...issue,
+    id: 'json',
+    analyzer_id: 'correctness',
+    title: 'Duplicate JSON key',
+    category: 'correctness',
+    severity: 'medium',
+    message: 'Repeated entry',
+    relative_path: 'data.json',
+    start_line: 3,
+  };
+  vi.mocked(api.findings).mockResolvedValue({
+    items: [issue, other],
+    groups: [
+      { ...issue, count: 1 },
+      { ...other, count: 1 },
+    ],
+    total: 2,
+    limit: 50,
+    offset: 0,
+    has_more: false,
+  });
+  vi.mocked(api.findingPreview).mockResolvedValue({
+    path: 'data.json',
+    lines: [
+      { number: 2, text: 'before' },
+      { number: 3, text: 'match' },
+    ],
+  });
+  await act(async () =>
+    root.render(
+      <Review
+        scan={{ ...scan, total_findings: 2, state: 'completed_with_warnings' }}
+        open={() => {}}
+        missing={false}
+      />,
+    ),
+  );
+  await click('.overview-title button');
+  expect(host.querySelector('.warning')?.textContent).toContain('Some checks');
+  expect(host.querySelector('.split .protected-line')).toBeTruthy();
+  expect(api.findingPreview).not.toHaveBeenCalled();
+  expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({ sort: 'severity', page_size: '50' });
+  await press('s');
+  expect(host.querySelector('.review-head')?.textContent).toContain('Reviewed 1 of 2');
+  expect(host.querySelector('.pages')?.textContent).toContain('Row 2 of 2');
+  expect(host.querySelector('.code .match')?.textContent).toContain('match');
+  await click('.undo button');
+  expect(host.querySelector('.review-head')?.textContent).toContain('Reviewed 0 of 2');
+  expect(host.querySelector('.split .protected-line')).toBeTruthy();
+  await click('.queue-back button');
+  expect(host.querySelector('.inspect-pane')).toBeNull();
+  await click('.item:nth-child(2)');
+  expect(host.querySelector('.inspector')?.textContent).toContain('data.json:3');
 });

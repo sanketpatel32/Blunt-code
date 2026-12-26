@@ -13,9 +13,11 @@ import (
 	"strings"
 	"sync"
 
+	"bluntcode/internal/analyzers/secrets"
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
 	"bluntcode/internal/gitx"
+	"bluntcode/internal/redact"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/scans"
 	"bluntcode/internal/workspace"
@@ -457,7 +459,13 @@ func (s *Server) findingPreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	lines := strings.Split(strings.ReplaceAll(string(contents), "\r\n", "\n"), "\n")
+	// Automatic previews can include credentials next to an unrelated issue.
+	// Mask the entire file before slicing so multi-line keys stay hidden.
+	source := strings.ReplaceAll(string(contents), "\r\n", "\n")
+	if r.URL.Query().Get("mask") == "true" {
+		source = redact.Credentials(secrets.Mask(source))
+	}
+	lines := strings.Split(source, "\n")
 	start, end, note := finding.StartLine, finding.EndLine, ""
 	if start < 1 || start > len(lines) {
 		start, end = 0, 0

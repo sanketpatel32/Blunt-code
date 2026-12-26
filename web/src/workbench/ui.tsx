@@ -4,6 +4,7 @@ import { ArrowLeft, Check, ChevronRight, Copy, X, CircleCheck, FolderOpen } from
 import { copyToClipboard } from '../lib/clipboard';
 
 export type Panel =
+  | 'navigation'
   | 'projects'
   | 'add'
   | 'rename'

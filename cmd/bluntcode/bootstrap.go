@@ -18,6 +18,7 @@ import (
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/analyzers/biome"
 	analyzerscheckov "bluntcode/internal/analyzers/checkov"
+	"bluntcode/internal/analyzers/correctness"
 	"bluntcode/internal/analyzers/dastprobe"
 	"bluntcode/internal/analyzers/gitleaks"
 	"bluntcode/internal/analyzers/license"
@@ -317,6 +318,7 @@ func ensureWorkspace(ctx context.Context, db *database.DB, pathArg string) (core
 func registerBuiltinAnalyzers(registry *analyzers.Registry, offline func() bool) {
 	_ = registry.Register(pentest.New())
 	_ = registry.Register(secrets.New())
+	_ = registry.Register(correctness.Adapter{})
 	_ = registry.Register(todo.New())
 	_ = registry.Register(license.New())
 	probe := dastprobe.New()
