@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -412,7 +411,7 @@ func writeCatFileBatch(ctx context.Context, repo, dest string, entries []listedE
 		input.WriteString(entry.OID)
 		input.WriteByte('\n')
 	}
-	cmd := exec.CommandContext(processCtx, "git", gitArgs(repo, "cat-file", "--batch")...)
+	cmd := process.CommandContext(processCtx, "git", gitArgs(repo, "cat-file", "--batch")...)
 	cmd.Env = gitEnv(ctx)
 	if bareGitDir(repo) {
 		cmd.Env = isolatedGitEnv(nil)

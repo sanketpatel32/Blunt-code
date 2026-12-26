@@ -146,7 +146,6 @@ func TestBuildConfigReportPathExistenceMarkers(t *testing.T) {
 	report := buildConfigReport(context.Background(), configReportInputs{
 		Version: "test",
 		Paths:   paths,
-		Getenv:  fakeEnv(nil),
 	})
 	if !report.Paths.DataDir.Exists || !report.Paths.ToolsDir.Exists || !report.Paths.Logs.Exists {
 		t.Fatalf("created paths must be reported as existing: %#v", report.Paths)
@@ -160,44 +159,6 @@ func TestBuildConfigReportPathExistenceMarkers(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("human report missing %q:\n%s", want, out.String())
 		}
-	}
-}
-
-func TestConfigReportSonarStartupTimeout(t *testing.T) {
-	cases := []struct {
-		name      string
-		value     string
-		set       bool
-		valid     bool
-		seconds   float64
-		humanWant string
-	}{
-		{name: "unset", humanWant: "not set"},
-		{name: "valid", value: "45s", set: true, valid: true, seconds: 45, humanWant: "parsed duration 45s"},
-		{name: "nonpositive is invalid", value: "-3m", set: true, humanWant: "invalid (will warn and use default)"},
-		{name: "unparseable is invalid", value: "soon", set: true, humanWant: "invalid (will warn and use default)"},
-	}
-	for _, item := range cases {
-		t.Run(item.name, func(t *testing.T) {
-			paths, err := layoutPaths(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			report := buildConfigReport(context.Background(), configReportInputs{
-				Version: "test",
-				Paths:   paths,
-				Getenv:  fakeEnv(map[string]string{sonarStartupTimeoutEnv: item.value}),
-			})
-			env := report.Environment.SonarStartupTimeout
-			if env.Name != sonarStartupTimeoutEnv || env.Set != item.set || env.Valid != item.valid || env.ValueSeconds != item.seconds {
-				t.Fatalf("env info = %#v", env)
-			}
-			var out bytes.Buffer
-			report.WriteHuman(&out)
-			if !strings.Contains(out.String(), item.humanWant) {
-				t.Fatalf("human report missing %q:\n%s", item.humanWant, out.String())
-			}
-		})
 	}
 }
 
@@ -220,7 +181,6 @@ func TestConfigReportAppSettingsFromDatabase(t *testing.T) {
 	report := buildConfigReport(context.Background(), configReportInputs{
 		Version: "test",
 		Paths:   paths,
-		Getenv:  fakeEnv(nil),
 		OpenDB:  database.Open,
 	})
 	settings := report.AppSettings
@@ -244,7 +204,6 @@ func TestConfigReportAppSettingsDefaultsWithoutDatabase(t *testing.T) {
 	report := buildConfigReport(context.Background(), configReportInputs{
 		Version: "test",
 		Paths:   paths,
-		Getenv:  fakeEnv(nil),
 	})
 	settings := report.AppSettings
 	if settings.Available || settings.Source != "defaults" || settings.Offline || !settings.OpenBrowser || settings.UpdateCheck {
@@ -274,7 +233,6 @@ func TestConfigReportAppSettingsUnavailableWhileAppRuns(t *testing.T) {
 	report := buildConfigReport(context.Background(), configReportInputs{
 		Version: "test",
 		Paths:   paths,
-		Getenv:  fakeEnv(nil),
 		OpenDB: func(context.Context, string) (*database.DB, error) {
 			return nil, context.DeadlineExceeded
 		},
@@ -315,7 +273,6 @@ func TestConfigReportManagedTools(t *testing.T) {
 	report := buildConfigReport(context.Background(), configReportInputs{
 		Version:    "test",
 		Paths:      paths,
-		Getenv:     fakeEnv(nil),
 		Manifest:   manifest,
 		ManifestOK: true,
 	})
@@ -406,7 +363,6 @@ func TestConfigReportJSONShapeIsStable(t *testing.T) {
 	report := buildConfigReport(context.Background(), configReportInputs{
 		Version:    "shape-test",
 		Paths:      paths,
-		Getenv:     fakeEnv(map[string]string{sonarStartupTimeoutEnv: "45s"}),
 		Manifest:   manifest,
 		ManifestOK: true,
 	})
@@ -427,11 +383,9 @@ func TestConfigReportJSONShapeIsStable(t *testing.T) {
 		}
 		assertKeys(t, objectKeys(t, section[key]), []string{"exists", "path"})
 	}
-	var environment map[string]json.RawMessage
-	if err := json.Unmarshal(top["environment"], &environment); err != nil {
-		t.Fatal(err)
+	if string(top["environment"]) != "{}" {
+		t.Fatal("unexpected environment overrides")
 	}
-	assertKeys(t, objectKeys(t, environment["sonar_startup_timeout"]), []string{"name", "raw_value", "set", "valid", "value_seconds"})
 	assertKeys(t, objectKeys(t, top["app_settings"]), []string{"available", "note", "offline", "open_browser", "source", "update_check"})
 	assertKeys(t, objectKeys(t, top["managed_tools"]), []string{"available", "tools"})
 	var toolsSection struct {

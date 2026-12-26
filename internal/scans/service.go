@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"bluntcode/internal/database"
 	"bluntcode/internal/discovery"
 	"bluntcode/internal/events"
+	"bluntcode/internal/process"
 	"bluntcode/internal/redact"
 	"bluntcode/internal/reports"
 	"bluntcode/internal/tools"
@@ -93,9 +93,7 @@ var ErrTooManyScans = errors.New("scan capacity reached: too many concurrent sca
 // DefaultAnalyzerJobs is the per-scan analyzer concurrency used when the
 // caller does not set ScanOptions.Jobs. Three keeps managed-tool startups
 // (serialized behind tools.Ensure's lock anyway) and subprocess-heavy runs
-// overlapping without stacking SonarQube's ~1 GB JVM against several
-// subprocess-heavy analyzers at once; ScanOptions.Jobs overrides it, and an
-// explicit jobs=1 keeps the old one-at-a-time behavior.
+// overlapping while bounding concurrent work. Set jobs=1 for serial scans.
 const DefaultAnalyzerJobs = 3
 
 // ErrShuttingDown reports that the service is shutting down and accepts no
@@ -104,11 +102,8 @@ var ErrShuttingDown = errors.New("scan service is shutting down")
 
 const diagnosticLogCap = int64(500 << 20)
 
-// Per-run analyzer deadlines. Variables only so tests can shrink them.
-var (
-	fastAnalyzerTimeout  = 10 * time.Minute
-	sonarAnalyzerTimeout = 30 * time.Minute
-)
+// Per-run analyzer deadline. Tests use a shorter timeout.
+var fastAnalyzerTimeout = 10 * time.Minute
 
 func New(db *database.DB, registry *analyzers.Registry, bus *events.Bus, reportsDir, toolsDir string, toolService *tools.Service) *Service {
 	return &Service{db: db, registry: registry, bus: bus, reportsDir: reportsDir, toolsDir: toolsDir, tools: toolService, cancels: map[string]context.CancelFunc{}}
@@ -385,7 +380,7 @@ func gitSnapshot(ctx context.Context, root string) core.ScanGitSnapshot {
 }
 
 func gitOutput(ctx context.Context, root string, args ...string) (string, error) {
-	command := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+	command := process.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
 	output, err := command.Output()
 	return strings.TrimSpace(string(output)), err
 }
@@ -750,13 +745,6 @@ func (s *Service) pruneOldScansLocked(workspaceID string, keep int) error {
 	return nil
 }
 
-func analyzerTimeout(id string) time.Duration {
-	if analyzers.TimeoutClassFor(id) == analyzers.TimeoutSonar {
-		return sonarAnalyzerTimeout
-	}
-	return fastAnalyzerTimeout
-}
-
 func (s *Service) writeDiagnosticLog(scanID, analyzerID string, result analyzers.AnalyzerResult) {
 	if len(result.Stdout) == 0 && len(result.Stderr) == 0 {
 		return
@@ -1015,7 +1003,7 @@ func overrideCovers(overridePath, path string) bool {
 }
 
 // deselectMatcher enforces the workspace file configuration at the finding
-// level. Directory-walking analyzers (gitleaks, checkov, sonarqube, trivy,
+// level. Directory-walking analyzers (gitleaks, checkov, trivy,
 // osv) traverse the whole workspace root no matter which files they were
 // handed, so their reports can name files the user configured out; anything
 // matching an exclude override (longest match wins, exactly like

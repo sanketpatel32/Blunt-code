@@ -157,23 +157,33 @@ func runServer(args []string) {
 	if len(positional) == 1 {
 		workspacePath = positional[0]
 	}
+	detached := !noBrowser && prepareDesktop()
+	if err := serveApp(workspacePath, port, noBrowser, detached); err != nil {
+		if detached {
+			desktopError(err)
+		}
+		fatal(err)
+	}
+}
+
+func serveApp(workspacePath string, port int, noBrowser, detached bool) error {
 	// Shared bootstrap (single-instance lock, database, tool service, analyzer
 	// registry, scan service) lives in bootstrap.go and is reused by `scan`.
 	app, release, err := openCore()
 	if err != nil {
 		// A second launch while the app is already running just reveals the
 		// running instance instead of stacking another server on a new port.
-		if errors.Is(err, instance.ErrAlreadyRunning) && handoffToRunning(noBrowser) {
-			return
+		if errors.Is(err, instance.ErrAlreadyRunning) && handoffToRunning(noBrowser, detached) {
+			return nil
 		}
-		fatal(err)
+		return err
 	}
 	defer release()
 	desktopPath := "workspaces"
 	if workspacePath != "" {
 		work, err := ensureWorkspace(context.Background(), app.db, workspacePath)
 		if err != nil {
-			fatal(err)
+			return err
 		}
 		desktopPath += "/" + work.ID
 	}
@@ -182,10 +192,10 @@ func runServer(args []string) {
 		// The default port is taken: when its owner is a live Blunt Code
 		// server (a previous launch, or one raced here), hand off to it
 		// rather than failing or wandering to a random port.
-		if port != 0 && handoffToPort(port, noBrowser) {
-			return
+		if port != 0 && handoffToPort(port, noBrowser, detached) {
+			return nil
 		}
-		fatal(fmt.Errorf("listen on loopback: %w", err))
+		return fmt.Errorf("listen on loopback: %w", err)
 	}
 	defer listener.Close()
 	server := api.New(app.db, app.bus, app.scans, app.toolService, app.paths, version, app.logger)
@@ -194,10 +204,11 @@ func runServer(args []string) {
 	// a later launch's handoff can authenticate; other local users and
 	// processes that cannot read the profile cannot.
 	if err := writeServerToken(server.Token()); err != nil {
-		fatal(fmt.Errorf("write API token: %w", err))
+		return fmt.Errorf("write API token: %w", err)
 	}
 	defer removeServerToken()
-	if bound := boundPort(listener); bound != 0 {
+	bound := boundPort(listener)
+	if bound != 0 {
 		// Best-effort hint so a later handoff knows where this instance
 		// serves; stale hints are harmless because handoff probes first.
 		writeServerPort(bound)
@@ -207,8 +218,10 @@ func runServer(args []string) {
 	root.Handle("/api/", server.Handler())
 	root.Handle("/", api.StaticGuard(staticHandler()))
 	url := "http://" + listener.Addr().String() + "/"
-	fmt.Println("Blunt Code listening on " + url)
-	fmt.Println("Sign in: " + signInURL(url, server.Token()))
+	desktop := !noBrowser && desktopSupported && (detached || app.settings.OpenBrowser)
+	if !desktop {
+		printServerURL("Blunt Code listening on ", url, server.Token())
+	}
 	app.logger.Info("server started", "url", url)
 
 	// ReadTimeout covers header+body together so a client trickling a request
@@ -252,18 +265,20 @@ func runServer(args []string) {
 		serveErr = httpServer.Serve(listener)
 		close(served)
 	}()
-	if !noBrowser && app.settings.OpenBrowser && desktopSupported {
-		if err := runDesktop(signInURL(url+desktopPath, server.Token()), served); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+	if desktop {
+		if err := runDesktop(signInURL(url+desktopPath, server.Token()), bound, served); err != nil {
 			app.logger.Error("desktop unavailable", "error", err)
+			shutdown()
+			return err
 		}
 		shutdown()
 	}
 	<-served
 	shutdown() // wait for shutdown to finish before releasing the database
 	if err := serveErr; err != nil && err != http.ErrServerClosed {
-		fatal(err)
+		return err
 	}
+	return nil
 }
 
 // collectPositionals returns every positional argument on the command line,
@@ -641,14 +656,22 @@ func signInURL(base, token string) string {
 	return base + "#" + api.TokenFragmentKey + "=" + token
 }
 
+// Only server mode needs a sign-in link. Desktop navigation receives it directly.
+func printServerURL(prefix, url, token string) {
+	fmt.Println(prefix + url)
+	if token != "" {
+		fmt.Println("Sign in: " + signInURL(url, token))
+	}
+}
+
 // handoffToPort probes a loopback port for a live Blunt Code server and, when
-// found, opens the browser there instead of starting a second instance. The
+// found, reveals the desktop window instead of starting a second instance. The
 // probe authenticates with the token the running server wrote and verifies
 // the meta payload's api_version, so a foreign 200-on-that-path can never
 // capture the handoff. It reports whether the handoff happened; anything
 // else (foreign owner, dead port, stale hint) leaves the caller to proceed
 // normally.
-func handoffToPort(port int, noBrowser bool) bool {
+func handoffToPort(port int, noBrowser, detached bool) bool {
 	if port <= 0 {
 		return false
 	}
@@ -680,13 +703,14 @@ func handoffToPort(port int, noBrowser bool) bool {
 	if meta.APIVersion != api.APIVersion || meta.Version == "" {
 		return false
 	}
-	fmt.Println("Blunt Code already running on " + url)
-	if token != "" {
-		fmt.Println("Sign in: " + signInURL(url, token))
-	}
-	if !noBrowser {
-		if err := runDesktop(signInURL(url+"workspaces", token), nil); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+	if noBrowser || !desktopSupported {
+		printServerURL("Blunt Code already running on ", url, token)
+	} else if !focusDesktop(port) {
+		if err := runDesktop(signInURL(url+"workspaces", token), port, nil); err != nil {
+			if detached {
+				desktopError(err)
+			}
+			fatal(err)
 		}
 	}
 	return true
@@ -694,7 +718,7 @@ func handoffToPort(port int, noBrowser bool) bool {
 
 // handoffToRunning hands off to the instance holding the single-instance lock
 // by probing its recorded port hint.
-func handoffToRunning(noBrowser bool) bool {
+func handoffToRunning(noBrowser, detached bool) bool {
 	path, err := serverPortPath()
 	if err != nil {
 		return false
@@ -707,7 +731,7 @@ func handoffToRunning(noBrowser bool) bool {
 	if _, err := fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &port); err != nil {
 		return false
 	}
-	return handoffToPort(port, noBrowser)
+	return handoffToPort(port, noBrowser, detached)
 }
 func fatal(err error) { fmt.Fprintln(os.Stderr, "bluntcode:", err); os.Exit(1) }
 

@@ -4,4 +4,7 @@ package main
 
 const desktopSupported = false
 
-func runDesktop(string, <-chan struct{}) error { return nil }
+func prepareDesktop() bool                          { return false }
+func desktopError(error)                            {}
+func focusDesktop(int) bool                         { return false }
+func runDesktop(string, int, <-chan struct{}) error { return nil }

@@ -28,7 +28,7 @@ modification.
 
 ## Linux and non-Windows development
 
-Use Windows 10 or 11 to test the desktop app and managed SonarQube.
+Use Windows 10 or 11 to test the desktop app and console behavior.
 Linux AMD64 supports headless scans with the [Linux package](docs/ci.md#linux-package-ci-templates).
 Check [analyzer availability](docs/analyzers.md) before comparing results across platforms.
 
@@ -42,8 +42,7 @@ Check [analyzer availability](docs/analyzers.md) before comparing results across
 **Go tests are cross-platform:** `go test ./...` passes on Linux too. Write
 Windows-style fixture paths through `testpath.Native` (`internal/testutil/testpath`)
 or build them with `filepath.Join(t.TempDir(), …)`, and gate genuinely
-Windows-only behavior (DPAPI, `cmd.exe`/`taskkill`, the managed SonarQube
-distribution) with `if runtime.GOOS != "windows" { t.Skip(...) }`.
+Windows-only behavior (DPAPI, `cmd.exe`/`taskkill`, WebView2) with `if runtime.GOOS != "windows" { t.Skip(...) }`.
 
 **Authoritative local gate for shipping:** `powershell -File scripts\verify.ps1`
 on a Windows machine with the supported toolchain.

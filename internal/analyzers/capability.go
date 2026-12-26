@@ -35,9 +35,6 @@ const (
 	ExecutionExternal ExecutionKind = "external"
 	// ExecutionInProcess analyzes files inside the Blunt Code process.
 	ExecutionInProcess ExecutionKind = "in-process"
-	// ExecutionManagedServer starts and stops a private local server (the
-	// managed SonarQube JVM) and drives it over loopback HTTP.
-	ExecutionManagedServer ExecutionKind = "managed-server"
 )
 
 // NetworkUse documents the network behavior of a normal scan.
@@ -50,17 +47,9 @@ const (
 	// download data while scanning; offline mode must fail it honestly instead
 	// of letting it dial out.
 	NetworkOutbound NetworkUse = "outbound"
-	// NetworkLoopbackOnly means the only sockets are to a local server the
-	// analyzer itself manages.
-	NetworkLoopbackOnly NetworkUse = "loopback-only"
 )
 
-// TimeoutClass routes the per-analyzer deadline (see scans.analyzerTimeout):
-// "fast" gets the standard budget, "sonar" the extended one.
-const (
-	TimeoutFast  = "fast"
-	TimeoutSonar = "sonar"
-)
+const TimeoutFast = "fast"
 
 // ReuseScope declares the granularity at which incremental reuse is sound for
 // one analyzer (IMP-09). It decides what the orchestrator may copy forward
@@ -73,9 +62,8 @@ const (
 	// that subset. Findings on unchanged files may be copied forward from the
 	// previous scan and merged into the fresh run.
 	ReuseScopeFile ReuseScope = "file"
-	// ReuseScopeWorkspace: the analyzer walks the whole workspace root no
-	// matter which files it was handed (directory walkers, managed-server
-	// project scans, dependency scanners), so any run is authoritative for
+	// ReuseScopeWorkspace: the analyzer depends on the full input set
+	// (directory walkers, duplicate detection, dependency scanners), so any run is authoritative for
 	// the entire tree. Two consequences: a re-run's fresh output must never
 	// have unchanged-file findings appended on top (they would double), and
 	// any change in the workspace re-runs the analyzer, because which files
@@ -115,7 +103,7 @@ type Capability struct {
 // capabilityOrder is the presentation order (registry order).
 var capabilityOrder = []string{
 	"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy",
-	"iac-checkov", "semgrep", "sonarqube", "pentest", "secrets", "correctness", "todo", "license-scan",
+	"iac-checkov", "semgrep", "duplication", "pentest", "secrets", "correctness", "todo", "license-scan",
 	"dast-probe",
 }
 
@@ -174,14 +162,12 @@ var capabilityTable = map[string]Capability{
 		Network: NetworkNone, TimeoutClass: TimeoutFast,
 		Description: "Pattern-based security scanner running the bundled local rulepack; no rule downloads, metrics off.",
 	},
-	"sonarqube": {
-		ID: "sonarqube", DisplayName: "SonarQube", Category: "code-quality",
-		Execution: ExecutionManagedServer, Profiles: []string{ProfileDeep, ProfilePentest},
-		InputKinds: []InputKind{InputSource}, ManagedTool: "sonarqube",
-		Network:      NetworkLoopbackOnly,
-		NetworkNote:  "Talks to the locally managed SonarQube server it starts on a dynamic loopback port; never an external host.",
-		TimeoutClass: TimeoutSonar, Reuse: ReuseScopeWorkspace,
-		Description: "Managed SonarQube Community Build with a private scanner over Python, JavaScript, and TypeScript.",
+	"duplication": {
+		ID: "duplication", DisplayName: "Duplicate code", Category: "code-quality",
+		Execution: ExecutionInProcess, Profiles: []string{ProfileDeep, ProfilePentest},
+		InputKinds: []InputKind{InputSource}, Network: NetworkNone,
+		TimeoutClass: TimeoutFast, Reuse: ReuseScopeWorkspace,
+		Description: "Find repeated code blocks in selected Python, JavaScript and TypeScript files without downloading tools.",
 	},
 	"pentest": {
 		ID: "pentest", DisplayName: "Pentest & Vulnerability Suite", Category: "security",

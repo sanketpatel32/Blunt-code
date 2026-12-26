@@ -1,11 +1,11 @@
 # Release checklist
 
 - If `internal/build/version.go` or the logo (`web/public/bluntcode-mark.svg`) changed, refresh the
-  embedded Windows resources with `scripts\embed-windows-resources.ps1` and rebuild, so the exe's
+  embedded Windows resources with `scripts\embed-windows-resources.ps1` (add `-ReuseIcon` for version-only changes) and rebuild, so the exe's
   icon and its Properties-sheet version stamp stay current.
 - Verify each Windows artifact URL, SHA-256, version, license, and notice.
   Update the matching row in `THIRD_PARTY_NOTICES.md` whenever a manifest pin changes.
-- Re-test Ruff, Biome, Semgrep local rules, SonarQube bootstrap/scanner/API, and managed Java together.
+- Re-test Ruff, Biome, Semgrep local rules, duplicate blocks and complexity rules together.
 - For Semgrep, verify the official uv 0.14.0 archive SHA-256, the exact
   `semgrep==1.190.0` dependency resolution, private uv directories, a
   disconnected local-rules scan, and no telemetry/version-check request.
@@ -22,31 +22,10 @@
   this with a disposable key and fixture). Keep the private key off the repository and the build
   worktree.
 
-## Managed SonarQube Windows lifecycle gate
+## Windows desktop smoke test
 
-Before shipping the pinned `26.12.0.136340` Community Build,
-`8.5.0.16571` scanner, and Temurin `21.0.13.1+2` bundle, run this on a clean
-Windows account (no system Java and no existing SonarQube service):
+Run `python scripts/smoke-desktop.py <path-to-bluntcode.exe>` on an interactive Windows desktop with WebView2. It uses an isolated profile and checks both a normal start and a hidden installer start. For a manual check, follow these steps.
 
-1. Start Blunt Code with an empty `%LOCALAPPDATA%\BluntCode`, install the
-   SonarQube bundle through the local Tools API, and verify each downloaded
-   archive matches the embedded SHA-256. Confirm every extracted file lives
-   below `%LOCALAPPDATA%\BluntCode\tools`; nothing is written to the workspace.
-2. Start a normal Python or JS/TS scan. Confirm the generated
-   `%LOCALAPPDATA%\BluntCode\sonarqube\conf\sonar.properties` has
-   `sonar.web.host=127.0.0.1` and a dynamically selected unprivileged port.
-   `netstat -ano` must show the Sonar process listening only on `127.0.0.1`.
-3. Verify first startup changes the default local administrator password and
-   generates one scanner token. The token and password must exist only inside
-   `credentials.dpapi`; use a second launch to prove DPAPI restore works and
-   confirm neither secret appears in logs, report files, or scanner command
-   events.
-4. Verify scanner completion, compute-engine polling, issue retrieval, metric
-   retrieval, cancellation, and clean application shutdown. Restart Blunt Code
-   and repeat a scan to prove the server data and project keys are reusable.
-5. Disconnect the network after installation and repeat a scan. It must make
-   no non-loopback connections; missing bundles in offline mode must fail with
-   a local dependency message rather than downloading.
-6. Record the Community Build license review and confirm the selected release
-   supports the managed embedded/default database only for this local,
-   single-user developer-tool use case.
+1. Launch the packaged executable from Explorer with a fresh profile. Check that one app window stays open, with no terminal or printed link. Minimize it and launch again to verify the same window returns.
+2. Close it and verify that `server.port` and `server.token` disappear. Run `scripts\smoke.ps1 -ExePath <path>` for the separate server-only flow.
+3. Run a full Deep scan over duplicated Python files and a complex TypeScript function. Check the duplicate locations and the Ruff and Biome rule IDs. Confirm the tool list has no server, scanner or Java bundle.

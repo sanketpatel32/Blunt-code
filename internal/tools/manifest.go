@@ -36,7 +36,7 @@ func DefaultManifest() (Manifest, error) {
 // executable is run with Args and must exit 0; when Expect is set, the
 // combined output must mention it (case-insensitive) — normally the pinned
 // version. Artifacts whose executable is a launcher with side effects
-// (SonarQube's StartSonar.bat) declare none, and a missing probe is always
+// can omit the probe, and a missing probe is always
 // valid: hash verification stays the mandatory gate, the smoke test is the
 // extra "the bytes actually run" check.
 type SmokeTest struct {

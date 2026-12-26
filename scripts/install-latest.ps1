@@ -42,10 +42,24 @@ function Assert-SafeInstallDir([string]$Path) {
       throw 'Choose a dedicated installation directory.'
     }
     $known = @('bluntcode.exe', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'uninstall.ps1')
+    # The installer replaces the application directory. Reject personal files
+    # even when nested among the bundled guides, and never follow links.
+    $guides = @('accessibility.md', 'analyzers.md', 'architecture.md', 'ARCHITECTURE_AND_FEATURES.md', 'auth-bitbucket-gcm.md', 'ci.md', 'CLI.md', 'configuration.md', 'ignoring-findings.md', 'metrics.md', 'pr-review.md', 'privacy.md', 'release-evidence.md', 'release.md')
     $entries = @(Get-ChildItem -LiteralPath $full -Force)
-    if ($entries.Count -and ('bluntcode.exe' -notin $entries.Name -or
-        ($entries | Where-Object { $_.PSIsContainer -or $_.Name -notin $known }))) {
+    if ($entries.Count -and 'bluntcode.exe' -notin $entries.Name) {
       throw 'Choose an empty folder or a Blunt Code folder without unrelated files.'
+    }
+    foreach ($item in $entries) {
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Choose an installation folder without links.' }
+      if (-not $item.PSIsContainer -and $item.Name -in $known) { continue }
+      if (-not $item.PSIsContainer -or $item.Name -ne 'docs') {
+        throw 'Choose an empty folder or a Blunt Code folder without unrelated files.'
+      }
+      foreach ($guide in Get-ChildItem -LiteralPath $item.FullName -Force) {
+        if ($guide.PSIsContainer -or $guide.Name -notin $guides -or ($guide.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+          throw 'Choose an empty folder or move unrelated files out of docs.'
+        }
+      }
     }
   }
   return $full
@@ -185,8 +199,8 @@ if ($Version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected a version
 $archiveName = "BluntCode-$Version-windows-amd64.zip"
 $download = "https://github.com/$repository/releases/download"
 # The installer is the trust root. Never obtain the verifier hash from the download.
-$verifierTag = 'v0.59.0'
-$verifierHash = '2DCF9787CC1BD159F3BF7D4F1C5104DF77B8AB37DADF1D2D8001A12B3206436F'
+$verifierTag = 'v0.60.0'
+$verifierHash = '593B614B1538E7823ED06ADDA002295E309E79E75EDF8FA909385934C8D3A4F5'
 
 # --- Upgrade awareness -------------------------------------------------------
 $executable = Join-Path $install 'bluntcode.exe'
@@ -285,7 +299,7 @@ try {
     Write-Host 'Your reports and settings stay in %LOCALAPPDATA%\BluntCode.'
     if (-not $NoLaunch) {
       Write-Host 'Launching Blunt Code...'
-      Start-Process -FilePath $executable -WorkingDirectory $install
+      Start-Process -FilePath $executable -WorkingDirectory $install -WindowStyle Hidden
     }
   }
 } finally {

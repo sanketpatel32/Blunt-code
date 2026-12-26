@@ -135,45 +135,6 @@
       "download_bytes": 61608681
     },
     {
-      "tool_id": "sonarqube-server",
-      "version": "26.12.0.136340",
-      "platform": "windows-amd64",
-      "source_url": "https://binaries.sonarsource.com/Distribution/sonarqube/sonarqube-26.12.0.136340.zip",
-      "sha256": "a434efb0be39926f8a50d0c06180e9746eb532f48a3e1077434ed0564b8a92ce",
-      "archive_type": "zip",
-      "executable": "sonarqube-26.12.0.136340/bin/windows-x86-64/StartSonar.bat",
-      "license_url": "https://github.com/SonarSource/sonarqube/blob/26.12.0.136340/LICENSE.txt",
-      "download_bytes": 880082796
-    },
-    {
-      "tool_id": "sonar-scanner",
-      "version": "8.5.0.16571",
-      "platform": "windows-amd64",
-      "source_url": "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.5.0.16571-windows-x64.zip",
-      "sha256": "501569a6da16807f2b456830a898ee9bfe3b44e55ce6a08571e4ec6cf2cddd82",
-      "archive_type": "zip",
-      "executable": "sonar-scanner-8.5.0.16571-windows-x64/bin/sonar-scanner.bat",
-      "license_url": "https://github.com/SonarSource/sonar-scanner-cli/blob/8.5.0.16571/LICENSE.txt",
-      "download_bytes": 56670749
-    },
-    {
-      "tool_id": "java",
-      "version": "21.0.13.1+2",
-      "platform": "windows-amd64",
-      "source_url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
-      "sha256": "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2",
-      "archive_type": "zip",
-      "executable": "jdk-21.0.13.1+2/bin/java.exe",
-      "license_url": "https://github.com/openjdk/jdk21u/blob/jdk-21.0.13.1%2B2/LICENSE",
-      "smoke": {
-        "args": [
-          "-version"
-        ],
-        "expect": "21.0.13.1"
-      },
-      "download_bytes": 205447663
-    },
-    {
       "tool_id": "ruff",
       "version": "0.17.8",
       "platform": "linux-amd64",

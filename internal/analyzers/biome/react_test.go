@@ -122,7 +122,7 @@ func TestDetectReact(t *testing.T) {
 }
 
 func TestReactDomainConfigContainsReactKnob(t *testing.T) {
-	data := reactDomainConfig()
+	data := lintConfig(true, false)
 	var parsed struct {
 		Linter struct {
 			Enabled bool              `json:"enabled"`
@@ -135,18 +135,18 @@ func TestReactDomainConfigContainsReactKnob(t *testing.T) {
 	if !parsed.Linter.Enabled || parsed.Linter.Domains["react"] != "recommended" {
 		t.Fatalf("generated config = %s, want linter.enabled with domains.react=recommended", data)
 	}
-	again := reactDomainConfig()
+	again := lintConfig(true, false)
 	if !reflect.DeepEqual(data, again) {
 		t.Fatalf("generated config is not deterministic:\n%s\n%s", data, again)
 	}
 }
 
 func TestWriteInjectedConfigIsStableAndReadable(t *testing.T) {
-	first, ok := writeInjectedConfig(reactDomainConfig())
+	first, ok := writeInjectedConfig(lintConfig(true, false))
 	if !ok {
 		t.Fatal("writeInjectedConfig failed")
 	}
-	second, ok := writeInjectedConfig(reactDomainConfig())
+	second, ok := writeInjectedConfig(lintConfig(true, false))
 	if !ok || first != second {
 		t.Fatalf("writeInjectedConfig is not stable: %q vs %q (ok=%v)", first, second, ok)
 	}

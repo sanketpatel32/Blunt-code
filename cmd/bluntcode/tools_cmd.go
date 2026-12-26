@@ -8,7 +8,6 @@ import (
 	"io"
 
 	"bluntcode/internal/analyzers"
-	"bluntcode/internal/analyzers/sonarqube"
 	"bluntcode/internal/cleaner"
 	"bluntcode/internal/database"
 	"bluntcode/internal/tools"
@@ -32,12 +31,10 @@ func printToolsHelp(w io.Writer) {
 	fmt.Fprintln(w, "  container-trivy    Container and filesystem scanner")
 	fmt.Fprintln(w, "  iac-checkov        Infrastructure-as-Code security scanner")
 	fmt.Fprintln(w, "  semgrep            Multi-language AST security rules engine")
-	fmt.Fprintln(w, "  sonarqube          Deep code quality and security analysis")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Examples:")
 	fmt.Fprintln(w, "  bluntcode tools list")
 	fmt.Fprintln(w, "  bluntcode tools install ruff")
-	fmt.Fprintln(w, "  bluntcode tools uninstall sonarqube")
 	fmt.Fprintln(w, "  bluntcode tools repair semgrep")
 }
 
@@ -186,7 +183,8 @@ func runToolsUninstall(ctx context.Context, db *database.DB, svc *tools.Service,
 		return 2
 	}
 	toolID := resolveToolID(flags.Arg(0))
-	if !analyzers.InstallableTool(toolID) {
+	// Older installs can still reclaim the retired bundle explicitly.
+	if toolID != "sonarqube" && !analyzers.InstallableTool(toolID) {
 		fmt.Fprintf(stderr, "bluntcode tools uninstall: unknown tool ID %q\n", toolID)
 		return 2
 	}
@@ -196,11 +194,6 @@ func runToolsUninstall(ctx context.Context, db *database.DB, svc *tools.Service,
 			fmt.Fprintf(stderr, "bluntcode tools uninstall: cannot uninstall %s while scans are running. Please wait for active scans to finish.\n", toolID)
 			return 1
 		}
-	}
-
-	// For SonarQube, sweep any running or orphaned JVM processes before deleting files on Windows.
-	if toolID == "sonarqube" {
-		_ = sonarqube.SweepStrayProcesses(ctx, svc.Manager.Root)
 	}
 
 	fmt.Fprintf(stderr, "Uninstalling %s...\n", toolID)

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/bluntcode-mark.svg" alt="Blunt Code mark" width="96" />
+  <img src="https://github.com/sanketpatel32/Blunt-code/raw/main/web/public/bluntcode-mark.svg" alt="Blunt Code mark" width="96" />
 </p>
 
 <h1 align="center">Blunt Code</h1>
@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="https://sanketpatel32.github.io/Blunt-code/">Website</a> ·
-  <a href="marketing/market-video.mp4">Video</a> ·
+  <a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video.mp4">Video</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
@@ -26,44 +26,25 @@
   <a href="#analyzers-and-profiles">Analyzers</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="docs/ci.md">CI guide</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/sanketpatel32/Blunt-code/blob/main/CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
-  <a href="marketing/market-video.mp4">
-    <img src="marketing/market-video-poster.jpg" alt="Blunt Code 35-second product tour" width="720" />
+  <a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video.mp4">
+    <img src="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video-poster.jpg" alt="Blunt Code 35-second product tour" width="720" />
   </a><br/>
-  <sub><strong>Watch the 35-second tour</strong> — scan to graded risk board, all on your machine. <a href="marketing/market-video.mp4">Direct link</a></sub>
+  <sub><strong>Watch the 35-second tour</strong> — scan to graded risk board, all on your machine. <a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video.mp4">Direct link</a></sub>
 </p>
-
----
-
-## What is this?
-
-- **Start offline.** Choose **Scan project → Local** or run `bluntcode scan . --profile local`. Built-in source, secret and static security checks need no account or tool downloads.
-- **Scale up as needed.** Five [scan profiles](#analyzers-and-profiles) combine 14 analyzers — built-in detectors plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, SonarQube, and live DAST probing. Review [network requests](docs/privacy.md) before enabling downloads or online integrations.
-- **Gate changes and PRs.** Run `--diff BASE` against a merge-base, install `pre-commit`/`pre-push` hooks, or scan GitHub and Bitbucket pull requests with tiered verdicts (`introduced`, `related`, `existing`, `fixed`, `not_evaluated`).
-- **Act on the results.** Triage findings in the desktop workbench, compare against a baseline, export SARIF/HTML/Markdown/CSV/JSON/JSONL, or gate CI with `--fail-on high+`.
-
-```mermaid
-flowchart LR
-    A["Your folder<br>or PR diff"] --> B["bluntcode.exe<br>loopback 127.0.0.1"]
-    B --> C1["Built-in (offline)<br>Source checks · Secrets · Pentest · TODO · License"]
-    B --> C2["External linters & security<br>Ruff · Biome · Gitleaks · Semgrep"]
-    B --> C3["Deep & dynamic<br>OSV · Trivy · Checkov · SonarQube · DAST"]
-    C1 --> E["Normalize + fingerprint"]
-    C2 --> E
-    C3 --> E
-    E --> F[("SQLite<br>local db")]
-    F --> G["Reports<br>MD · HTML · SARIF · CSV · JSON · JSONL"]
-    F --> H["CI gate<br>exit 0 · 1 · 2 · 3 · 4 · 130"]
-```
 
 ---
 
 ## Install
 
-### One-line installer (Windows, recommended)
+**Windows 10 or 11, 64-bit.** Open [the latest release](https://github.com/sanketpatel32/Blunt-code/releases/latest) and download [install.cmd](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/install.cmd). Run it once, then open **Blunt Code** from Start. A terminal opens during setup. The app opens its own window and closes its local server when you close that window.
+
+Prefer a portable copy? [Verify and extract the ZIP](#portable-zip-windows), then double-click `bluntcode.exe`. For Linux, use the [headless CLI](#linux-amd64-headless-cli).
+
+### Install from a terminal
 
 PowerShell (`Win+R` → `powershell`):
 ```powershell
@@ -95,7 +76,7 @@ if ((Get-FileHash -LiteralPath $pkg.FullName -Algorithm SHA256 -ErrorAction Stop
     throw 'Checksum mismatch. Download both files again from the same release.'
 }
 Expand-Archive -LiteralPath $pkg.FullName -DestinationPath .\BluntCode -ErrorAction Stop
-& ".\BluntCode\$($pkg.BaseName)\bluntcode.exe"
+Start-Process ".\BluntCode\$($pkg.BaseName)\bluntcode.exe"
 ```
 
 ### Linux AMD64 (headless CLI)
@@ -104,7 +85,7 @@ Published releases also include `BluntCode-X.Y.Z-linux-amd64.tar.gz` with checks
 
 ### From source
 
-Use Go 1.27.5 or newer and Node.js 26 (the version used in CI). See [build requirements](CONTRIBUTING.md).
+Use Go 1.27.5 or newer and Node.js 26 (the version used in CI). See [build requirements](https://github.com/sanketpatel32/Blunt-code/blob/main/CONTRIBUTING.md).
 
 ```powershell
 git clone https://github.com/sanketpatel32/Blunt-code.git
@@ -117,12 +98,12 @@ Set-Location Blunt-code
 
 ## Quick start
 
-1. **Launch** from the Start Menu or `bluntcode.exe`. Pass a project folder to jump straight to it, or use `--no-browser` for server-only mode.
-2. **Open a folder** to add a project to the library.
-3. **Exclude paths** (optional) under **Scan project → Files**, or commit a `.bluntcodeignore` file (`.gitignore` is honored automatically).
-4. **Scan project → Local** runs built-in source, secret and static security checks offline with no downloads. Choose an advanced profile when you want linting, dependency CVEs, IaC checks, or SonarQube, and review any planned downloads first.
-5. **Review issues** opens the review queue. Inspect the highlighted line, mark an issue for a fix, clear it or skip it. Undo reverses your last decision. These decisions stay in this tab and never modify files or dismiss future findings.
-6. **Export or prune** — export Markdown, HTML, SARIF, CSV, JSON, or JSONL, or prune old runs via history / `bluntcode prune --keep 20`.
+1. Choose **Add project** and select a folder. Blunt Code reads your files and stores its results outside the project.
+2. Choose **Scan project → Local** for a first pass without downloads. Review **Files** to adjust the selection and **Tools** to see which checks will run.
+3. Open **Review issues** to inspect the source line and suggested fix. Queue decisions stay in that tab. They do not edit source files or suppress future findings.
+4. Choose **Deep** to find duplicate blocks, complex functions, vulnerable dependencies and infrastructure mistakes. Check the download estimate before starting. See [all profiles](#profiles).
+
+**Upgrading from SonarQube?** Deep and Security now use built-in duplicate detection, Ruff and Biome. No Java server starts. [See what changed and how to free old disk space](docs/analyzers.md#upgrading-from-sonarqube).
 
 **Keyboard shortcuts:** `Ctrl+K` search or pick a project · `Ctrl+,` Settings · in the review queue: `J`/`K` next or previous issue · `R` fix · `N` clear · `S` skip · `E` open in editor.
 
@@ -133,7 +114,7 @@ Set-Location Blunt-code
 | Area | What you get |
 |---|---|
 | **Private by design** | Loopback-only server (`127.0.0.1`), per-launch bearer auth, zero telemetry (bundled analyzers' telemetry off too), opt-in update check, local SQLite at `%LOCALAPPDATA%\BluntCode\bluntcode.db` |
-| **14 analyzers, 5 profiles** | Built-in source checks, secrets, static pentest, TODO/FIXME, and license scanners, plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, SonarQube, and live DAST probing |
+| **14 analyzers, 5 profiles** | Built-in source checks, secrets, static pentest, TODO/FIXME, and license scanners, plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, built-in duplicate detection, and live DAST probing |
 | **Diff & PR review** | Merge-base `--diff BASE` scans, `pre-commit`/`pre-push` git hooks, GitHub & Bitbucket PR inbox with isolated git fetches, opt-in auto-poll, and preview-before-post summary comments |
 | **Scan comparison** | Inspect new, persistent and fixed findings by file and line. Search the entire comparison and copy matching locations. |
 | **Review filters** | Narrow issues by tool, category, rule, file path, priority and status. Save named filters locally per project. Undo or redo up to 50 decisions on a page. |
@@ -151,7 +132,7 @@ Set-Location Blunt-code
 - **Hardened exports & updates** — exports are written atomically with CSV formula-injection neutralization and escaped GitHub workflow commands. Release checksums carry Ed25519 signatures verified by the installer and in-app updater; managed-tool installs stage, reject zip-slip paths, and swap atomically with rollback.
 - **Evidence-backed claims** — risk grades pair with coverage and a `complete` flag so partial scans never look clean, and local-only scans omit an overall project grade. See [release-evidence.md](docs/release-evidence.md), [accessibility.md](docs/accessibility.md), and [metrics.md](docs/metrics.md).
 
-> Full release history is in [CHANGELOG.md](CHANGELOG.md).
+> Full release history is in [CHANGELOG.md](https://github.com/sanketpatel32/Blunt-code/blob/main/CHANGELOG.md).
 </details>
 
 ---
@@ -179,73 +160,25 @@ See the [tool reference](docs/CLI.md#local-mcp-tools) for verification limits an
 
 ## CLI
 
-Run scans, inspect results, and export reports from a terminal or CI runner. Examples assume `bluntcode` is on `PATH`; in the extracted Windows folder, use `.\bluntcode.exe`. While the desktop app is running, `bluntcode scan` proxies supported flags through it automatically.
-
-For exhaustive documentation, see the [CLI Reference Manual](docs/CLI.md) or open `/cli` in the app.
+The same executable handles desktop launches, CLI scans and MCP. The Windows installer leaves `PATH` unchanged. To use the examples in the current PowerShell session, run this once.
 
 ```powershell
-# Scans, diffs & CI gates
-bluntcode scan . --profile local                          # Offline built-in checks only
-bluntcode scan "C:\my-app" --profile standard --fail-on high+ --format sarif --output audit.sarif
-bluntcode scan . --diff origin/main --fail-on high+       # Gate only what changed
-bluntcode scan "C:\my-app" --format github --fail-on high+ # GitHub Actions annotations
-bluntcode scan "C:\my-app" --save-baseline baseline.sarif # Capture a SARIF baseline
-bluntcode scan "C:\my-app" --baseline baseline.sarif --fail-on high+
-bluntcode scan "C:\my-app" --incremental --watch          # Continuous local scanning
-bluntcode prune "C:\my-app" --keep 20                     # Prune historical scans
-
-# Workspaces
-bluntcode workspace list [--json]
-bluntcode workspace add . --name my-service
-bluntcode workspace show my-service
-bluntcode workspace tags my-service --set "backend,security"
-bluntcode workspace tree my-service --path src
-bluntcode workspace trust-config my-service on            # Opt in to repo-owned analyzer configs
-
-# Findings & reports
-bluntcode findings search "AWS" --severity critical
-bluntcode findings list . --format csv --output findings.csv
-bluntcode findings preview <scan-id> <finding-id> --lines 5
-bluntcode report . --format md                            # Markdown summary report
-bluntcode report . --format html --output report.html     # Self-contained HTML report
-bluntcode report . --format sarif --output audit.sarif    # OASIS SARIF log
-
-# History, suppressions & path overrides
-bluntcode history . --limit 10
-bluntcode history compare <baseline-scan-id> <current-scan-id>
-bluntcode suppress list .
-bluntcode suppress add . --fingerprint <hash> --reason "Mock secret in tests"
-bluntcode suppress remove . --fingerprint <hash>
-bluntcode rules list .
-bluntcode rules overrides . --set "dist/**,build/**,vendor/**"
-bluntcode rules disable . "tests/**"
-
-# Managed analyzers & DAST probing
-bluntcode tools list [--json]
-bluntcode tools install semgrep
-bluntcode tools repair gitleaks
-bluntcode pentest probe http://localhost:3000
-bluntcode pentest probe https://api.staging.internal --scope full --json
-
-# Statistics, trends & risk ledger
-bluntcode stats                                           # Global statistics
-bluntcode stats .                                         # Workspace summary
-bluntcode trends . --limit 15                             # Historical severity trendline
-bluntcode risk .                                          # Weighted risk score and grade (A–D)
-
-# Forge auth, pull requests & git hooks (tokens enter via stdin, never argv)
-$env:GH_PAT | bluntcode auth login github
-$env:BB_TOKEN | bluntcode auth login bitbucket --email you@company.com
-bluntcode auth status
-bluntcode pr list --review
-bluntcode pr scan 123 --comment-preview
-bluntcode hook install --pre-commit --pre-push
-
-# Diagnostics, updates & built-in manual
-bluntcode doctor [--fix]                                  # Environment diagnostics & auto-repair
-bluntcode update check [--json]                           # Check for newer releases
-bluntcode cli [command]                                   # Interactive built-in command docs
+$env:Path = "$env:LOCALAPPDATA\Programs\BluntCode;$env:Path"
+bluntcode scan . --profile local
 ```
+
+For a portable copy, use `.\bluntcode.exe` from its folder. While the app is open, `bluntcode scan` forwards supported options to the running instance.
+
+| Task | Command |
+|---|---|
+| Check a project for duplicate blocks and complex functions | `bluntcode scan . --profile deep` |
+| Gate changes against the main branch | `bluntcode scan . --diff origin/main --fail-on high+` |
+| Export the latest report | `bluntcode report . --format html --output report.html` |
+| Inspect tools and data folders | `bluntcode config` |
+| Run the local server without a window | `bluntcode --no-browser` |
+| Read the built-in manual | `bluntcode cli` |
+
+The [CLI reference](docs/CLI.md) covers flags, baselines, hooks and report formats. Server-only mode prints a private sign-in link. Keep it out of screenshots and logs. Close and restart Blunt Code to invalidate it.
 
 **Exit codes** · `0` completed with full coverage · `1` `--fail-on`/`--max-findings` gate tripped · `2` usage error · `3` operational failure or incomplete coverage (failed, timed out, interrupted, or degraded analyzers) · `4` cancelled · `130` double Ctrl+C
 
@@ -266,13 +199,13 @@ bluntcode agent docs                                      # Same — agent guide
 bluntcode agent scan "C:\my-app" --profile quick --fail-on high+  # Forces --json --quiet, progress on stderr
 ```
 
-[llm.txt](llm.txt) lives at the repo root, is embedded in the binary, and is served at `http://127.0.0.1:<port>/llm.txt` while the app is running. It documents JSON schemas, API endpoints, exit codes, and PowerShell examples.
+[llm.txt](https://github.com/sanketpatel32/Blunt-code/blob/main/llm.txt) lives at the repo root, is embedded in the binary, and is served at `http://127.0.0.1:<port>/llm.txt` while the app is running. It documents JSON schemas, API endpoints, exit codes, and PowerShell examples.
 
 ---
 
 ## Analyzers and profiles
 
-Pinned versions come from [internal/tools/manifest.json](internal/tools/manifest.json).
+Pinned versions come from [internal/tools/manifest.json](https://github.com/sanketpatel32/Blunt-code/blob/main/internal/tools/manifest.json).
 
 | Analyzer | Type / OS | Languages & inputs | Checks |
 |---|---|---|---|
@@ -288,7 +221,7 @@ Pinned versions come from [internal/tools/manifest.json](internal/tools/manifest
 | **OSV Scanner** `2.8.1` | Managed (Win, Linux) | Lockfiles & manifests | Known CVEs matched against local per-ecosystem OSV databases |
 | **Trivy** `0.77.0` | Managed (Win) | Dependencies, Dockerfile, YAML, JSON, TOML | CVEs, secrets, and misconfigs; excluded in untrusted diff/PR scans |
 | **Checkov** `3.4.17` | Managed (Win) | Terraform, Dockerfile, K8s, CloudFormation | IaC policy checks (`--skip-download`, Prisma/update checks off) |
-| **SonarQube** `26.12.0.136340` | Managed server (Win) | Python, JS/TS | Code smells, hotspots, and metrics (local loopback server, scanner `8.5.0.16571`, JDK `21.0.13.1+2`, cold boot ≤10 min via `BLUNTCODE_SONAR_STARTUP_TIMEOUT`) |
+| **Duplicate code** | Built-in (Win, Linux) | Python, JS/TS | [Repeated blocks of 10 or more lines](docs/analyzers.md#duplicate-code-and-complexity), with both locations |
 | **DAST Probe** | Built-in (Win, Linux) | `--target <url>` | Live HTTP probe (security headers, CSP, CORS reflection, banners, exposed paths); loopback-only in offline mode |
 
 ### Profiles
@@ -298,7 +231,7 @@ Pinned versions come from [internal/tools/manifest.json](internal/tools/manifest
 | `local` | Source checks, Secrets, Pentest Suite | Offline, no downloads, no overall A–D grade |
 | `quick` | Ruff, Biome | Fast lint pass |
 | `standard` *(default)* | Ruff, Biome, Gitleaks, Semgrep, Pentest Suite, Source checks, Secrets, TODO, License Scanner | Balanced daily scan |
-| `deep` | `standard` + OSV Scanner, Trivy, Checkov, SonarQube, Ruff extended rules | Full static/SCA/IaC pass; first run downloads tools and vuln DBs |
+| `deep` | `standard` + OSV Scanner, Trivy, Checkov, duplicate code and Ruff/Biome complexity rules | Full static/SCA/IaC pass; first run downloads tools and vuln DBs |
 | `pentest` | `deep` + DAST Probe | Static-only unless `--target <url>` is passed |
 
 Ignore at source with `// bluntcode:ignore` (or `// bluntcode:ignore secrets.aws-access-key-id reason: test key`), suppress by fingerprint with a reason (up to 500 chars), or add `.bluntcodeignore` patterns. See [docs/ignoring-findings.md](docs/ignoring-findings.md).
@@ -325,7 +258,7 @@ Ignore at source with `// bluntcode:ignore` (or `// bluntcode:ignore secrets.aws
 └── tools\            # version-pinned managed analyzers
 ```
 
-Loopback only (`127.0.0.1`), no account, no telemetry. Outbound requests are limited to tool installs, OSV/Trivy vulnerability-database downloads on deep scans, update checks (manual or opt-in), opt-in cloud AI remediation, and GitHub/Bitbucket PR review calls (nothing is posted until you preview and confirm). Every request is listed in [docs/privacy.md](docs/privacy.md), and **Settings → Offline mode** blocks them all.
+Loopback only (`127.0.0.1`), no account, no telemetry. Outbound requests are limited to tool installs, OSV/Trivy vulnerability-database downloads on deep scans, update checks (manual or opt-in), opt-in cloud AI remediation, and GitHub/Bitbucket PR review calls (nothing is posted until you preview and confirm). A live probe also contacts the target you specify. [Privacy and offline mode](docs/privacy.md) explains which requests are blocked and when loopback requests are allowed.
 
 ---
 
@@ -344,14 +277,16 @@ See [docs/ci.md](docs/ci.md) for Linux CI usage and [docs/analyzers.md](docs/ana
 
 ## Documentation
 
+The release includes the guides below in the `docs` folder beside the executable.
+
 | Guide | What it covers |
 |---|---|
 | [CLI Reference](docs/CLI.md) | Every command, flag, exit code, and output format |
 | [CI Guide](docs/ci.md) | Gates, `--diff BASE`, baselines, Windows & Linux templates |
 | [PR Review & Git Hooks](docs/pr-review.md) | GitHub/Bitbucket setup, auth tokens, auto-poll, `pre-commit`/`pre-push` |
-| [Analyzers](docs/analyzers.md) | Platform matrix, Semgrep/SonarQube runtime, process supervision |
+| [Analyzers](docs/analyzers.md) | Platform matrix, duplicate code and complexity checks, process supervision |
 | [Ignoring Findings](docs/ignoring-findings.md) | Inline ignores, suppressions, `.bluntcodeignore`, path overrides |
-| [Configuration](docs/configuration.md) | Data directory layout, `bluntcode config`, environment variables |
+| [Configuration](docs/configuration.md) | Data layout, `bluntcode config`, offline mode and profiles |
 | [Metrics & Risk Ledger](docs/metrics.md) | Severity mappings, counts, coverage pairing, A–D grade weights |
 | [Privacy](docs/privacy.md) | Every outbound request, AI excerpt masking, PR fetch isolation, offline mode |
 | [Architecture](docs/architecture.md) | System boundaries and scan lifecycle |
@@ -362,13 +297,18 @@ See [docs/ci.md](docs/ci.md) for Linux CI usage and [docs/analyzers.md](docs/ana
 
 ## Troubleshooting
 
+**A terminal stays open.** Launch Blunt Code from Start after upgrading. On older Windows versions a console can briefly appear during startup. A terminal you opened yourself stays open. Use `--no-browser` only when you want a server without the app window.
+
+**The desktop window does not open.** Check that Microsoft Edge WebView2 Runtime is installed. Run `bluntcode doctor` from PowerShell for diagnostics. If another program uses port 8787, start with `bluntcode --port 0`.
+
+
 <details><summary>PowerShell blocks a saved script</summary>
 
 `irm | iex` runs in memory without a file policy check. For `uninstall.ps1`, run `powershell -ExecutionPolicy Bypass -File .\uninstall.ps1`.
 </details>
 <details><summary>First scan is slow</summary>
 
-`local` scans run immediately with no downloads. `standard`, `deep`, and `pentest` download missing managed tools on first run, and `deep`/`pentest` also warm SonarQube. Subsequent scans reuse cached tools and `--incremental` hashes (SHA-256 per file, invalidated on analyzer/profile/version change).
+`local` scans run immediately with no downloads. `standard`, `deep`, and `pentest` download missing managed tools on first run, and `deep`/`pentest` can also download vulnerability databases. Subsequent scans reuse cached tools and `--incremental` hashes (SHA-256 per file, invalidated on analyzer/profile/version change).
 </details>
 <details><summary>Offline mode</summary>
 
@@ -393,7 +333,7 @@ cd "$env:LOCALAPPDATA\Programs\BluntCode"
 .\uninstall.ps1 -RemoveData  # full wipe
 ```
 
-The uninstaller cleans up the Start Menu shortcut and refuses to run while the app is open.
+Close Blunt Code before uninstalling. The uninstaller removes the Start Menu shortcut and can terminate running instances.
 
 ---
 
@@ -405,7 +345,7 @@ The uninstaller cleans up the Start Menu shortcut and refuses to run while the a
 
 Maintainers can follow the [release checklist](docs/release.md) to build and sign packages.
 
-See the [contributor guide](CONTRIBUTING.md) and [architecture notes](docs/architecture.md). The desktop [workbench](web/src/workbench) defines its colors and spacing in [app.css](web/src/workbench/app.css).
+See the [contributor guide](https://github.com/sanketpatel32/Blunt-code/blob/main/CONTRIBUTING.md) and [architecture notes](docs/architecture.md).
 
 ---
 

@@ -11,8 +11,8 @@ import (
 )
 
 // defaultJobMemoryLimit caps the commit charge of one analyzer run's whole
-// process tree (Java servers, Python wrappers, their children). 8 GiB keeps
-// the heaviest legitimate run (deep-tier SonarQube) comfortable while
+// process tree (analyzers, Python wrappers, their children). 8 GiB keeps
+// the heaviest legitimate run comfortable while
 // stopping a runaway child from paging the machine.
 const defaultJobMemoryLimit = 8 << 30
 

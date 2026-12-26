@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
 	"bluntcode/internal/auth"
 	"bluntcode/internal/forge"
+	"bluntcode/internal/process"
 	"bluntcode/internal/redact"
 )
 
@@ -444,7 +444,7 @@ func integrationValidationError(err error) *integrationRequestError {
 func resolveOriginRemote(ctx context.Context, root string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "config", "--local", "--get", "remote.origin.url")
+	cmd := process.CommandContext(ctx, "git", "-C", root, "config", "--local", "--get", "remote.origin.url")
 	cmd.Env = integrationGitConfigEnv()
 	out, err := cmd.Output()
 	if err != nil {

@@ -1,7 +1,7 @@
 package main
 
 // `bluntcode config` prints the effective, read-only configuration report:
-// resolved paths, environment overrides currently in effect, persisted app
+// resolved paths, persisted app
 // settings, and managed-tool install state. The command never creates
 // directories, never acquires the single-instance data-directory lock, and
 // never writes settings, so it is safe to run alongside a live Blunt Code app
@@ -16,8 +16,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
-	"time"
 
 	"bluntcode/internal/config"
 	"bluntcode/internal/database"
@@ -25,12 +23,6 @@ import (
 )
 
 const configUsage = "usage: bluntcode config [--json]"
-
-// sonarStartupTimeoutEnv mirrors the override parsed by
-// internal/analyzers/sonarqube: unparseable or non-positive values are
-// ignored with a warning, so the built-in default (10m for the managed
-// server) applies.
-const sonarStartupTimeoutEnv = "BLUNTCODE_SONAR_STARTUP_TIMEOUT"
 
 // configFlags is the validated command line of `bluntcode config`.
 type configFlags struct {
@@ -68,7 +60,6 @@ func runConfig(args []string) {
 	report := buildConfigReport(context.Background(), configReportInputs{
 		Version:    version,
 		Paths:      paths,
-		Getenv:     os.Getenv,
 		Manifest:   manifest,
 		ManifestOK: manifestErr == nil,
 		OpenDB:     database.Open,
@@ -120,41 +111,6 @@ type pathInfo struct {
 func newPathInfo(path string) pathInfo {
 	_, err := os.Stat(path)
 	return pathInfo{Path: path, Exists: err == nil}
-}
-
-// envVarInfo describes one environment override currently in effect. Valid is
-// false with a Note when the value is set but the consumer will warn and fall
-// back to its built-in default.
-type envVarInfo struct {
-	Name         string  `json:"name"`
-	Set          bool    `json:"set"`
-	Valid        bool    `json:"valid"`
-	ValueSeconds float64 `json:"value_seconds"`
-	RawValue     string  `json:"raw_value,omitempty"`
-	Note         string  `json:"note,omitempty"`
-}
-
-// sonarStartupTimeoutOverride reads BLUNTCODE_SONAR_STARTUP_TIMEOUT with the
-// same acceptance rules as sonarqube.startupTimeoutFromEnv: trimmed-empty is
-// unset, and a value that does not parse as a positive Go duration is invalid
-// (the analyzer warns and keeps its default).
-func sonarStartupTimeoutOverride(getenv func(string) string) envVarInfo {
-	info := envVarInfo{Name: sonarStartupTimeoutEnv}
-	raw := strings.TrimSpace(getenv(sonarStartupTimeoutEnv))
-	if raw == "" {
-		info.Note = "not set; managed server default 10m applies"
-		return info
-	}
-	info.Set = true
-	info.RawValue = raw
-	value, err := time.ParseDuration(raw)
-	if err != nil || value <= 0 {
-		info.Note = "invalid (will warn and use default)"
-		return info
-	}
-	info.Valid = true
-	info.ValueSeconds = value.Seconds()
-	return info
 }
 
 // appSettingsInfo reports the persisted app settings: straight from the
@@ -248,37 +204,27 @@ type configReportPaths struct {
 	Temp     pathInfo `json:"temp_dir"`
 }
 
-type configEnvironment struct {
-	SonarStartupTimeout envVarInfo `json:"sonar_startup_timeout"`
-}
-
 // configReport is the whole effective-configuration report. Every section is
 // a fixed struct field (never a map), so the JSON key set and order are
 // stable for scripts.
 type configReport struct {
 	Version      string            `json:"version"`
 	Paths        configReportPaths `json:"paths"`
-	Environment  configEnvironment `json:"environment"`
+	Environment  struct{}          `json:"environment"`
 	AppSettings  appSettingsInfo   `json:"app_settings"`
 	ManagedTools managedToolsInfo  `json:"managed_tools"`
 }
 
-// configReportInputs carries the injectable environment of a report build:
-// the environment lookup and database opener are os.Getenv and database.Open
-// in production and fakes in tests.
+// configReportInputs carries the injectable environment of a report build.
 type configReportInputs struct {
 	Version    string
 	Paths      config.Paths
-	Getenv     func(string) string
 	Manifest   tools.Manifest
 	ManifestOK bool
 	OpenDB     dbOpener
 }
 
 func buildConfigReport(ctx context.Context, in configReportInputs) configReport {
-	if in.Getenv == nil {
-		in.Getenv = os.Getenv
-	}
 	if in.OpenDB == nil {
 		in.OpenDB = database.Open
 	}
@@ -292,7 +238,6 @@ func buildConfigReport(ctx context.Context, in configReportInputs) configReport 
 			Logs:     newPathInfo(in.Paths.LogsDir),
 			Temp:     newPathInfo(in.Paths.TempDir),
 		},
-		Environment:  configEnvironment{SonarStartupTimeout: sonarStartupTimeoutOverride(in.Getenv)},
 		AppSettings:  appSettingsReport(ctx, in.Paths.DBPath, in.OpenDB),
 		ManagedTools: managedToolsReport(in.Paths.ToolsDir, in.Manifest, in.ManifestOK),
 	}
@@ -318,9 +263,6 @@ func (r configReport) WriteHuman(w io.Writer) {
 		fmt.Fprintf(w, "  %s: %s (%s)\n", row.label, row.info.Path, existence(row.info.Exists))
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Environment overrides:")
-	fmt.Fprintf(w, "  %s: %s\n", r.Environment.SonarStartupTimeout.Name, r.Environment.SonarStartupTimeout.human())
-	fmt.Fprintln(w)
 	r.AppSettings.writeHuman(w)
 	fmt.Fprintln(w)
 	r.ManagedTools.writeHuman(w)
@@ -331,18 +273,6 @@ func existence(exists bool) string {
 		return "exists"
 	}
 	return "missing"
-}
-
-func (e envVarInfo) human() string {
-	switch {
-	case !e.Set:
-		return "not set"
-	case e.Valid:
-		parsed := time.Duration(e.ValueSeconds * float64(time.Second)).Round(time.Millisecond)
-		return fmt.Sprintf("%s (parsed duration %s)", e.RawValue, parsed)
-	default:
-		return fmt.Sprintf("%q is invalid (will warn and use default)", e.RawValue)
-	}
 }
 
 func (a appSettingsInfo) writeHuman(w io.Writer) {

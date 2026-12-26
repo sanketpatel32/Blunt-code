@@ -185,7 +185,7 @@ func TestGlobalStatsIncludesToolReadiness(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("invalid stats payload: %v: %s", err, response.Body.String())
 	}
-	if body.Tools == nil || body.Tools.Total != 8 || body.Tools.Ready != 0 {
+	if body.Tools == nil || body.Tools.Total != 7 || body.Tools.Ready != 0 {
 		t.Fatalf("tools section must count every known tool and the ready ones: %#v", body.Tools)
 	}
 	if keys := topLevelKeys(t, response.Body.Bytes()); !equalKeys(keys, []string{"findings", "generated_at", "last_assessment_at", "partial_assessments", "risk_grades", "scanned_workspaces", "scans", "scans_by_day", "suppressions", "tools", "workspaces"}) {

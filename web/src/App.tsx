@@ -234,7 +234,7 @@ export function App() {
   }, [go, armSequence, disarmSequence]);
   // Memoized so the palette's filtered results only recompute when a command actually changes.
   const paletteCommands = useMemo<Command[]>(() => [
-    { id: 'nav-tools', icon: <SlidersHorizontal/>, label: 'Tools', keywords: 'analyzers ruff biome semgrep sonar', hint: 'g t', group: 'Navigation', run: () => go({ page: 'tools' }) },
+    { id: 'nav-tools', icon: <SlidersHorizontal/>, label: 'Tools', keywords: 'analyzers ruff biome semgrep duplication', hint: 'g t', group: 'Navigation', run: () => go({ page: 'tools' }) },
     { id: 'nav-cli', icon: <Terminal/>, label: 'CLI Docs', keywords: 'cli terminal commands headless manual reference automation ci cd', hint: 'g c', group: 'Navigation', run: () => go({ page: 'cli' }) },
     { id: 'nav-settings', icon: <Settings/>, label: 'Settings', keywords: 'preferences', hint: 'g s', group: 'Navigation', run: () => go({ page: 'settings' }) },
     { id: 'nav-about', icon: <Info/>, label: 'About', keywords: 'version info', hint: 'g a', group: 'Navigation', run: () => go({ page: 'about' }) },

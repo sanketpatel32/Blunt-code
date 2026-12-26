@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +19,7 @@ import (
 const (
 	ID         = "correctness"
 	version    = "1.1.0"
-	MaxBytes   = 2 << 20
+	MaxBytes   = analyzers.MaxSourceBytes
 	maxPerFile = 500
 	maxPerScan = 10000
 )
@@ -68,7 +67,7 @@ func (Adapter) Run(ctx context.Context, plan analyzers.AnalyzerPlan, _ analyzers
 			break
 		}
 		rel := analyzers.RelativePath(root, file)
-		data, err := readSource(dir, rel)
+		data, err := analyzers.ReadSource(dir, rel)
 		if err != nil {
 			result.UnevaluatedPaths = append(result.UnevaluatedPaths, file)
 			continue
@@ -91,23 +90,6 @@ func (Adapter) Run(ctx context.Context, plan analyzers.AnalyzerPlan, _ analyzers
 	result.Stdout, err = json.Marshal(findings)
 	result.FinishedAt = time.Now()
 	return result, err
-}
-
-func readSource(root *os.Root, rel string) ([]byte, error) {
-	info, err := root.Stat(rel)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > MaxBytes {
-		return nil, errors.New("file unavailable or too large")
-	}
-	file, err := root.Open(rel)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, MaxBytes+1))
-	if len(data) > MaxBytes {
-		return nil, errors.New("file too large")
-	}
-	return bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), err
 }
 
 func (Adapter) Normalize(_ context.Context, result analyzers.AnalyzerResult) ([]analyzers.Finding, []analyzers.Metric, error) {

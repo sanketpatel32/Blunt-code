@@ -280,8 +280,8 @@ func (s *Service) prepareIncremental(ctx context.Context, scan core.Scan, work c
 		if len(filesForLanguages(state.changedByLanguage, adapter.SupportedLanguages()...)) > 0 {
 			state.changedForAnalyzer[adapter.ID()] = true
 		}
-		// Workspace-scope analyzers (directory walkers, managed-server
-		// project scans) cannot have their cross-file impact modeled from
+		// Workspace-scope analyzers (directory walkers, duplicate
+		// checks) cannot have their cross-file impact modeled from
 		// routed languages alone: their output depends on the whole tree, so
 		// any change anywhere re-runs them. scanRouting hands them the full
 		// selection; this flag keeps a failed walker from having stale

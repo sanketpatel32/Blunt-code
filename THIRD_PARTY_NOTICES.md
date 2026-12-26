@@ -6,10 +6,10 @@ two different kinds of third-party software:
 1. **Code compiled into `bluntcode.exe`** — Go modules and the web UI's npm
    runtime packages. These *are* redistributed in every release ZIP, and their
    notices are reproduced or referenced below.
-2. **Managed analyzer tools** — Ruff, Biome, Gitleaks, Semgrep, SonarQube and
+2. **Managed analyzer tools** — Ruff, Biome, Gitleaks, Semgrep and
    the rest. These are **not** included in the release ZIP. The ZIP built by
    `scripts/package.ps1` contains only `bluntcode.exe`, `README.md`, `LICENSE`,
-   this file and `uninstall.ps1`. Each managed tool is downloaded, unmodified,
+   this file, the `docs` guides and `uninstall.ps1`. Each managed tool is downloaded, unmodified,
    on the user's machine directly from the upstream publisher's URL pinned in
    [`internal/tools/manifest.json`](internal/tools/manifest.json), verified
    against the SHA-256 pinned there, and installed under
@@ -33,9 +33,6 @@ The version sources are `internal/tools/manifest.json`, `go.mod` and
 | Checkov | 3.4.17 | Apache-2.0 | [PyPI `checkov==3.4.17`](https://pypi.org/project/checkov/3.4.17/) | [LICENSE](https://github.com/bridgecrewio/checkov/blob/3.4.17/LICENSE) |
 | uv | 0.14.0 | MIT OR Apache-2.0 | [astral-sh/uv](https://github.com/astral-sh/uv/releases/tag/0.14.0) | [LICENSE-MIT](https://github.com/astral-sh/uv/blob/0.14.0/LICENSE-MIT), [LICENSE-APACHE](https://github.com/astral-sh/uv/blob/0.14.0/LICENSE-APACHE) |
 | Semgrep (CE) | 1.190.0 | LGPL-2.1-or-later | [PyPI `semgrep==1.190.0`](https://pypi.org/project/semgrep/1.190.0/) (Windows wheel) | [LICENSE](https://github.com/semgrep/semgrep/blob/v1.190.0/LICENSE) |
-| SonarQube Community Build | 26.12.0.136340 | LGPL-3.0 platform; bundled analyzers SSALv1 or LGPL-3.0 (see below); embedded Elasticsearch under Elastic-2.0 | [binaries.sonarsource.com](https://binaries.sonarsource.com/Distribution/sonarqube/sonarqube-26.12.0.136340.zip) | [LICENSE.txt](https://github.com/SonarSource/sonarqube/blob/26.12.0.136340/LICENSE.txt), [SSALv1](https://www.sonarsource.com/license/ssal/) |
-| SonarScanner CLI | 8.5.0.16571 | LGPL-3.0; its bundled JRE is GPL-2.0 WITH Classpath-exception-2.0 | [binaries.sonarsource.com](https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.5.0.16571-windows-x64.zip) | [LICENSE.txt](https://github.com/SonarSource/sonar-scanner-cli/blob/8.5.0.16571/LICENSE.txt) |
-| Eclipse Temurin JDK | 21.0.13.1+2 | GPL-2.0 WITH Classpath-exception-2.0 | [adoptium/temurin21-binaries](https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.13.1%2B2) | [OpenJDK LICENSE](https://github.com/openjdk/jdk21u/blob/jdk-21.0.13.1%2B2/LICENSE); full notices ship in the JDK's `legal/` directory |
 
 ### Semgrep (LGPL-2.1-or-later)
 
@@ -60,40 +57,8 @@ The version sources are `internal/tools/manifest.json`, `go.mod` and
   install time. Each is installed unmodified with its own license files under
   its `*.dist-info` directory.
 - The bundled `blunt-code-local.yaml` Semgrep rules are Blunt Code source and
-  are covered by this repository's MIT license. The SonarSource, Semgrep and
+  are covered by this repository's MIT license. The Semgrep and
   Checkov rule sets that ship inside those tools stay under their own licenses.
-
-### SonarQube Community Build 26.12.0.136340
-
-See the upstream ZIP's `COPYING` and each bundled plugin's manifest in
-`lib/extensions/` for its license and exact version. The platform is LGPL-3.0
-and bundled analyzers include both SSALv1 and LGPL-3.0 components.
-
-The embedded Elasticsearch under `elasticsearch/` is distributed under the
-Elastic License 2.0 (`elasticsearch/LICENSE.txt` in the ZIP). Third-party Java
-libraries inside SonarQube are listed with their licenses in
-`licenses/dependency-license.json` in the ZIP.
-
-**Redistribution:** Blunt Code does not redistribute SonarQube, SonarScanner or
-Java. The user's machine downloads them directly from SonarSource and Adoptium,
-so they reach the user under the publishers' own terms, with every upstream
-notice intact. Anyone who repackages a Blunt Code install with the tools
-already in it (an offline mirror, a pre-provisioned image) *is* redistributing
-them and must follow each license: for SSALv1, section 3 requires a statement
-that the source is available under SSALv1, information on how to get it, and
-no removal of notices.
-
-**Use restriction to be aware of:** SSALv1 grants its rights only for a
-"Non-competitive Purpose", as defined in section 1 of the license. That
-definition excludes offering a product with the same or substantially similar
-functionality as SonarQube, and using AI technology that is not part of the
-Program to ingest or analyze the data the Program produces. Blunt Code runs
-SonarQube as one of several local analyzers on the user's own machine. Users
-who are unsure whether their use (for example, feeding SonarQube-derived
-findings to an AI agent) fits that definition should read the
-[SSALv1 text](https://www.sonarsource.com/license/ssal/) or turn off the
-SonarQube analyzer. SonarQube is a trademark of SonarSource SA. Blunt Code is
-not affiliated with or endorsed by SonarSource.
 
 ### Python runtime used by Semgrep and Checkov
 

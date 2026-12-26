@@ -40,6 +40,14 @@ type Result struct {
 	Truncated bool
 }
 
+// CommandContext keeps background tools from opening terminals when the
+// desktop process has no console. Standard streams remain available to pipes.
+func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	configureWindow(cmd)
+	return cmd
+}
+
 func Run(ctx context.Context, req Request) (Result, error) {
 	if req.Command == "" {
 		return Result{}, fmt.Errorf("command is required")
@@ -48,7 +56,7 @@ func Run(ctx context.Context, req Request) (Result, error) {
 	if limit <= 0 {
 		limit = DefaultOutputLimit
 	}
-	cmd := exec.CommandContext(ctx, req.Command, req.Args...)
+	cmd := CommandContext(ctx, req.Command, req.Args...)
 	cmd.Dir = req.Dir
 	if req.Env != nil {
 		cmd.Env = req.Env
@@ -127,7 +135,7 @@ func Run(ctx context.Context, req Request) (Result, error) {
 
 // terminateTree ends a child process and its descendants. On Windows,
 // Process.Kill terminates only the direct process, so taskkill /T /F is used
-// to take spawned analyzers (uv, Java) with it; elsewhere the plain kill is
+// to take spawned analyzers and their wrappers with it; elsewhere the plain kill is
 // the available contract.
 func terminateTree(pid int) error {
 	if pid <= 0 {
@@ -142,7 +150,7 @@ func terminateTree(pid int) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").CombinedOutput()
+	output, err := CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F").CombinedOutput()
 	if err != nil {
 		text := strings.ToLower(string(output))
 		if strings.Contains(text, "not found") || strings.Contains(text, "no running instance") {

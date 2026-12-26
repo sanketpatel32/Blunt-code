@@ -225,7 +225,6 @@ func (r *Result) addTools(service *tools.Service) {
 	for _, item := range []struct{ id, label string }{{"ruff", "Ruff"}, {"biome", "Biome"}, {"semgrep", "Semgrep"}} {
 		r.add(toolCheck(item.label, byID[item.id]))
 	}
-	r.add(sonarChecks(service, byID["sonarqube"])...)
 }
 
 func toolCheck(name string, status tools.Status) Check {
@@ -233,39 +232,6 @@ func toolCheck(name string, status tools.Status) Check {
 		return Check{Name: name, Status: StatusOK, Detail: toolDetail(status), Hard: false}
 	}
 	return Check{Name: name, Status: StatusWarn, Detail: toolDetail(status), Hard: false}
-}
-
-func sonarChecks(service *tools.Service, status tools.Status) []Check {
-	installation := toolCheck("SonarQube installation", status)
-	if status.Ready {
-		installation.Detail = "server, scanner, and Java are installed"
-	}
-	checks := []Check{installation}
-	artifacts, ok := service.SonarQubeArtifacts()
-	if !ok {
-		return append(checks,
-			Check{Name: "SonarScanner", Status: StatusWarn, Detail: "pinned artifact is unavailable", Hard: false},
-			Check{Name: "Managed Java runtime", Status: StatusWarn, Detail: "pinned artifact is unavailable", Hard: false},
-			Check{Name: "SonarQube startup", Status: StatusSkip, Detail: "not started by a no-network diagnostic", Hard: false},
-		)
-	}
-	ready := make(map[string]bool, len(artifacts))
-	for _, artifact := range artifacts {
-		ready[artifact.ToolID] = service.Manager.IsReady(artifact)
-	}
-	checks = append(checks,
-		artifactCheck("SonarScanner", ready["sonar-scanner"]),
-		artifactCheck("Managed Java runtime", ready["java"]),
-		Check{Name: "SonarQube startup", Status: StatusSkip, Detail: "not started by a no-network diagnostic", Hard: false},
-	)
-	return checks
-}
-
-func artifactCheck(name string, ready bool) Check {
-	if ready {
-		return Check{Name: name, Status: StatusOK, Detail: "ready", Hard: false}
-	}
-	return Check{Name: name, Status: StatusWarn, Detail: "pinned managed artifact is not installed", Hard: false}
 }
 
 func toolDetail(status tools.Status) string {

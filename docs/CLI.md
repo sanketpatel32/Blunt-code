@@ -1,8 +1,10 @@
 # Blunt Code CLI Reference Manual
 
-Blunt Code features complete command-line interface support for every capability in the system. Every action that can be performed in the web UI can also be executed headlessly via the `bluntcode` binary without starting a browser.
+Use `bluntcode [path]` to open the Windows app. Launching it again brings the existing window forward. To use the installed binary from any PowerShell directory, run `$env:Path = "$env:LOCALAPPDATA\Programs\BluntCode;$env:Path"` for that session.
 
-CLI queries open the SQLite database directly with shared concurrency, meaning CLI commands can run safely in parallel with the web UI server.
+`bluntcode --no-browser [--port 0]` runs only the loopback server. The default port is 8787. Port 0 chooses a free port. Keep the sign-in link private and press Ctrl+C to stop the server.
+
+When the desktop owns the database, supported scan options are forwarded to its server. Close the desktop before running a command that requires exclusive access.
 
 ---
 
@@ -51,10 +53,11 @@ bluntcode scan <path> [options]
 ```
 
 ### Flags
-- `--profile quick|standard|deep|pentest`: Analyzer depth (default: `standard`).
+- `--profile local|quick|standard|deep|pentest`: Analyzer depth (default: `standard`).
+  - `local` runs built-in source, secret and static checks offline.
   - `quick`: Fast lint pass only (Ruff, Biome).
-  - `standard`: Adds Semgrep, Gitleaks, SonarQube, the static pentest pattern pass, license-scan, and the built-in secrets/todo scans.
-  - `deep`: The full catalog — everything in standard plus OSV (dependency CVEs), Trivy (containers), Checkov (IaC), and Ruff's extended rule sets.
+  - `standard`: Adds Semgrep, Gitleaks, source checks, the static pentest pattern pass, license-scan, and the built-in secrets/todo scans.
+  - `deep`: The full catalog — everything in standard plus OSV (dependency CVEs), Trivy (containers), Checkov (IaC), [duplicate blocks and complexity checks](analyzers.md#duplicate-code-and-complexity).
   - `pentest`: Everything in deep, plus the `dast-probe` analyzer: a live HTTP probe (security headers, CSP, CORS origin reflection, banner leaks, exposed sensitive paths) of the URL given with `--target`. Without `--target` the probe is skipped and the scan is static-only.
 - `--target <url>`: Pentest profile only. The running app the DAST probe requests; only that host is contacted (cross-host redirects are refused), and offline mode accepts loopback targets only.
 - `--fail-on <severity+>`: Trips exit code 1 if findings remain at or above severity (e.g. `critical`, `high+`, `medium+`, `low+`).
@@ -91,7 +94,7 @@ Manage registered projects, metadata, directories, and tags.
 
 ```bash
 bluntcode workspace list [--json]
-bluntcode workspace add <path> [--name <name>] [--profile quick|standard|deep|pentest] [--trust-repo-config] [--json]
+bluntcode workspace add <path> [--name <name>] [--profile local|quick|standard|deep|pentest] [--trust-repo-config] [--json]
 bluntcode workspace show <id|path> [--json]
 bluntcode workspace tree <id|path> [--path <subpath>] [--json]
 bluntcode workspace tags <id|path> [--set "tag1,tag2"] [--json]
@@ -158,7 +161,7 @@ bluntcode report <scan-id|workspace-path> [--format md|sarif|html|json|csv|jsonl
 ```
 
 ### Supported Formats
-- `md` / `markdown`: SonarQube-style human-readable Markdown report (default).
+- `md` / `markdown`: Human-readable Markdown report (default).
 - `sarif`: OASIS SARIF 2.1.0 log for GitHub Code Scanning and IDEs.
 - `html`: Self-contained interactive HTML executive audit report.
 - `json`: Complete structured report payload.

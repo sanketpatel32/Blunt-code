@@ -49,9 +49,6 @@ func (s *Service) Status(id string) (status Status) {
 			status.DiskBytes = s.Manager.DiskUsage(id)
 		}
 	}()
-	if id == "sonarqube" {
-		return s.sonarQubeStatus()
-	}
 	artifact, ok := s.Manager.Manifest.Find(id, platform())
 	if !ok {
 		return Status{ID: id, Detail: "Not installed. Blunt Code has no download for " + platform() + "; install it yourself and put it on PATH.", CanInstall: false}
@@ -93,7 +90,7 @@ func toolName(id string) string {
 	}
 }
 func (s *Service) All() []Status {
-	ids := []string{"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy", "iac-checkov", "semgrep", "sonarqube"}
+	ids := []string{"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy", "iac-checkov", "semgrep"}
 	out := make([]Status, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, s.Status(id))
@@ -112,25 +109,12 @@ type NotInstallableError struct {
 func (e *NotInstallableError) Error() string { return toolName(e.ID) + ": " + e.Detail }
 
 // PendingDownloadBytes estimates how many bytes Ensure(id) would download on
-// this platform right now: composite tools (SonarQube's server + scanner +
-// Java bundle) sum only their missing artifacts, and a uv_tool install adds
+// this platform right now: a uv_tool install adds
 // the managed uv bootstrap when it is not ready yet. The number comes from
 // each artifact's approximate manifest download_bytes — a progress hint for
 // "Preparing X (~N MB)" stages, never an integrity or capacity check.
 func (s *Service) PendingDownloadBytes(id string) int64 {
 	var total int64
-	if id == "sonarqube" {
-		artifacts, err := s.sonarQubeArtifacts()
-		if err != nil {
-			return 0
-		}
-		for _, artifact := range artifacts {
-			if !s.Manager.IsReady(artifact) {
-				total += artifact.DownloadBytes
-			}
-		}
-		return total
-	}
 	artifact, ok := s.Manager.Manifest.Find(id, platform())
 	if !ok {
 		return 0
@@ -181,19 +165,6 @@ func (s *Service) InstallEstimates(ids []string) InstallEstimate {
 	}
 	for _, raw := range ids {
 		id := CanonicalToolID(raw)
-		if id == "sonarqube" {
-			artifacts, err := s.sonarQubeArtifacts()
-			if err != nil {
-				complete = false
-				continue
-			}
-			for _, artifact := range artifacts {
-				if !s.Manager.IsReady(artifact) {
-					add(artifact)
-				}
-			}
-			continue
-		}
 		artifact, ok := s.Manager.Manifest.Find(id, platform())
 		if !ok {
 			complete = false
@@ -237,9 +208,6 @@ func uvWheelCached(artifact Artifact, paths UvToolPaths) bool {
 func (s *Service) Ensure(ctx context.Context, id string) error {
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
-	if id == "sonarqube" {
-		return s.ensureSonarQube(ctx)
-	}
 	status := s.Status(id)
 	if !status.CanInstall {
 		return &NotInstallableError{ID: id, Detail: status.Detail}
@@ -273,63 +241,6 @@ func (s *Service) Uninstall(ctx context.Context, id string) error {
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
 	return s.Manager.Uninstall(ctx, id)
-}
-
-func (s *Service) sonarQubeStatus() Status {
-	artifacts, err := s.sonarQubeArtifacts()
-	if err != nil {
-		return Status{ID: "sonarqube", Detail: err.Error()}
-	}
-	for _, artifact := range artifacts {
-		if !s.Manager.IsReady(artifact) {
-			return Status{ID: "sonarqube", Version: artifacts[0].Version, Detail: "Pinned managed SonarQube bundle is not installed.", CanInstall: true}
-		}
-	}
-	return Status{ID: "sonarqube", Version: artifacts[0].Version, Ready: true, Detail: "Ready (server, scanner, and Java).", CanInstall: true}
-}
-
-func (s *Service) ensureSonarQube(ctx context.Context) error {
-	artifacts, err := s.sonarQubeArtifacts()
-	if err != nil {
-		return err
-	}
-	if s.Offline() {
-		for _, artifact := range artifacts {
-			if !s.Manager.IsReady(artifact) {
-				return fmt.Errorf("sonarqube is not installed and offline mode is enabled")
-			}
-		}
-		return nil
-	}
-	for _, artifact := range artifacts {
-		if s.Manager.IsReady(artifact) {
-			continue
-		}
-		if err := s.Manager.InstallExecutable(ctx, artifact); err != nil {
-			return fmt.Errorf("install managed %s: %w", artifact.ToolID, err)
-		}
-	}
-	return nil
-}
-
-func (s *Service) sonarQubeArtifacts() ([]Artifact, error) {
-	ids := []string{"sonarqube-server", "sonar-scanner", "java"}
-	artifacts := make([]Artifact, 0, len(ids))
-	for _, id := range ids {
-		artifact, ok := s.Manager.Manifest.Find(id, platform())
-		if !ok {
-			return nil, fmt.Errorf("SonarQube requires pinned managed %s artifact", id)
-		}
-		artifacts = append(artifacts, artifact)
-	}
-	return artifacts, nil
-}
-
-// SonarQubeArtifacts provides the adapter with the exact private, pinned
-// bundle selected by the manifest. Callers cannot substitute PATH binaries.
-func (s *Service) SonarQubeArtifacts() ([]Artifact, bool) {
-	artifacts, err := s.sonarQubeArtifacts()
-	return artifacts, err == nil
 }
 
 func (s *Service) semgrepStatus(semgrep Artifact) Status {

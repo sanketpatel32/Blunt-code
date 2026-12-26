@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-  [string]$Version = '0.59.0',
+  [string]$Version = '0.60.0',
   # No $PSScriptRoot here: Windows PowerShell 5.1 leaves it empty inside
   # param() default expressions, so resolve after the body starts.
   [string]$OutputDir = '',
@@ -52,6 +52,8 @@ New-Item -ItemType Directory -Path $payload -Force | Out-Null
 
 Copy-Item -LiteralPath (Join-Path $root 'bluntcode.exe') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $payload
+$guides = New-Item -ItemType Directory -Path (Join-Path $payload 'docs')
+Copy-Item -Path (Join-Path $root 'docs\*.md') -Destination $guides.FullName
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $root 'scripts\uninstall.ps1') -Destination $payload

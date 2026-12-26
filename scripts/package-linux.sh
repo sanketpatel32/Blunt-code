@@ -108,6 +108,8 @@ payload="$staging/$release_name"
 mkdir -p -- "$payload"
 install -m 0755 -- "$binary" "$payload/bluntcode"
 install -m 0644 -- "$root/README.md" "$payload/README.md"
+mkdir -p -- "$payload/docs"
+install -m 0644 -- "$root"/docs/*.md "$payload/docs/"
 install -m 0644 -- "$root/LICENSE" "$payload/LICENSE"
 install -m 0644 -- "$root/THIRD_PARTY_NOTICES.md" "$payload/THIRD_PARTY_NOTICES.md"
 

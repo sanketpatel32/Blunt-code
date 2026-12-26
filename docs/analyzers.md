@@ -1,10 +1,31 @@
 # Analyzers
 
-Ruff handles Python, Biome handles JavaScript/TypeScript, Semgrep supplies an
-optional local ruleset, and SonarQube provides broader project analysis.
 
-All are invoked as direct processes with separate arguments. Blunt Code does
-not use a shell, does not modify user code, and records normalized results.
+Local checks run inside Blunt Code. Managed linters and scanners run as child processes with separate arguments. Each analyzer reports findings in the same format.
+
+## Duplicate code and complexity
+
+Full **Deep** and **Security** (`pentest`) scans use three complementary checks.
+
+| Check | What to look for |
+|---|---|
+| Duplicate code (`duplicate-block`) | A medium-severity finding on the later copy names the first file and line. Extract a shared function when both blocks should change together. |
+| Ruff (`C901`) | Python functions with many branches. Split independent decisions into smaller functions. |
+| Biome (`noExcessiveCognitiveComplexity`) | JavaScript and TypeScript functions with complex control flow. Try guard clauses to reduce nesting. A trusted repository's own Biome config takes precedence. |
+
+Duplicate detection compares windows of ten consecutive lines across selected Python, JavaScript and TypeScript files, including within a single file. It trims surrounding whitespace, requires six substantial lines per window and merges contiguous matches. It does not understand renamed variables or semantics. It records locations without copying source into the diagnostic. Diff and PR scans omit this workspace-wide check because their input is only the change set.
+
+The checker skips binary and invalid UTF-8 files. A file over 2 MiB, a read failure, or reaching 500,000 indexed windows or 5,000 findings before the scan finishes produces incomplete coverage. Incremental scans reconsider the whole selection after a change.
+
+## Upgrading from SonarQube
+
+Version 0.60.0 removes the managed server, scanner and JDK. Earlier reports stay readable. Comparisons treat checks that no longer run as unevaluated. Sonar-specific rule IDs, hotspots and server metrics have no one-to-one replacement. Semgrep and the built-in security checks still run in the profiles that include them.
+
+To reclaim disk space, close older versions and run this command from the new installation folder. It deletes the old managed bundle, its private server data and scratch files. It leaves your project files, system Java, Blunt Code database and reports in place.
+
+```powershell
+.\bluntcode.exe tools uninstall sonarqube
+```
 
 ## Built-in source checks
 
@@ -27,8 +48,7 @@ The analyzer reports at most 500 findings per file and 10,000 per run. An unread
 | OSV Scanner 2.8.1 | Managed raw executable | Managed raw binary |
 | Trivy 0.77.0 | Managed zip | Not available yet |
 | Checkov 3.4.17 | Managed uv + wheel | Not available yet |
-| SonarQube 26.12.0.136340 | Managed server, scanner, and Java bundle | Not available yet |
-| Built-in source checks, secrets, TODO, license, static pentest, and DAST probe | In-process | In-process |
+| Built-in source checks, duplicate code, secrets, TODO, license, static pentest, and DAST probe | In-process | In-process |
 
 The uv 0.14.0 support tool is managed on both Windows x64 and Linux x64 for
 the private Semgrep/Checkov Python installations; it is not an analyzer. A
@@ -73,32 +93,19 @@ disconnected Windows verification after setup and a transitive package
 dependency integrity review; unit tests deliberately use a fake uv process and
 do not download Semgrep.
 
-SonarQube is managed as a loopback-only child dependency. Its adapter has
-explicit installer, runtime, server, and API-client interfaces. The shipping
-release must pin, checksum, and compatibility-test its SonarQube, scanner, and
-Java artifacts before enabling installation.
-
-The current implementation creates scanner properties only under Blunt Code
-application data and deletes them after the scanner exits. It fails with a
-specific readiness error until the release-owned SonarQube artifacts and a
-securely bootstrapped token are present; it does not substitute global PATH,
-the user's Java installation, or placeholder credentials.
-
 ## Network use
 
-Blunt Code is local-first: analysis runs on your machine, findings never
-leave it, and every network touchpoint is enumerated here. Each analyzer's
+Analysis runs locally. See [Privacy](privacy.md) for optional AI and pull request integrations. Each analyzer's
 network class also ships machine-readable from `GET /api/v1/analyzers`
 (`network` + `network_note` in the capability inventory).
 
 | Touchpoint | Class | When it talks |
 | :--- | :--- | :--- |
-| Tool installs (ruff, biome, gitleaks, semgrep, osv-scanner, trivy, checkov, SonarQube) | Outbound, explicit | Only when you press Install/Repair/Update on the Tools page, or a managed tool is missing and auto-install is allowed |
+| Tool installs (ruff, biome, gitleaks, semgrep, osv-scanner, trivy, checkov) | Outbound, explicit | Only when you press Install/Repair/Update on the Tools page, or a managed tool is missing and auto-install is allowed |
 | OSV Scanner | Outbound, database download only | Deep scans match against local OSV databases (`--offline --offline-vulnerabilities`) and refresh the public per-ecosystem archives from `osv-vulnerabilities.storage.googleapis.com`; the dependency inventory is never sent to the OSV.dev API, deps.dev, or registries. Offline mode skips the download and fails readiness when the databases were never fetched |
 | Trivy | Outbound, cold cache only | Downloads its vulnerability database the first time; telemetry, version checks, checks-bundle updates, and registry lookups are always disabled (`--disable-telemetry --skip-version-check --skip-check-update --offline-scan`), so warm-cache scans make no requests. Offline mode refuses cold-cache scans instead of downloading |
 | Checkov | None | Runs with `--skip-download` and its PyPI update check off: no Prisma Cloud metadata or version requests (findings use default severities, no guideline links) |
 | Update check | Outbound, explicit or opt-in | `GET /api/v1/update/check` reads `api.github.com/repos/.../releases/latest` only when you click **Check for updates** on the About page, run `bluntcode update check`, or enable **Settings → Check for updates automatically** (off by default; then once per UI session) |
-| SonarQube | Loopback only | Talks to the managed server it starts on a dynamic loopback port; never an external host |
 | Pentest probe / `dast-probe` | Explicit target only | Probes exactly the URL you enter (`bluntcode pentest probe <url>`, or a pentest-profile scan's `--target` / `target_url`). Redirects to any other host are refused and reported as a finding (CWE-601), so the probe cannot be pivoted to third parties or internal endpoints you did not name |
 
 Offline mode (Settings) closes the outbound column: tool installs, analyzer
@@ -115,11 +122,11 @@ lifetime, not just launched:
 
 - **Tree-wide lifetime.** Each run joins a Windows job object with
   kill-on-close semantics: when the run finishes (or Blunt Code itself dies),
-  the operating system ends everything the analyzer spawned — JVMs, Python
+  the operating system ends everything the analyzer spawned — Python
   wrappers, pipe-holding grandchildren included. Cancellation additionally
   terminates the whole tree immediately.
 - **Bounded waits.** Analyzer deadlines cap both execution and
-  post-processing (including SonarQube's compute-engine wait), a cancelled or
+  post-processing. A cancelled or
   pipe-blocked child cannot stall the wait past a fixed grace period, and at
   most three scans run at once; further starts are refused with a capacity
   error until one finishes.

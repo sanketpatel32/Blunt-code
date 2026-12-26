@@ -400,9 +400,9 @@ func TestCoverageCandidatesUseActualInputRouting(t *testing.T) {
 			t.Fatalf("tree-walker paths missing %s: %v", path, walkerPaths)
 		}
 	}
-	sonarPaths := candidateEvaluatedPaths(&policyCaptureAnalyzer{id: "sonarqube"}, scan, work, routing, []string{mainPy})
-	if len(sonarPaths) != 1 || sonarPaths[0] != mainPy {
-		t.Fatalf("workspace-scoped language analyzer paths = %v, want [%s]", sonarPaths, mainPy)
+	duplicatePaths := candidateEvaluatedPaths(&policyCaptureAnalyzer{id: "duplication"}, scan, work, routing, []string{mainPy})
+	if len(duplicatePaths) != 1 || duplicatePaths[0] != mainPy {
+		t.Fatalf("workspace-scoped language analyzer paths = %v, want [%s]", duplicatePaths, mainPy)
 	}
 	licensePaths := candidateEvaluatedPaths(&policyCaptureAnalyzer{id: "license-scan"}, scan, work, routing, []string{manifest, licenseFile, mainPy})
 	if !slices.Contains(licensePaths, licenseFile) || !slices.Contains(licensePaths, manifest) || slices.Contains(licensePaths, lockfile) || slices.Contains(licensePaths, mainPy) {

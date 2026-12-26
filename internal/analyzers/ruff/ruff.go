@@ -26,13 +26,14 @@ const ID = "ruff"
 //	C4   - flake8-comprehensions, needless comprehension workarounds
 //	RET  - flake8-return, needless return indirection
 //	ARG  - flake8-unused-arguments, dead parameters
+//	C901 - McCabe complexity per function
 //	PLR  - pylint-refactor, complexity and maintainability
 //
 // Everything listed is a stable, non-preview ruff category that runs entirely
 // offline, so deep is slower than standard but introduces no new failure
 // modes. Noisy opinion-only families (like PL or PEP 8 naming rules) are left
 // out on purpose.
-const deepSelect = "E,W,F,I,B,SIM,C4,RET,ARG,PLR"
+const deepSelect = "E,W,F,I,B,SIM,C4,RET,ARG,PLR,C901"
 
 type Adapter struct {
 	Executable string

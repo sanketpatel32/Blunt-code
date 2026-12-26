@@ -251,10 +251,6 @@ func TestUninstallSonarQube(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !service.Status("sonarqube").Ready {
-		t.Fatal("expected sonarqube to be ready before uninstall")
-	}
-
 	if err := service.Uninstall(context.Background(), "sonarqube"); err != nil {
 		t.Fatalf("Uninstall sonarqube failed: %v", err)
 	}
@@ -273,11 +269,8 @@ func TestUninstallSonarQube(t *testing.T) {
 	}
 
 	status := service.Status("sonarqube")
-	if status.Ready {
-		t.Fatal("expected sonarqube to not be ready after uninstall")
-	}
-	if !status.CanInstall {
-		t.Fatal("expected sonarqube to be installable after uninstall")
+	if status.Ready || status.CanInstall {
+		t.Fatal("retired bundle must not be offered for installation")
 	}
 }
 
@@ -391,10 +384,7 @@ func TestInstallEstimatesSumsMissingPinnedDownloadsOnce(t *testing.T) {
 	checkov := pinnedArtifact("iac-checkov", "wheel", "env/checkov/Scripts/python.exe", 400)
 	checkov.InstallKind = "uv_tool"
 	checkov.Package = "checkov==1"
-	server := pinnedArtifact("sonarqube-server", "zip", "bin/Run.bat", 1000)
-	scanner := pinnedArtifact("sonar-scanner", "zip", "bin/sonar-scanner.bat", 2000)
-	java := pinnedArtifact("java", "zip", "bin/java.exe", 3000)
-	service := NewService(root, Manifest{Artifacts: []Artifact{ruff, biome, uv, semgrep, checkov, server, scanner, java}}, false)
+	service := NewService(root, Manifest{Artifacts: []Artifact{ruff, biome, uv, semgrep, checkov}}, false)
 
 	// Biome is already installed, so only ruff plus the uv-managed Semgrep and
 	// Checkov wheels count; shared uv is counted once.
@@ -411,13 +401,6 @@ func TestInstallEstimatesSumsMissingPinnedDownloadsOnce(t *testing.T) {
 	}
 	if !got.Estimated {
 		t.Fatal("uv tool installs must stay marked as estimates")
-	}
-
-	// The SonarQube bundle sums its three pinned archives and is exact when all
-	// sizes are known.
-	got = service.InstallEstimates([]string{"sonarqube"})
-	if got.Bytes != 6000 || got.Estimated {
-		t.Fatalf("sonarqube estimate = %+v, want 6000 bytes exact", got)
 	}
 }
 

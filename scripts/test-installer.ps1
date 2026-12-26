@@ -8,6 +8,14 @@ try {
   [IO.File]::WriteAllText((Join-Path $fixture 'personal.txt'), 'keep')
   try { Assert-SafeInstallDir $fixture; throw 'Accepted an unrelated directory' }
   catch { if ($_.Exception.Message -notmatch 'empty folder') { throw } }
+  $app = Join-Path $fixture 'install'
+  $guides = New-Item -ItemType Directory -Path (Join-Path $app 'docs') -Force
+  [IO.File]::WriteAllText((Join-Path $app 'bluntcode.exe'), 'fixture')
+  Copy-Item -Path 'docs\*.md' -Destination $guides.FullName
+  $null = Assert-SafeInstallDir $app
+  [IO.File]::WriteAllText((Join-Path $guides.FullName 'personal.md'), 'keep')
+  try { Assert-SafeInstallDir $app; throw 'Accepted personal files in docs' }
+  catch { if ($_.Exception.Message -notmatch 'unrelated files') { throw } }
   $key = Join-Path $fixture 'test.key'
   $tool = Join-Path $fixture 'verify.exe'
   $zip = Join-Path $fixture 'BluntCode-1.2.3-windows-amd64.zip'

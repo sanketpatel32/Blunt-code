@@ -64,9 +64,6 @@ func (s *Server) uninstallTool(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if s.scans != nil {
-		_ = s.scans.StopAnalyzer(r.Context(), id)
-	}
 	if err := s.tools.Uninstall(r.Context(), id); err != nil {
 		fail(w, 500, "UNINSTALL_FAILED", err.Error())
 		return

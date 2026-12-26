@@ -127,7 +127,7 @@ listed here; anything not on this list is a bug.
 
 | Request | Destination | When | What it reveals |
 | :--- | :--- | :--- | :--- |
-| Tool install / repair / update | `github.com`, `pypi.org` / `files.pythonhosted.org`, `binaries.sonarsource.com` (pinned versions) | You press Install/Repair/Update on the Tools page, or a scan needs a managed tool that is not installed yet | Your IP address and which tool you are installing |
+| Tool install / repair / update | `github.com`, `pypi.org` / `files.pythonhosted.org` (pinned versions) | You press Install/Repair/Update on the Tools page, or a scan needs a managed tool that is not installed yet | Your IP address and which tool you are installing |
 | Trivy vulnerability database | `mirror.gcr.io` / `ghcr.io` | First deep scan only (cold cache); later scans reuse the cached DB | Your IP address |
 | OSV vulnerability databases | `osv-vulnerabilities.storage.googleapis.com` | Deep scans (not in offline mode) refresh the public per-ecosystem archives, e.g. `npm/all.zip` | Your IP address and which ecosystems (npm, PyPI, Go, ...) your project uses — never package names or versions |
 | Update check | `api.github.com/repos/sanketpatel32/Blunt-code/releases/latest` | Only when you click **Check for updates** on the About page, run `bluntcode update check`, or turn on **Settings → Check for updates automatically** (off by default) | Your IP address, the `BluntCode-Updater` user agent, and when you launched the app |
@@ -152,9 +152,8 @@ Bundled analyzers run with their own phone-home features switched off:
   against the local databases, so the dependency inventory is never sent to
   the OSV.dev query API, deps.dev, or package registries (transitive
   resolution of manifests without a lockfile is off).
-- **Semgrep** — bundled local rules, metrics off. **SonarQube** — loopback
-  only, telemetry and update center off. **Ruff, Biome, Gitleaks** and the
-  built-in analyzers make no network requests.
+- **Semgrep** — bundled local rules, metrics off. **Ruff, Biome, Gitleaks** and the
+  built-in file analyzers make no network requests.
 
 ## Offline mode
 

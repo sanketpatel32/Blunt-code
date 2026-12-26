@@ -45,7 +45,7 @@ The rules:
   on the target line is suppressed.
 - Any remaining text after the marker (or rule id) is a free-form reason.
 - It applies to the built-in analyzers (`secrets`, `todo`) only. Findings
-  from Ruff, Biome, Semgrep, and SonarQube are governed by those tools' own
+  from Ruff, Biome, and Semgrep are governed by those tools' own
   mechanisms (below).
 
 Because the comment lives in the source, it travels with the code and shows
@@ -102,8 +102,7 @@ tools' own suppression comments pass straight through:
   [Semgrep's ignoring guide](https://docs.semgrep.dev/ignoring-files-folders-code)
 
 Blunt Code does not interpret these comments; the tool either reports the
-finding or does not, and the scan inherits that outcome. SonarQube issues
-are managed through SonarQube's own resolution workflow.
+finding or does not, and the scan inherits that outcome. For duplicate blocks, use a finding suppression or adjust the file selection.
 
 ## `.bluntcodeignore` versus workspace exclude rules
 

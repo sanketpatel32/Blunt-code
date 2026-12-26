@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -97,16 +96,6 @@ func (m Manager) DiskUsage(id string) int64 {
 		return 0
 	}
 	canonical := CanonicalToolID(id)
-	if canonical == "sonarqube" {
-		var total int64
-		for _, name := range []string{"sonarqube", "sonarqube-server", "sonar-scanner", "java"} {
-			total += dirSize(filepath.Join(m.Root, name))
-		}
-		if dataDir := m.dataDir(); dataDir != "" {
-			total += dirSize(filepath.Join(dataDir, "sonarqube"))
-		}
-		return total
-	}
 	return dirSize(filepath.Join(m.Root, canonical))
 }
 
@@ -164,17 +153,6 @@ func (m Manager) Uninstall(ctx context.Context, id string) error {
 				errs = append(errs, fmt.Errorf("remove %s: %w", name, err))
 			}
 		}
-		if entries, err := os.ReadDir(m.Root); err == nil {
-			for _, entry := range entries {
-				lower := strings.ToLower(entry.Name())
-				if strings.HasPrefix(lower, "sonarqube") || strings.HasPrefix(lower, "sonar-") {
-					p := filepath.Join(m.Root, entry.Name())
-					if err := removePathRobust(p); err != nil && !os.IsNotExist(err) {
-						errs = append(errs, fmt.Errorf("remove %s: %w", entry.Name(), err))
-					}
-				}
-			}
-		}
 		if dataDir := m.dataDir(); dataDir != "" {
 			sonarDataDir := filepath.Join(dataDir, "sonarqube")
 			if err := removePathRobust(sonarDataDir); err != nil && !os.IsNotExist(err) {
@@ -209,7 +187,7 @@ func (m Manager) client() *http.Client {
 	if m.Client != nil {
 		return m.Client
 	}
-	// Managed server and JDK archives are large; keep a bounded timeout while
+	// Some analyzer archives are large; keep a bounded timeout while
 	// allowing slower reliable connections to complete checksum verification.
 	return &http.Client{Timeout: 15 * time.Minute}
 }
@@ -278,7 +256,7 @@ func (m Manager) smokeProbeOnce(ctx context.Context, executable string, s *Smoke
 func realSmokeRunner(ctx context.Context, executable string, args []string) (string, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(probeCtx, executable, args...)
+	cmd := process.CommandContext(probeCtx, executable, args...)
 	cmd.WaitDelay = 5 * time.Second
 	output := process.NewCappedBuffer(1 << 20)
 	cmd.Stdout = output
@@ -504,7 +482,7 @@ func (m Manager) runCommand(ctx context.Context, executable string, args []strin
 	if m.RunCommand != nil {
 		return m.RunCommand(ctx, executable, args, dir, env)
 	}
-	cmd := exec.CommandContext(ctx, executable, args...)
+	cmd := process.CommandContext(ctx, executable, args...)
 	cmd.Dir = dir
 	cmd.Env = env
 	// A cancelled installer child (uv, Python) can leave pipe-holding
@@ -726,7 +704,7 @@ func (m Manager) installArchiveEntries(ctx context.Context, a Artifact, extract 
 	}
 	// The staged tree swaps in atomically; a configured smoke test then
 	// verifies the activated binary, and any failure restores the previous
-	// installation. Bat-launcher artifacts (SonarQube) declare no smoke test —
+	// installation. Some artifacts declare no smoke test —
 	// probing them would start the server.
 	return m.activate(stage, destDir, func() error {
 		return m.smokeProbe(ctx, m.Executable(a), a.Smoke)

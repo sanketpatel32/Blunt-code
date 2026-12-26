@@ -38,16 +38,15 @@ describe('PreScanSummary — what this profile will run before it runs (IMP-14)'
     const host = await render({
       profile: 'standard',
       languages: ['python', 'yaml'],
-      analyzers: [status('ruff', true), status('semgrep', false), status('sonarqube', true), status('gitleaks-secrets', true)],
+      analyzers: [status('ruff', true), status('semgrep', false), status('correctness', true), status('gitleaks-secrets', true)],
       exclusionCount: 2,
     });
     const text = host.textContent ?? '';
-    // python + yaml at standard: ruff, semgrep, sonarqube, gitleaks, secrets,
-    // pentest, todo — license-scan's languages (json/toml/markdown/text) miss.
+    // This plan includes three ready analyzers and one missing tool.
     expect(text).toContain('3 of 4 analyzers ready');
     expect(host.querySelector('.pre-scan-groups')?.textContent).toContain('Needs setupsemgrep');
     expect(text).toContain('2 exclusions');
-    expect(host.querySelector('.pre-scan-groups')?.textContent).toContain('Readyruff, sonarqube, gitleaks-secrets');
+    expect(host.querySelector('.pre-scan-groups')?.textContent).toContain('Readyruff, correctness, gitleaks-secrets');
   });
 
   it('claims all ready when every matched engine is installed', async () => {

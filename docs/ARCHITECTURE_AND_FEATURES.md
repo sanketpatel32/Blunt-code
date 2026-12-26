@@ -7,7 +7,7 @@
 
 ## 1. Executive Summary & Design Philosophy
 
-**Blunt Code** is a high-performance, local-first code analysis and application security platform built specifically for Windows 10 and 11. It packages 12 security, linting, code-quality, and dependency analyzers (11 static analyzers plus the Pentest Suite) into a single native binary and a modern loopback web interface, eliminating the traditional "PATH fights", external language runtimes (no system-wide Python, Java, or Node required), and cloud privacy compromises of conventional scanning solutions.
+Blunt Code combines a Windows desktop, a headless CLI and local scan history. It runs built-in checks in process and installs managed tools when a profile needs them.
 
 ### Core Architectural Principles
 
@@ -26,7 +26,7 @@ Blunt Code follows a hybrid desktop architecture: a native **Go backend daemon/C
 ```mermaid
 flowchart TB
     subgraph Client["User Interface & Automation"]
-        Browser["Embedded Web UI<br>(React 19 + Tailwind + shadcn)"]
+        Browser["Windows desktop<br>(React + WebView2)"]
         CLI["Headless CLI / CI<br>(bluntcode scan, doctor, prune)"]
     end
 
@@ -57,7 +57,7 @@ flowchart TB
         Ruff["Ruff (Python)"]
         Biome["Biome (JS / TS)"]
         Semgrep["Semgrep (SAST)"]
-        Sonar["SonarQube (Polyglot)"]
+        Copies["Duplicate code"]
         Gitleaks["Gitleaks (Git Secrets)"]
         Trivy["Trivy (Containers & Misconfigs)"]
         OSV["OSV-Scanner (CVEs)"]
@@ -83,18 +83,18 @@ flowchart TB
 1. **Desktop / Server Mode (`bluntcode [path] [--port 8787] [--no-browser]`)**:
    - Acquires the Windows user-session named mutex (`Local\BluntCodeInstance-<hash>`).
    - Starts the loopback HTTP server on port 8787 (or a user-specified port).
-   - Automatically opens the default browser (unless `--no-browser` is specified).
-   - If another instance is already running on that port, hands off the requested path to the existing instance and exits cleanly.
+   - Opens a WebView2 desktop window on Windows. Use `--no-browser` to print the private sign-in URL instead.
+   - If another instance is already running on that port, brings its window forward.
 2. **Headless CLI / CI Mode (`bluntcode scan <path> [flags]`)**:
-   - Bypasses the HTTP server and UI completely.
+   - Runs headlessly or forwards supported scans to an existing instance.
    - Runs discovery, dispatches analyzers, streams progress to `stderr`, and outputs formatted results (Markdown, SARIF, JSON, CSV, GitHub Annotations) to `stdout`.
    - Returns strict exit codes:
      - `0`: Success / no blocking issues.
      - `1`: Quality or security gate failed (e.g. `--fail-on high+` or `--max-findings 0`).
      - `2`: Command-line or configuration usage error.
 3. **Diagnostic & Recovery Mode (`bluntcode doctor [--fix] [--json]`)**:
-   - Inspects machine state: tool installations, SQLite integrity, data directories, Semgrep rule validity, and orphan processes.
-   - `--fix` automatically heals corrupted rules, cleans up stale locks, and repairs missing directory layouts without manual user intervention.
+   - Inspects machine state: tool installations, SQLite integrity, data directories, and Semgrep rule validity.
+   - `--fix` restores bundled rules, removes interrupted install files and creates missing data folders.
 
 ---
 
@@ -137,7 +137,7 @@ type Analyzer interface {
 The scan coordinator executes scans in defined lifecycle phases:
 
 1. **Snapshot Phase**: Captures workspace state, git commit SHA, active rules, and file paths into an immutable `ScanSnapshot`.
-2. **Routing Phase**: Determines applicable analyzers based on detected languages, active profile (`quick`, `standard`, `deep`, `pentest`), and tool availability.
+2. **Routing Phase**: Determines applicable analyzers based on detected languages, active profile (`local`, `quick`, `standard`, `deep`, `pentest`), and tool availability.
 3. **Execution Phase**: Analyzers run sequentially by default; `--jobs N` switches to a bounded worker pool with at most N analyzer runs in flight.
 4. **Fingerprinting & Normalization**: Maps disparate tool outputs into the unified `core.Finding` schema. Generates content-addressed SHA-256 fingerprints:
    $$\text{Fingerprint} = \text{SHA256}(\text{RuleID} + \text{NormalizedPath} + \text{ContextLineContent})$$
@@ -161,22 +161,9 @@ Persistence uses SQLite with WAL (Write-Ahead Logging) mode enabled for high-con
 
 ---
 
-## 4. The 12 Analyzers & Detection Stack
+## 4. Analyzer coverage
 
-| Analyzer | Type | Scope | Target Languages / Technologies | Focus |
-|---|---|---|---|---|
-| **Ruff** | Linter & Code Smell | Fast AST | Python 3.8+ | Unused imports, syntax errors, security anti-patterns, style violations |
-| **Biome** | Linter & Formatter | Fast AST | JavaScript, TypeScript, JSX, TSX | React hooks rules, dead code, suspicious syntax, type safety |
-| **Semgrep** | SAST | AST Pattern | Polyglot (JS/TS, Python, Go, Java, C#) | High-signal 25-rule security pack: SQL injection, SSRF, XSS, insecure deserialization |
-| **SonarQube** | SAST & Quality | Engine | Polyglot (25+ languages) | Cognitive complexity, code smells, resource leaks, maintainability |
-| **Gitleaks** | Secret Detection | Git History / Tree | All files | Committed API keys, OAuth tokens, private keys, AWS/Stripe credentials |
-| **Built-in Secrets** | Secret Detection | Working Tree | All files | High-entropy strings + regex for AWS, GitHub, OpenAI, Anthropic, JWT, Slack, Stripe |
-| **OSV-Scanner** | SCA / CVEs | Manifests | npm, PyPI, Go, Maven, Cargo, NuGet | Known vulnerabilities from the Open Source Vulnerability (OSV) database |
-| **Trivy** | Container & Misconfig | Polyglot & Infra | Dockerfile, Kubernetes, Terraform, packages | Container CVEs, insecure root execution, missing security contexts |
-| **Checkov** | IaC Security | Manifests | Terraform, CloudFormation, K8s, ARM | Infrastructure security policies, public S3 buckets, unencrypted disks |
-| **TODO / FIXME** | Tech Debt | Polyglot (40+ file types) | Code comments | Tracking `TODO`, `FIXME`, `HACK`, `BUG`, `XXX` across source files |
-| **License Detector** | Compliance | Repository | `LICENSE*`, headers, manifests | Copyleft detection (GPL/AGPL), license conflict audit, undeclared licenses |
-| **Pentest Suite** | DAST Prober | Dynamic HTTP | Local & staging endpoints | Missing security headers (CSP, HSTS, CORS), TLS posture, cookie safety |
+See [analyzer behavior and platform availability](analyzers.md) and the [profile table](configuration.md#scan-profiles). The running app exposes the same inventory through `GET /api/v1/analyzers`.
 
 ---
 

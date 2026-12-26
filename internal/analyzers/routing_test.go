@@ -14,27 +14,26 @@ import (
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/analyzers/biome"
+	"bluntcode/internal/analyzers/duplication"
 	"bluntcode/internal/analyzers/ruff"
 	"bluntcode/internal/analyzers/secrets"
 	"bluntcode/internal/analyzers/semgrep"
-	"bluntcode/internal/analyzers/sonarqube"
 	"bluntcode/internal/analyzers/todo"
 	"bluntcode/internal/testutil/testpath"
 )
 
 // routingAdapters collects every registered adapter with a dependency-free
 // constructor. Only SupportedLanguages is exercised, so placeholder
-// executables (and nil collaborators for the managed SonarQube lifecycle)
-// are never touched.
+// executables are never touched.
 func routingAdapters(t *testing.T) map[string]analyzers.Analyzer {
 	t.Helper()
 	return map[string]analyzers.Analyzer{
-		"secrets":   secrets.New(),
-		"todo":      todo.New(),
-		"ruff":      ruff.New("ruff.exe", "test"),
-		"biome":     biome.New("biome.exe", "test"),
-		"semgrep":   semgrep.New("semgrep.exe", "test", "rules.yml"),
-		"sonarqube": sonarqube.New(nil, nil, nil, nil),
+		"secrets":     secrets.New(),
+		"todo":        todo.New(),
+		"ruff":        ruff.New("ruff.exe", "test"),
+		"biome":       biome.New("biome.exe", "test"),
+		"semgrep":     semgrep.New("semgrep.exe", "test", "rules.yml"),
+		"duplication": duplication.Adapter{},
 	}
 }
 
@@ -59,7 +58,7 @@ func TestRoutingGoFileReachesBuiltInsOnly(t *testing.T) {
 				t.Fatalf("todo must not receive the .env credential blob, got %v", got)
 			}
 		default:
-			// ruff, biome, semgrep, and sonarqube declare only the language
+			// ruff, biome, semgrep, and duplication declare only the language
 			// families their external tools actually lint.
 			if receivesGo || receivesEnv {
 				t.Fatalf("%s must not receive %s or %s, got %v", name, goFile, envFile, got)
@@ -70,7 +69,7 @@ func TestRoutingGoFileReachesBuiltInsOnly(t *testing.T) {
 
 func TestRoutingPythonFileStillReachesAllItsAnalyzers(t *testing.T) {
 	// The original routing matrix, unchanged by the broadening: a Python
-	// file reaches ruff, semgrep, sonarqube, and both built-ins — but never
+	// file reaches ruff, semgrep, duplication, and both built-ins — but never
 	// biome, which lints only the JS/TS family (and a TypeScript file
 	// reaches biome but never ruff, the Python linter).
 	cases := []struct {
@@ -80,13 +79,13 @@ func TestRoutingPythonFileStillReachesAllItsAnalyzers(t *testing.T) {
 		{
 			file: testpath.Native(`C:\ws\app.py`),
 			reaches: map[string]bool{
-				"secrets": true, "todo": true, "ruff": true, "semgrep": true, "sonarqube": true,
+				"secrets": true, "todo": true, "ruff": true, "semgrep": true, "duplication": true,
 			},
 		},
 		{
 			file: testpath.Native(`C:\ws\app.ts`),
 			reaches: map[string]bool{
-				"secrets": true, "todo": true, "biome": true, "semgrep": true, "sonarqube": true,
+				"secrets": true, "todo": true, "biome": true, "semgrep": true, "duplication": true,
 			},
 		},
 	}
@@ -126,7 +125,7 @@ func TestRoutingCredentialAndConfigTypes(t *testing.T) {
 				t.Fatalf("todo must receive exactly %v, got %v", want, got)
 			}
 		default:
-			// ruff, biome, semgrep, and sonarqube keep ignoring the whole set.
+			// ruff, biome, semgrep, and duplication keep ignoring the whole set.
 			if len(got) != 0 {
 				t.Fatalf("%s must not receive any of %v, got %v", name, files, got)
 			}

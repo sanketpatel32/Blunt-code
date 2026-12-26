@@ -69,3 +69,24 @@ func TestDefaultManifestLinuxToolCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestRetiredServerNotAvailable(t *testing.T) {
+	manifest, err := DefaultManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"sonarqube", "sonarqube-server", "sonar-scanner", "java"} {
+		if manifest.Knows(id) {
+			t.Fatalf("unexpected managed artifact %q", id)
+		}
+	}
+	service := NewService(t.TempDir(), manifest, true)
+	for _, s := range service.All() {
+		if s.ID == "sonarqube" {
+			t.Fatal("retired server listed")
+		}
+	}
+	if err := service.Ensure(t.Context(), "sonarqube"); err == nil {
+		t.Fatal("retired server install accepted")
+	}
+}

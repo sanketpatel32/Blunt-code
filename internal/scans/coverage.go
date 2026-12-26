@@ -131,7 +131,7 @@ func candidateEvaluatedPathsWithInventory(adapter analyzers.Analyzer, scan core.
 func walksWorkspaceTree(analyzerID string) bool {
 	// These adapters pass the workspace root itself to a filesystem scanner.
 	// ReuseScopeWorkspace is intentionally not used as a proxy here: it is an
-	// incremental-invalidation property, and workspace-scoped SonarQube still
+	// incremental-invalidation property, and workspace-scoped duplicate detection still
 	// evaluates only its language-routed inputs rather than every file.
 	switch analyzerID {
 	case "gitleaks-secrets", "container-trivy", "iac-checkov":

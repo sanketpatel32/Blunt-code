@@ -55,7 +55,7 @@ Status legend:
 |---|---|---|
 | Hanging / descendant-spawning / output-flooding / cancel-ignoring children terminate within bounds with honest outcomes | Automated | `internal/process/runner_test.go` `TestRunReturnsPromptlyWhenGrandchildHoldsOutputPipes` (15 s bound), `TestRunEndsDescendantsAfterReturn` (Windows job object kill, verified via tasklist), `TestRunBoundsCapturedOutput` (64 KiB cap + Truncated flag), `TestRunDoesNotInvokeShell`; orchestrator cap: `internal/analyzers/analyzers_test.go` `TestRunDirectCapsOutput` (8 MiB); cancellation/panic: `internal/scans/jobs_test.go` `TestCancelWithJobsBoundStopsQueuedAnalyzers`, `TestAnalyzerPanicUnderJobsBoundFailsScanInsteadOfCrashing`; `internal/scans/service_test.go` `TestCancelDuringFinalAnalyzerNormalizeMarksCancelled`, `TestAnalyzerPanicFailsScanInsteadOfCrashing`; concurrency cap: `internal/scans/supervision_test.go` `TestConcurrentScanCapRejectsBeyondCapacity`; analyzer timeouts: `internal/scans` `TestAnalyzerTimeouts`. |
 | Hash sources before/after; no unintended edits | Automated | `internal/scans/supervision_test.go` `TestScanLeavesWorkspaceUnchanged` (full-tree SHA-256 map compared before/after incl. `.bluntcodeignore`, lockfile, vendor files). |
-| Containment claims tested with a deliberately misbehaving child | Automated | Misbehaving helpers are the test binary itself in `internal/process/runner_test.go`; stray-process lifecycle: `internal/analyzers/sonarqube/stray_windows_test.go` `TestSweepStrayServerProcessesEndsOrphan`, `TestKillOnCloseJobEndsTreeWhenHandleCloses`, `TestTrackProcessInKillOnCloseJobAssignsProcess`; `internal/analyzers/sonarqube/sonarqube_test.go` `TestManagedServerShutdownTerminatesOwnedProcessTreeAfterGracePeriod`, `TestTerminateProcessTreeStopsManagedChildOnWindows`. |
+| Containment claims tested with a deliberately misbehaving child | Automated | Misbehaving helpers are the test binary itself in `internal/process/runner_test.go`. |
 
 ## IMP-15 scenario matrix — fake-analyzer runner
 
@@ -78,7 +78,6 @@ Versioned golden fixtures pin every real-analyzer parser to recorded output:
 - `tests/fixtures/biome/diagnostics.json`
 - `tests/fixtures/ruff/diagnostics.json`
 - `tests/fixtures/semgrep/results.json` (+ `unsafe_eval.py` source)
-- `tests/fixtures/sonarqube/issues.json`
 - `internal/analyzers/trivy/testdata/real-report.json`
 - `internal/analyzers/checkov/testdata/real-report.json`
 - `internal/analyzers/osv/testdata/real-report.json`

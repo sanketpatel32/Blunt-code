@@ -42,6 +42,9 @@ func TestPlanAddsExtendedSelectOnlyForDeepProfile(t *testing.T) {
 
 	req := base
 	req.Profile = analyzers.ProfileDeep
+	if !strings.Contains(deepSelect, "C901") {
+		t.Fatal("deep profile missing complexity rule")
+	}
 	plan, err := adapter.Plan(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)

@@ -1,0 +1,13 @@
+{
+  "RT_GROUP_ICON": { "#1": { "0000": "bluntcode.ico" } },
+  "RT_MANIFEST": { "#1": { "0409": "bluntcode.manifest" } },
+  "RT_VERSION": {
+    "#1": {
+      "0409": {
+        "info": {
+          "0409": { "FileDescription": "Blunt Code", "ProductName": "Blunt Code" }
+        }
+      }
+    }
+  }
+}

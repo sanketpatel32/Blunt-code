@@ -14,7 +14,7 @@ change to what a raw value maps to is a re-rating and bumps the version.
 
 | Analyzer | Raw values → normalized | Unrecognized raw value |
 |---|---|---|
-| sonarqube | BLOCKER→critical, CRITICAL→high, MAJOR→medium, MINOR→low | falls back to `info`, marked unmapped |
+| duplication | `duplicate-block` → medium | Built-in rule with fixed severity |
 | semgrep | ERROR/CRITICAL→high, WARNING→medium, INFO→info | falls back to `low`, marked unmapped |
 | biome | FATAL→high, ERROR→medium, WARNING→low | falls back to `info`, marked unmapped |
 | trivy | CRITICAL→critical, HIGH→high, MEDIUM→medium, LOW→low | falls back to `info`, marked unmapped (includes `UNKNOWN`) |

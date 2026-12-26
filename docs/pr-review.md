@@ -146,7 +146,7 @@ checked" and offers **Rescan with deep**. `pentest` is refused for PR scans.
 | Coverage | Rule |
 | :--- | :--- |
 | Inputs | Changed files on both sides. On `deep`, also the unchanged dependency inputs next to changed manifests |
-| Analyzers | The profile's analyzers minus `license-scan`, `sonarqube` and `dast-probe`, and minus `container-trivy` because PR scans run untrusted (Trivy can't disable remote Terraform module downloads, so IaC is not checked rather than partially checked). The static `pentest` analyzer stays on |
+| Analyzers | The profile's analyzers minus `license-scan`, `duplication` and `dast-probe`, and minus `container-trivy` because PR scans run untrusted (Trivy can't disable remote Terraform module downloads, so IaC is not checked rather than partially checked). The static `pentest` analyzer stays on |
 | Dependency CVEs | `deep` only (OSV downloads advisory databases); otherwise "not checked" |
 | Repo-controlled behavior | Head-side control files (analyzer configs, ignore files) are left out. Inline suppressions are disabled where the tool allows it, or reported as `inline-suppression-added` where it doesn't. Ignore rules and config come from the base commit |
 
@@ -314,18 +314,7 @@ Windows-only. Data lives under `$XDG_DATA_HOME/bluntcode`, else
 
 - The encrypted vault is Windows-only, so `auth login` can't store a token.
   Use the environment variables, `gh`, or Git Credential Manager.
-- Blunt Code can't install Trivy, Checkov or SonarQube on Linux yet (see
-  [analyzers.md](analyzers.md#managed-tool-platform-matrix)). For PR scans this
-  only affects Checkov: Trivy is excluded from untrusted PR scans and
-  SonarQube from every diff scan on all platforms (see
-  [What a PR scan covers](#what-a-pr-scan-covers)), so their absence changes
-  nothing. When Checkov applies to the changed files and is missing, the
-  verdict is Incomplete rather than a silent pass; the same applies to any
-  other eligible analyzer that can't run.
-- Release downloads don't include a Linux package yet: the published releases
-  ship only the Windows zip, so the `linux-amd64.tar.gz` URLs in
-  [ci.md](ci.md#linux-package-ci-templates) return 404 until a release
-  includes it. Build it from source with `scripts/package-linux.sh`.
+- On Linux, [Trivy and Checkov](analyzers.md#managed-tool-platform-matrix) are unavailable. PR scans exclude Trivy on all platforms. If Checkov applies but cannot run, the verdict is Incomplete. [Linux CI examples](ci.md#linux-package-ci-templates) use the signed Linux archive.
 - On Linux and macOS, the empty git config file and empty hooks folder that
   isolate the PR store are created in the system temp folder (`$TMPDIR`,
   usually `/tmp`). See [privacy.md](privacy.md#pull-request-review) for the

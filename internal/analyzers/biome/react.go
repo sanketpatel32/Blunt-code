@@ -203,37 +203,17 @@ func hasWorkspaceBiomeConfig(root string) bool {
 	return false
 }
 
-// injectedConfig is the exact biome.json Blunt Code writes for React
-// workspaces. It states the linter defaults explicitly and adds only the
-// react domain, so the pinned binary's default recommended rules keep running
-// and non-React findings cannot shift.
-type injectedConfig struct {
-	Linter injectedLinter `json:"linter"`
-}
-type injectedLinter struct {
-	Enabled bool              `json:"enabled"`
-	Domains map[string]string `json:"domains"`
-}
-
-// reactDomainConfig renders the injected biome.json. The bytes are constant by
-// design: every workspace gets the same config, which keeps the temp file name
-// below stable and repeated scans sharing one file.
-func reactDomainConfig() []byte {
-	config := injectedConfig{Linter: injectedLinter{Enabled: true, Domains: map[string]string{"react": reactDomainLevel}}}
-	data, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
-		// Unreachable for these fixed values, but a marshal bug must not
-		// silently disable the domain: fall back to the equivalent literal.
-		return []byte(`{"linter":{"enabled":true,"domains":{"react":"` + reactDomainLevel + `"}}}`)
+// Keep the recommended rules and React domain when adding the deep check.
+func lintConfig(react, deep bool) []byte {
+	linter := map[string]any{"enabled": true}
+	if react {
+		linter["domains"] = map[string]string{"react": reactDomainLevel}
 	}
-	return append(data, '\n')
-}
-
-// defaultConfig is the Blunt Code-owned biome.json for non-React workspaces
-// that do not trust their in-repo analyzer config: biome's default
-// recommended rules with nothing the scanned repository can switch off.
-func defaultConfig() []byte {
-	return []byte("{\n  \"linter\": {\n    \"enabled\": true\n  }\n}\n")
+	if deep {
+		linter["rules"] = map[string]any{"complexity": map[string]string{"noExcessiveCognitiveComplexity": "warn"}}
+	}
+	data, _ := json.MarshalIndent(map[string]any{"linter": linter}, "", "  ")
+	return data
 }
 
 // writeInjectedConfig stores the rendered config under a content-hashed name

@@ -228,8 +228,8 @@ export function CLIPage() {
             <strong>Pick a depth with <code>--profile</code>:</strong>{' '}
             <code>local</code> checks secrets and risky code without downloads.{' '}
             <code>quick</code> runs lightweight linters.{' '}
-            <code>standard</code> adds secrets, security patterns and SonarQube (default).{' '}
-            <code>deep</code> adds dependencies, containers and infrastructure, 10+ min.{' '}
+            <code>standard</code> adds secrets, license checks and security patterns (default).{' '}
+            <code>deep</code> adds duplicate code, complexity, dependency and infrastructure checks.{' '}
             <code>pentest</code> is deep plus a live DAST probe of <code>--target &lt;url&gt;</code>.
           </p></details>
           <details className="cli-hero">
@@ -577,8 +577,8 @@ export function CLIPage() {
                   <strong>Profile:</strong> <code>{builderProfile}</code> (
                   {builderProfile === 'local' && 'Built-in secret and static checks'}
                   {builderProfile === 'quick' && 'Lightweight linters'}
-                  {builderProfile === 'standard' && 'Linters, secrets, security & SonarQube'}
-                  {builderProfile === 'deep' && 'Exhaustive static rules & dependencies'}
+                  {builderProfile === 'standard' && 'Linters, secrets, security and licenses'}
+                  {builderProfile === 'deep' && 'Duplicates, complexity and dependencies'}
                   {builderProfile === 'pentest' && 'Deep analyzers plus DAST probe of --target'}
                   )
                 </span>

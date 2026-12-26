@@ -173,7 +173,7 @@ func scanDependencyInputs(scan core.Scan) []string {
 // scanRouting carries the two file views an incremental scan produces: the
 // changed-file subset that file-scope analyzers re-analyze, and the full
 // selection. A full scan has both views identical. Workspace-scope analyzers
-// (directory walkers, managed-server project scans) always rescan the whole
+// (directory walkers, duplicate checks) always rescan the whole
 // tree, so once anything changed they get the full selection — handing them
 // the subset would only misreport their inputs, and their fresh output is
 // authoritative for the entire workspace either way.
@@ -234,20 +234,6 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 			return analyzerSkipped
 		}
 	}
-	// Profile tiers:
-	//   quick    - ruff and biome only: a fast language-specific pass that
-	//              skips semgrep and sonarqube entirely.
-	//   standard - every code analyzer with its default rules, including
-	//              ruff's built-in default rule set (E4, E7, E9, F);
-	//              deep-only analyzers (osv-dependencies, later trivy and
-	//              checkov) are recorded as skipped.
-	//   pentest  - everything deep runs, plus dast-probe against the scan's
-	//              target URL when one is given (skipped otherwise).
-	//   deep     - every analyzer, with ruff's rule selection widened via
-	//              --select for a broader correctness and maintainability
-	//              sweep. Biome, semgrep, and sonarqube already run their
-	//              full configuration in every non-quick tier, so ruff is
-	//              the only analyzer that changes behavior here.
 	if !analyzers.ProfileAllows(scan.Profile, adapter.ID()) {
 		reason := "Quick profile runs language-specific analyzers only."
 		if scan.Profile != analyzers.ProfileQuick {
@@ -271,9 +257,6 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 	}
 	status := adapter.Check(ctx, analyzers.ToolEnvironment{ToolsDir: s.toolsDir})
 	if !status.Ready && s.tools != nil && analyzers.InstallableTool(adapter.ID()) {
-		// First-run installs can pull close to a gigabyte (SonarQube's bundle
-		// alone is ~0.9 GB); an unqualified "Preparing" stage reads as a hang
-		// for minutes. Naming the download size sets the right expectation.
 		stage := "Preparing " + adapter.DisplayName()
 		var downloadBytes int64
 		if pending := s.tools.PendingDownloadBytes(adapter.ID()); pending > 0 {
@@ -307,7 +290,7 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 		s.emit(scan.ID, "analyzer.failed", map[string]any{"analyzer_id": adapter.ID(), "error": errorText})
 		return analyzerFailed
 	}
-	timeout := analyzerTimeout(adapter.ID())
+	timeout := fastAnalyzerTimeout
 	analyzerCtx, analyzerCancel := context.WithTimeout(ctx, timeout)
 	result, err := adapter.Run(analyzerCtx, plan, eventEmitter{service: s, scanID: scan.ID})
 	timedOut := errors.Is(analyzerCtx.Err(), context.DeadlineExceeded)
@@ -326,11 +309,7 @@ func (s *Service) executeAnalyzer(ctx context.Context, scan core.Scan, work core
 	if err == nil {
 		var findings []analyzers.Finding
 		var metrics []analyzers.Metric
-		// Normalize gets its own analyzer-class deadline: it is where slow
-		// post-run work lives (SonarQube polls its compute engine for up to
-		// twenty minutes), and running it on the raw scan context left that
-		// wait outside every timeout.
-		normalizeCtx, normalizeCancel := context.WithTimeout(ctx, analyzerTimeout(adapter.ID()))
+		normalizeCtx, normalizeCancel := context.WithTimeout(ctx, fastAnalyzerTimeout)
 		findings, metrics, err = adapter.Normalize(normalizeCtx, result)
 		normalizeCancel()
 		// Directory-walking analyzers traverse the workspace root no matter

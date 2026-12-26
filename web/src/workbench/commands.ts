@@ -185,7 +185,7 @@ export const COMMANDS: CLICommand[] = [
       { flag: '--json', type: 'bool', desc: 'Alias for --format json' },
     ],
     examples: [
-      { title: 'Generate SonarQube-style Markdown report', cmd: 'bluntcode report . --format md' },
+      { title: 'Generate Markdown report', cmd: 'bluntcode report . --format md' },
       {
         title: 'Generate standalone HTML audit report',
         cmd: 'bluntcode report . --format html --output audit.html',
@@ -332,7 +332,7 @@ export const COMMANDS: CLICommand[] = [
     name: 'bluntcode tools',
     synopsis: 'bluntcode tools <list|install|uninstall|repair|update> [args]',
     description:
-      'Inspect status, install, repair, and update hermetic analyzer binaries (Ruff, Biome, Semgrep, SonarQube, etc.).',
+      'Inspect status, install, repair, and update hermetic analyzer binaries (Ruff, Biome, Semgrep and others).',
     subcommands: [
       {
         name: 'list',

@@ -30,7 +30,7 @@ func TestRunChecksLocalFoundationsAndReportsMissingToolsAsWarnings(t *testing.T)
 	}
 	var output strings.Builder
 	result.WriteHuman(&output)
-	if !strings.Contains(output.String(), "Blunt Code: OK") || !strings.Contains(output.String(), "SonarQube startup: SKIP") {
+	if !strings.Contains(output.String(), "Blunt Code: OK") || strings.Contains(output.String(), "Sonar") {
 		t.Fatalf("human output = %q", output.String())
 	}
 }

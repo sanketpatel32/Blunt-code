@@ -325,9 +325,7 @@ the format truncates overflowing types severity-first and closes with one
 ## `--jobs`: bounded analyzer parallelism
 
 `--jobs N` (positive integer; anything else is a usage error, exit 2) runs at
-most N analyzer pipelines concurrently. The default stays fully sequential;
-`--jobs 2` overlaps tool runtimes, which helps most when SonarQube's long
-compute-engine waits serialize behind the other analyzers.
+most N analyzer pipelines concurrently. The default is three. Use `--jobs 1` for a lower peak memory footprint.
 
 ## `--incremental`: rescan only what changed
 

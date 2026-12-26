@@ -24,7 +24,7 @@ $env:LOCALAPPDATA = $isolatedData
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = (Resolve-Path $ExePath).Path
-$psi.Arguments = '--no-browser'
+$psi.Arguments = '--no-browser --port 0'
 $psi.UseShellExecute = $false
 $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
@@ -79,7 +79,7 @@ try {
     }
 
     if ($failures -gt 0) {
-        Write-Host "SMOKE FAILED with $failure(s)." -ForegroundColor Red
+        Write-Host "SMOKE FAILED with $failures failure(s)." -ForegroundColor Red
         exit 1
     }
     Write-Host 'SMOKE PASSED: health, meta, SPA fallback, findings search, token required.' -ForegroundColor Green

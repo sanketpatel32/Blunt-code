@@ -24,6 +24,8 @@ func portOfServer(t *testing.T, server *httptest.Server) int {
 }
 
 func TestHandoffToPortFindsLiveServer(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/meta" {
 			http.NotFound(w, r)
@@ -33,17 +35,19 @@ func TestHandoffToPortFindsLiveServer(t *testing.T) {
 		fmt.Fprintln(w, `{"version":"test","api_version":"v1"}`)
 	}))
 	defer server.Close()
-	if !handoffToPort(portOfServer(t, server), true) {
+	if !handoffToPort(portOfServer(t, server), true, false) {
 		t.Fatal("handoff must succeed against a live server")
 	}
 }
 
 func TestHandoffToPortRejectsForeignAndDeadPorts(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "nope", http.StatusTeapot)
 	}))
 	defer foreign.Close()
-	if handoffToPort(portOfServer(t, foreign), true) {
+	if handoffToPort(portOfServer(t, foreign), true, false) {
 		t.Fatal("handoff must not claim a non-Blunt-Code server")
 	}
 	// A foreign server that happens to answer 200 on /api/v1/meta must still
@@ -54,7 +58,7 @@ func TestHandoffToPortRejectsForeignAndDeadPorts(t *testing.T) {
 		fmt.Fprintln(w, `{"status":"ok"}`)
 	}))
 	defer impostor.Close()
-	if handoffToPort(portOfServer(t, impostor), true) {
+	if handoffToPort(portOfServer(t, impostor), true, false) {
 		t.Fatal("handoff must not claim a server whose meta payload is not Blunt Code's")
 	}
 	held, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -63,10 +67,10 @@ func TestHandoffToPortRejectsForeignAndDeadPorts(t *testing.T) {
 	}
 	dead := held.Addr().(*net.TCPAddr).Port
 	_ = held.Close()
-	if handoffToPort(dead, true) {
+	if handoffToPort(dead, true, false) {
 		t.Fatal("handoff must not claim a dead port")
 	}
-	if handoffToPort(0, true) || handoffToPort(-1, true) {
+	if handoffToPort(0, true, false) || handoffToPort(-1, true, false) {
 		t.Fatal("handoff must reject non-positive ports")
 	}
 }

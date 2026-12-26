@@ -37,8 +37,6 @@ What each section means:
   reports, logs, temp), each with an `exists` or `missing` marker. `missing`
   on a fresh machine is normal; `missing` on an installation you expected to
   be populated points at a redirected `LOCALAPPDATA`.
-- **Environment overrides** — `BLUNTCODE_SONAR_STARTUP_TIMEOUT` in effect,
-  including an invalid-value note (below).
 - **App settings** — the persisted settings when the database is readable
   (offline mode, open-browser-on-start, automatic update check); the effective defaults when no
   database exists yet; or an explicit "app is running" note when the
@@ -51,29 +49,6 @@ What each section means:
 
 Any positional argument is a usage error (exit 2); the command takes only
 `--json`.
-
-## `BLUNTCODE_SONAR_STARTUP_TIMEOUT`
-
-The managed SonarQube server gets a 10-minute startup budget by default
-(cold boots on consumer hardware legitimately exceed three minutes). Set
-`BLUNTCODE_SONAR_STARTUP_TIMEOUT` to a Go duration to override it:
-
-```powershell
-# PowerShell
-$env:BLUNTCODE_SONAR_STARTUP_TIMEOUT = "45s"
-
-# bash
-export BLUNTCODE_SONAR_STARTUP_TIMEOUT=5m
-```
-
-Valid values are Go duration strings such as `90s`, `45s`, or `5m`.
-Unparseable, zero, or negative values log a warning and fall back to the
-default — the scan is never failed by a bad value. `bluntcode config` shows
-the parsed value, or marks it `invalid (will warn and use default)`. The
-health poll starts immediately (an already-running server returns on the
-first check), polls every second, and logs progress on status transitions
-and roughly every 20 seconds with elapsed time, remaining budget, and the
-last observed status.
 
 ## Offline mode
 
@@ -103,17 +78,17 @@ on. Outside offline mode, the full list of outbound requests is in
 
 ## Scan profiles
 
-Every scan runs in one of three profiles, selected with `--profile` in the
-CLI or the profile picker in the UI:| Profile | Analyzers | Notes |
-| :--- | :--- | :--- |
-| **quick** | Ruff + Biome only | Fast feedback between edits; skips semgrep, SonarQube, and the built-ins entirely |
-<!-- bluntcode:ignore -->
-| **standard** | Ruff, Biome, Semgrep, SonarQube, secrets, TODO | The everyday default; Ruff runs its default rule set (E4, E7, E9, F) |
-| **deep** | Same set as standard | Ruff's rule selection widens to `E,W,F,B,SIM,C4,RET,ARG,PLR`; the other analyzers run the same configuration as standard |
+Choose a profile with `--profile` or **Scan project**. The desktop calls the `pentest` profile **Security**.
 
-The built-in analyzers (secrets, TODO) have no managed tool to download —
-they ship in the binary and participate in every standard or deep scan. The
-quick tier stays a fast language-specific pass on purpose.
+| Profile | Scope |
+|---|---|
+| `local` | Built-in source, secret and static security checks without downloads |
+| `quick` | Ruff and Biome for the matching languages |
+| `standard` | Local and Quick plus Gitleaks, Semgrep, TODO and license checks |
+| `deep` | Standard plus duplicate blocks, complexity, OSV, Trivy and Checkov when applicable |
+| `pentest` | Deep plus an optional live probe when a target is specified |
+
+The retired SonarQube timeout has no effect. The `environment` field in `config --json` stays present as an empty object for script compatibility.
 
 Related pages: [ci.md](ci.md) for headless scans and gates,
 [ignoring-findings.md](ignoring-findings.md) for ignore mechanisms and

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"bluntcode/internal/analyzers"
-	"bluntcode/internal/analyzers/sonarqube"
 	"bluntcode/internal/config"
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
@@ -126,7 +125,7 @@ func TestLinuxManifestToolResolutionAndMissingEntries(t *testing.T) {
 		}
 	}
 
-	for _, id := range []string{"container-trivy", "iac-checkov", "sonarqube"} {
+	for _, id := range []string{"container-trivy", "iac-checkov"} {
 		if _, ok := manifest.Find(id, platform); ok {
 			t.Errorf("%s unexpectedly has a linux-amd64 manifest artifact", id)
 		}
@@ -141,35 +140,12 @@ func TestLinuxManifestToolResolutionAndMissingEntries(t *testing.T) {
 	}
 }
 
-func TestManagedSonarArtifactsPresentRequiresEveryCompositeEntry(t *testing.T) {
-	platform := "test-os-arch"
-	ids := []string{"sonarqube-server", "sonar-scanner", "java"}
-	artifacts := make([]tools.Artifact, 0, len(ids))
-	for _, id := range ids {
-		artifacts = append(artifacts, bootstrapManifestArtifact(id, "1.0.0", platform, id+".exe", ""))
-	}
-	if !managedSonarArtifactsPresent(tools.Manifest{Artifacts: artifacts}, platform) {
-		t.Fatal("complete managed SonarQube artifact set reported missing")
-	}
-	for _, missing := range ids {
-		partial := make([]tools.Artifact, 0, len(artifacts)-1)
-		for _, artifact := range artifacts {
-			if artifact.ToolID != missing {
-				partial = append(partial, artifact)
-			}
-		}
-		if managedSonarArtifactsPresent(tools.Manifest{Artifacts: partial}, platform) {
-			t.Errorf("managed SonarQube artifact set reported complete without %s", missing)
-		}
-	}
-}
-
 func TestMissingManifestEntriesRegisterNotReadyAdapters(t *testing.T) {
 	platform := "missing-os-arch"
 	registry := analyzers.NewRegistry()
 	registerManagedToolAnalyzers(registry, tools.Manager{Root: t.TempDir()}, tools.Manifest{}, platform, t.TempDir(), false)
 
-	for _, id := range []string{"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy", "iac-checkov", "semgrep", "sonarqube"} {
+	for _, id := range []string{"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy", "iac-checkov", "semgrep"} {
 		adapter, ok := registry.Get(id)
 		if !ok {
 			t.Errorf("%s is not registered", id)
@@ -186,19 +162,8 @@ func TestMissingManifestEntriesRegisterNotReadyAdapters(t *testing.T) {
 	if executable, version := analyzerExecutableVersion(t, ruffAdapter); executable != "" || version != "" {
 		t.Fatalf("missing ruff entry = executable %q version %q, want both empty", executable, version)
 	}
-	sonarAnalyzer, ok := registry.Get("sonarqube")
-	if !ok {
-		t.Fatal("sonarqube is not registered")
-	}
-	sonarAdapter, ok := sonarAnalyzer.(*sonarqube.Adapter)
-	if !ok {
-		t.Fatalf("sonarqube adapter = %T, want *sonarqube.Adapter", sonarAnalyzer)
-	}
-	if executable := sonarAdapter.Installer.ServerExecutable(); executable != "" {
-		t.Fatalf("missing SonarQube server executable = %q, want empty", executable)
-	}
-	if executable := sonarAdapter.Installer.ScannerExecutable(); executable != "" {
-		t.Fatalf("missing SonarQube scanner executable = %q, want empty", executable)
+	if _, ok := registry.Get("sonarqube"); ok {
+		t.Fatal("retired server registered")
 	}
 }
 

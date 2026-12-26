@@ -7,7 +7,7 @@ import "testing"
 // analyzer is added or removed.
 var shippedAnalyzerIDs = []string{
 	"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy",
-	"iac-checkov", "semgrep", "sonarqube", "pentest", "secrets", "correctness", "todo", "license-scan",
+	"iac-checkov", "semgrep", "duplication", "pentest", "secrets", "correctness", "todo", "license-scan",
 	"dast-probe",
 }
 
@@ -27,7 +27,7 @@ func TestCapabilityInventoryCoversShippedAnalyzers(t *testing.T) {
 		if cap.DisplayName == "" || cap.Category == "" || cap.Description == "" {
 			t.Errorf("capability %q is missing display metadata", id)
 		}
-		if cap.Execution != ExecutionExternal && cap.Execution != ExecutionInProcess && cap.Execution != ExecutionManagedServer {
+		if cap.Execution != ExecutionExternal && cap.Execution != ExecutionInProcess {
 			t.Errorf("capability %q has unknown execution kind %q", id, cap.Execution)
 		}
 		if len(cap.InputKinds) == 0 {
@@ -74,7 +74,7 @@ func TestProfileAllowsMatchesHistoricalGating(t *testing.T) {
 		{"container-trivy", false, false, true, true},
 		{"iac-checkov", false, false, true, true},
 		{"semgrep", false, true, true, true},
-		{"sonarqube", false, false, true, true},
+		{"duplication", false, false, true, true},
 		{"pentest", false, true, true, true},
 		{"secrets", false, true, true, true},
 		{"correctness", false, true, true, true},
@@ -98,12 +98,12 @@ func TestProfileAllowsMatchesHistoricalGating(t *testing.T) {
 }
 
 func TestInstallableAndArtifactPolicy(t *testing.T) {
-	for _, id := range []string{"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy", "iac-checkov", "semgrep", "sonarqube"} {
+	for _, id := range []string{"ruff", "biome", "gitleaks-secrets", "osv-dependencies", "container-trivy", "iac-checkov", "semgrep"} {
 		if !InstallableTool(id) {
 			t.Errorf("managed tool analyzer %q should be installable", id)
 		}
 	}
-	for _, id := range []string{"pentest", "secrets", "correctness", "todo", "license-scan", "dast-probe", "unknown"} {
+	for _, id := range []string{"pentest", "secrets", "correctness", "todo", "license-scan", "dast-probe", "duplication", "sonarqube", "unknown"} {
 		if InstallableTool(id) {
 			t.Errorf("in-process or unknown analyzer %q must not be installable", id)
 		}
@@ -117,9 +117,6 @@ func TestInstallableAndArtifactPolicy(t *testing.T) {
 		if KeepsArtifactFindings(id) {
 			t.Errorf("analyzer %q must not keep artifact findings", id)
 		}
-	}
-	if TimeoutClassFor("sonarqube") != TimeoutSonar {
-		t.Error("sonarqube must use the sonar timeout class")
 	}
 	for _, id := range []string{"ruff", "semgrep", "unknown"} {
 		if TimeoutClassFor(id) != TimeoutFast {
@@ -159,7 +156,7 @@ func TestAllowedOfflineFollowsNetworkUse(t *testing.T) {
 			t.Errorf("AllowedOffline(%q) = %v, want %v (network %q)", id, got, want, cap.Network)
 		}
 	}
-	for _, id := range []string{"pentest", "secrets", "correctness", "todo", "license-scan", "ruff", "semgrep", "sonarqube"} {
+	for _, id := range []string{"pentest", "secrets", "correctness", "todo", "license-scan", "ruff", "semgrep", "duplication"} {
 		if !AllowedOffline(id) {
 			t.Errorf("local-only analyzer %q must be allowed offline", id)
 		}

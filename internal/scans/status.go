@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"bluntcode/internal/analyzers"
-	"bluntcode/internal/tools"
 )
 
 // AnalyzerStatus is the capability inventory entry of one analyzer merged with
@@ -97,23 +96,4 @@ func (s *Service) InvalidateStatusCache() {
 	s.statusMu.Lock()
 	s.statusCache = nil
 	s.statusMu.Unlock()
-}
-
-// StopAnalyzer halts any managed long-running analyzer process (e.g. SonarQube JVM)
-// before it is uninstalled or reconfigured.
-func (s *Service) StopAnalyzer(ctx context.Context, id string) error {
-	if s.registry == nil {
-		return nil
-	}
-	adapter, ok := s.registry.Get(id)
-	if !ok {
-		adapter, ok = s.registry.Get(tools.CanonicalToolID(id))
-		if !ok {
-			return nil
-		}
-	}
-	if shutdowner, ok := adapter.(interface{ Shutdown(context.Context) error }); ok {
-		return shutdowner.Shutdown(ctx)
-	}
-	return nil
 }

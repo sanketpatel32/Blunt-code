@@ -47,14 +47,16 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 	// detection reason travels in the plan metadata instead of a log line.
 	var metadata map[string]any
 	d := detectReact(req.WorkspaceRoot, req.Files)
-	if req.TrustRepoConfig {
+	deep := req.Profile == analyzers.ProfileDeep || req.Profile == analyzers.ProfilePentest
+	if req.TrustRepoConfig && !req.Untrusted {
 		// Trusted workspaces keep biome's own discovery: a workspace
-		// biome.json wins, and only config-less React workspaces get the
-		// injected react domain.
-		if d.Detected && !hasWorkspaceBiomeConfig(req.WorkspaceRoot) {
-			if configPath, ok := writeInjectedConfig(reactDomainConfig()); ok {
+		// biome.json wins over the generated React and complexity rules.
+		if (d.Detected || deep) && !hasWorkspaceBiomeConfig(req.WorkspaceRoot) {
+			if configPath, ok := writeInjectedConfig(lintConfig(d.Detected, deep)); ok {
 				prefix = append(prefix, "--config-path="+configPath)
-				metadata = map[string]any{"react_domain": d.Reason}
+				if d.Detected {
+					metadata = map[string]any{"react_domain": d.Reason}
+				}
 			}
 		}
 	} else {
@@ -63,9 +65,8 @@ func (a *Adapter) Plan(_ context.Context, req analyzers.ScanRequest) (analyzers.
 		// An explicit --config-path replaces all of them; verified against
 		// biome 2.5.6, including nested "root": false configs.
 		metadata = map[string]any{"pinned_config": true}
-		config := defaultConfig()
+		config := lintConfig(d.Detected, deep)
 		if d.Detected {
-			config = reactDomainConfig()
 			metadata["react_domain"] = d.Reason
 		}
 		// The pinned file lives in its own Blunt Code-owned directory: biome

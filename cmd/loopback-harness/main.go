@@ -1,5 +1,5 @@
 // Loopback UI harness — development / Playwright evidence only. Not shipped in
-// production builds. Serves UI + api.New(..., nil, nil, ...) without Windows Sonar.
+// production builds. Serves UI + api.New(..., nil, nil, ...).
 package main
 
 import (

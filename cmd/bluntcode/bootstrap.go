@@ -20,6 +20,7 @@ import (
 	analyzerscheckov "bluntcode/internal/analyzers/checkov"
 	"bluntcode/internal/analyzers/correctness"
 	"bluntcode/internal/analyzers/dastprobe"
+	"bluntcode/internal/analyzers/duplication"
 	"bluntcode/internal/analyzers/gitleaks"
 	"bluntcode/internal/analyzers/license"
 	analyzersosv "bluntcode/internal/analyzers/osv"
@@ -27,7 +28,6 @@ import (
 	"bluntcode/internal/analyzers/ruff"
 	"bluntcode/internal/analyzers/secrets"
 	"bluntcode/internal/analyzers/semgrep"
-	"bluntcode/internal/analyzers/sonarqube"
 	"bluntcode/internal/analyzers/todo"
 	analyzerstrivy "bluntcode/internal/analyzers/trivy"
 	"bluntcode/internal/config"
@@ -56,10 +56,7 @@ type appCore struct {
 }
 
 // openCore acquires the single-instance lock, opens the database, and builds
-// the tool service, managed SonarQube, analyzer registry, and scan service in
-// exactly the order the server path has always used. release tears everything
-// down in reverse dependency order: scans first (so running analyzers stop
-// before managed processes), then SonarQube, database, lock, and log file.
+// the scan services. Release stops scans before closing their database.
 func openCore() (core *appCore, release func(), err error) {
 	paths, err := config.DefaultPaths()
 	if err != nil {
@@ -126,23 +123,8 @@ func openCore() (core *appCore, release func(), err error) {
 	}
 	toolService.SetOffline(appSettings.Offline)
 	platform := runtime.GOOS + "-" + runtime.GOARCH
-	var managedSonar *sonarqube.Adapter
-	if managedSonarArtifactsPresent(manifest, platform) {
-		var sonarErr error
-		managedSonar, sonarErr = sonarqube.NewManaged(paths.DataDir, toolService.Manager, manifest)
-		if sonarErr != nil {
-			// One optional analyzer's platform restriction must not take the whole
-			// app down: warn and keep booting — the registry/UI already model
-			// not-ready tools.
-			logger.Warn("managed SonarQube unavailable; scans run without it", "error", sonarErr)
-			managedSonar = nil
-		}
-	}
 	registry := analyzers.NewRegistry()
 	registerManagedToolAnalyzers(registry, toolService.Manager, manifest, platform, paths.DataDir, appSettings.Offline)
-	if managedSonar != nil {
-		_ = registry.Register(managedSonar)
-	}
 	registerBuiltinAnalyzers(registry, toolService.Offline)
 	scanService := scans.New(db, registry, bus, paths.ReportsDir, paths.ToolsDir, toolService)
 	// Headless scans prune too; PR scan refs in the app-owned store must go
@@ -164,17 +146,7 @@ func openCore() (core *appCore, release func(), err error) {
 		settings:    appSettings,
 	}
 	release = func() {
-		// Scans must reach a terminal state before managed SonarQube stops
-		// and the database closes; otherwise late analyzer writes hit a
-		// closed store.
 		stopScans(scanService, logger)
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if managedSonar != nil {
-			if err := managedSonar.Shutdown(shutdownCtx); err != nil {
-				logger.Warn("managed SonarQube shutdown failed", "error", err)
-			}
-		}
 		_ = db.Close()
 		_ = guard.Close()
 		_ = logSink.Close()
@@ -220,9 +192,6 @@ func registerManagedToolAnalyzers(registry *analyzers.Registry, manager tools.Ma
 		semgrepRules = manager.UvToolPaths(artifact).RulesDir
 	}
 	_ = registry.Register(semgrep.New(semgrepExecutable, semgrepVersion, semgrepRules))
-	if !managedSonarArtifactsPresent(manifest, platform) {
-		_ = registry.Register(unavailableManagedSonar())
-	}
 }
 
 func manifestToolExecutable(manager tools.Manager, manifest tools.Manifest, platform, id string) (string, string) {
@@ -234,19 +203,6 @@ func manifestToolExecutable(manager tools.Manager, manifest tools.Manifest, plat
 		return manager.UvToolPaths(artifact).Executable, artifact.Version
 	}
 	return manager.Executable(artifact), artifact.Version
-}
-
-func managedSonarArtifactsPresent(manifest tools.Manifest, platform string) bool {
-	for _, id := range []string{"sonarqube-server", "sonar-scanner", "java"} {
-		if _, ok := manifest.Find(id, platform); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func unavailableManagedSonar() *sonarqube.Adapter {
-	return sonarqube.New(sonarqube.ManagedInstaller{}, sonarqube.ManagedRuntime{}, &sonarqube.ManagedServer{}, &sonarqube.APIClient{})
 }
 
 // scanShutdownTimeout bounds how long shutdown waits for cancelled scans to
@@ -306,8 +262,8 @@ func ensureWorkspace(ctx context.Context, db *database.DB, pathArg string) (core
 	return db.CreateWorkspace(ctx, core.Workspace{Name: filepath.Base(root), RootPath: root, GitRepository: workspace.IsGitRepository(root)})
 }
 
-// registerBuiltinAnalyzers adds the in-process analyzers. The four static
-// built-ins (pentest patterns, secrets, TODO markers, licenses) never touch
+// registerBuiltinAnalyzers adds the in-process analyzers. The static
+// built-ins (source checks, duplication, pentest patterns, secrets, TODO markers, licenses) never touch
 // the network, so they register in offline mode too: offline must keep the
 // checks that are guaranteed local and withhold only network-dependent work.
 // The DAST probe is the one outbound built-in; offline mode keeps it but
@@ -319,6 +275,7 @@ func registerBuiltinAnalyzers(registry *analyzers.Registry, offline func() bool)
 	_ = registry.Register(pentest.New())
 	_ = registry.Register(secrets.New())
 	_ = registry.Register(correctness.Adapter{})
+	_ = registry.Register(duplication.Adapter{})
 	_ = registry.Register(todo.New())
 	_ = registry.Register(license.New())
 	probe := dastprobe.New()

@@ -25,9 +25,6 @@ func testManifest(t *testing.T) tools.Manifest {
 		{ToolID: "biome", Version: "2.5.6", Platform: plat, SourceURL: "https://example.test/biome.exe", SHA256: sha("2"), ArchiveType: "exe", Executable: "biome.exe"},
 		{ToolID: "uv", Version: "0.11.16", Platform: plat, SourceURL: "https://example.test/uv.zip", SHA256: sha("3"), ArchiveType: "zip", Executable: "uv.exe"},
 		{ToolID: "semgrep", Version: "1.172.0", Platform: plat, SourceURL: "https://example.test/semgrep-1.172.0-cp310-cp310-win_amd64.whl", SHA256: sha("4"), ArchiveType: "wheel", Executable: "semgrep.exe", InstallKind: "uv_tool", Package: "semgrep==1.172.0"},
-		{ToolID: "sonarqube-server", Version: "10.9.1", Platform: plat, SourceURL: "https://example.test/sonarqube.zip", SHA256: sha("5"), ArchiveType: "zip", Executable: "bin/windows-x86-64/Run.bat"},
-		{ToolID: "sonar-scanner", Version: "7.1.0", Platform: plat, SourceURL: "https://example.test/sonar-scanner.zip", SHA256: sha("6"), ArchiveType: "zip", Executable: "bin/sonar-scanner.bat"},
-		{ToolID: "java", Version: "21.0.8", Platform: plat, SourceURL: "https://example.test/java.zip", SHA256: sha("7"), ArchiveType: "zip", Executable: "bin/java.exe"},
 	}}
 }
 
@@ -262,7 +259,7 @@ func TestFixMarksMissingManagedToolsAsReinstallRequired(t *testing.T) {
 	paths, service := newFixFixture(t) // manifest present, nothing installed
 
 	result := runFix(t, paths, service, true)
-	for _, name := range []string{"Ruff", "Biome", "SonarQube installation", "SonarScanner", "Managed Java runtime"} {
+	for _, name := range []string{"Ruff", "Biome"} {
 		row := find(result, name)
 		if row.Status != StatusWarn {
 			t.Fatalf("%s status = %#v", name, row)

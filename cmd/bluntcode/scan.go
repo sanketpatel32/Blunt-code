@@ -1175,8 +1175,8 @@ func scanAnalyzerDisplayName(id string) string {
 		return "Biome"
 	case "semgrep":
 		return "Semgrep"
-	case "sonarqube":
-		return "SonarQube"
+	case "duplication":
+		return "Duplicate code"
 	}
 	return id
 }

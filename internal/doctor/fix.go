@@ -118,7 +118,7 @@ func refuseRepairs(result *Result, reason string) {
 // mechanical local repair exists for it.
 func repairableName(name string) bool {
 	switch name {
-	case "Data directory", "Semgrep", "Ruff", "Biome", "SonarQube installation", "SonarScanner", "Managed Java runtime":
+	case "Data directory", "Semgrep", "Ruff", "Biome":
 		return true
 	}
 	return false
@@ -177,14 +177,6 @@ func repairToolChecks(service *tools.Service, checks []Check) {
 			repairSemgrepRules(service, check)
 		case "Ruff", "Biome":
 			if status := service.Status(strings.ToLower(check.Name)); !status.Ready && status.CanInstall {
-				check.Repair = &Repair{State: RepairReinstall, Action: reinstallAction}
-			}
-		case "SonarQube installation":
-			if status := service.Status("sonarqube"); !status.Ready && status.CanInstall {
-				check.Repair = &Repair{State: RepairReinstall, Action: reinstallAction}
-			}
-		case "SonarScanner", "Managed Java runtime":
-			if _, ok := service.SonarQubeArtifacts(); ok {
 				check.Repair = &Repair{State: RepairReinstall, Action: reinstallAction}
 			}
 		}
@@ -295,8 +287,7 @@ func sweepStagingFiles(paths config.Paths) stagingSweep {
 			return nil
 		})
 	}
-	// The Sonar adapter removes its scanner scratch directory after every
-	// run, so leftovers under <data>/tmp belong to an interrupted scan.
+	// Older versions may have left scanner scratch directories after a crash.
 	if paths.DataDir != "" {
 		if entries, err := os.ReadDir(filepath.Join(paths.DataDir, "tmp")); err == nil {
 			for _, entry := range entries {

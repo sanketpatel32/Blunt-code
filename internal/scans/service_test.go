@@ -138,7 +138,7 @@ func TestDeselectMatcherHonorsOverridesAndRules(t *testing.T) {
 }
 
 // noisyAnalyzer simulates a directory-walking tool (gitleaks, checkov,
-// sonarqube): it reports findings for hardcoded paths no matter which files
+// trivy): it reports findings for hardcoded paths no matter which files
 // the orchestrator handed it.
 type noisyAnalyzer struct{ paths []string }
 
@@ -240,7 +240,7 @@ func TestKeepsArtifactFindings(t *testing.T) {
 			t.Errorf("secret detector %q must keep artifact findings", id)
 		}
 	}
-	for _, id := range []string{"sonarqube", "semgrep", "biome", "noisy", ""} {
+	for _, id := range []string{"duplication", "semgrep", "biome", "noisy", ""} {
 		if keepsArtifactFindings(id) {
 			t.Errorf("analyzer %q must not keep artifact findings", id)
 		}
@@ -331,12 +331,6 @@ func TestScanDropsFindingsInArtifactPaths(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("scan did not finish")
-}
-
-func TestAnalyzerTimeouts(t *testing.T) {
-	if analyzerTimeout("ruff") != 10*time.Minute || analyzerTimeout("sonarqube") != 30*time.Minute {
-		t.Fatalf("unexpected analyzer timeouts")
-	}
 }
 
 // recordingAnalyzer captures the ScanRequest each Plan call receives so tests
@@ -489,7 +483,7 @@ func TestProfileTiersReachAnalyzersAndQuickSkipsHeavyAnalyzers(t *testing.T) {
 	}
 	registry := analyzers.NewRegistry()
 	fakes := map[string]*recordingAnalyzer{}
-	for _, id := range []string{"ruff", "biome", "semgrep", "sonarqube"} {
+	for _, id := range []string{"ruff", "biome", "semgrep", "duplication"} {
 		fakes[id] = &recordingAnalyzer{id: id}
 		if err := registry.Register(fakes[id]); err != nil {
 			t.Fatal(err)
@@ -529,14 +523,12 @@ func TestProfileTiersReachAnalyzersAndQuickSkipsHeavyAnalyzers(t *testing.T) {
 		return nil
 	}
 
-	// SonarQube is deep-only: standard runs the fast analyzers, deep adds the
-	// managed server on top.
-	if ran := runProfile(analyzers.ProfileStandard); len(ran) != 3 || !ran["ruff"] || !ran["biome"] || !ran["semgrep"] || ran["sonarqube"] {
-		t.Fatalf("standard profile ran %v, want ruff/biome/semgrep without sonarqube", ran)
+	if ran := runProfile(analyzers.ProfileStandard); len(ran) != 3 || !ran["ruff"] || !ran["biome"] || !ran["semgrep"] || ran["duplication"] {
+		t.Fatalf("standard profile ran %v, want ruff/biome/semgrep without duplication", ran)
 	}
 	for _, profile := range []string{analyzers.ProfileDeep} {
 		ran := runProfile(profile)
-		if len(ran) != 4 || !ran["ruff"] || !ran["biome"] || !ran["semgrep"] || !ran["sonarqube"] {
+		if len(ran) != 4 || !ran["ruff"] || !ran["biome"] || !ran["semgrep"] || !ran["duplication"] {
 			t.Fatalf("%s profile ran %v, want all four analyzers", profile, ran)
 		}
 		if got := fakes["ruff"].lastProfile(); got != profile {
@@ -544,7 +536,7 @@ func TestProfileTiersReachAnalyzersAndQuickSkipsHeavyAnalyzers(t *testing.T) {
 		}
 	}
 
-	semgrepPlans, sonarPlans := fakes["semgrep"].requestCount(), fakes["sonarqube"].requestCount()
+	semgrepPlans, duplicationPlans := fakes["semgrep"].requestCount(), fakes["duplication"].requestCount()
 	ran := runProfile(analyzers.ProfileQuick)
 	if len(ran) != 2 || !ran["ruff"] || !ran["biome"] {
 		t.Fatalf("quick profile ran %v, want ruff and biome only", ran)
@@ -552,8 +544,8 @@ func TestProfileTiersReachAnalyzersAndQuickSkipsHeavyAnalyzers(t *testing.T) {
 	if got := fakes["ruff"].lastProfile(); got != analyzers.ProfileQuick {
 		t.Fatalf("quick profile reached ruff Plan as %q", got)
 	}
-	if fakes["semgrep"].requestCount() != semgrepPlans || fakes["sonarqube"].requestCount() != sonarPlans {
-		t.Fatal("quick profile must never plan semgrep or sonarqube")
+	if fakes["semgrep"].requestCount() != semgrepPlans || fakes["duplication"].requestCount() != duplicationPlans {
+		t.Fatal("quick profile must never plan semgrep or duplication")
 	}
 }
 

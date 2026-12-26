@@ -19,12 +19,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"bluntcode/internal/analyzers"
+	"bluntcode/internal/process"
 )
 
 const ID = "iac-checkov"
@@ -94,7 +94,7 @@ func (a *Adapter) probeVersion(ctx context.Context) string {
 		return ""
 	}
 	probeArgs := append(append([]string(nil), moduleArgs...), "--version")
-	cmd := exec.CommandContext(ctx, a.Executable, probeArgs...)
+	cmd := process.CommandContext(ctx, a.Executable, probeArgs...)
 	out, err := cmd.Output()
 	if err != nil {
 		return ""

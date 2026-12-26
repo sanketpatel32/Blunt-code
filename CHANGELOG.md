@@ -19,6 +19,19 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.60.0] - 2026-12-26
+
+### Added
+- Deep and Security scans find repeated Python, JavaScript and TypeScript blocks in process. Ruff checks Python function complexity and Biome checks cognitive complexity in JavaScript and TypeScript.
+- The release packages include offline user guides.
+
+### Changed
+- Removed the SonarQube server, scanner and managed JDK from the tool catalog and scan lifecycle. Existing findings remain readable. Run `bluntcode tools uninstall sonarqube` to remove old managed files.
+- The config report keeps an empty `environment` object after retiring the SonarQube timeout.
+
+### Fixed
+- Windows desktop launches keep sign-in links out of the terminal, avoid an extra console and bring an existing window forward. CLI and server-only launches keep their output.
+
 ## [0.59.0] - 2026-12-26
 
 ### Added
