@@ -13,6 +13,8 @@ import AxeBuilder from '@axe-core/playwright';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), 'blunt-smoke-'));
 const project = join(temp, 'sample-project');
+// Linux creates a "bluntcode" directory under XDG_DATA_HOME, just like the binary name.
+const data = join(temp, 'data');
 const exe = join(temp, process.platform === 'win32' ? 'bluntcode.exe' : 'bluntcode');
 let app, browser;
 
@@ -20,7 +22,7 @@ async function start() {
   execFileSync('go', ['build', '-o', exe, './cmd/bluntcode'], { cwd: root });
   app = spawn(exe, ['--port', '0', '--no-browser'], {
     cwd: temp,
-    env: { ...process.env, LOCALAPPDATA: temp, XDG_DATA_HOME: temp },
+    env: { ...process.env, LOCALAPPDATA: data, XDG_DATA_HOME: data },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   const lines = createInterface({ input: app.stdout });
@@ -36,6 +38,7 @@ async function start() {
 }
 
 try {
+  mkdirSync(data);
   mkdirSync(project);
   for (const file of ['alpha', 'beta', 'gamma']) {
     writeFileSync(join(project, file + '.json'), '{"count":1,"count":2}\n');
