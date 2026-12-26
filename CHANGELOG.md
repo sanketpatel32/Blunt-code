@@ -19,6 +19,18 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.62.0] - 2026-12-27
+
+### Added
+- Preview an edit with `check_fix` before spending time on a project scan. Use `list_claims` to see which files other agents are working on.
+- Filter available work by file, analyzer, severity or eligibility for verification. Claims can be pinned to a scan ID and now reserve the file across profiles.
+
+### Changed
+- Local and Quick verification reuse compatible unchanged results and report how many files were reused. Agents can request incremental rescans explicitly.
+
+### Fixed
+- Reject claims on changed files. Keep fixes unverified when an edit hides duplicate keys behind invalid syntax or increases findings for another rule or severity in the same file.
+
 ## [0.61.0] - 2026-12-26
 
 ### Added

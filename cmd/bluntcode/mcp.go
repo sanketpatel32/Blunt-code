@@ -28,7 +28,7 @@ func printMCPDoc(w io.Writer) {
 	fmt.Fprintln(w, mcpUsage)
 	fmt.Fprintln(w, "Serve MCP over stdin/stdout for one repository. Local works offline. Other profiles can download tools or use external services.")
 	fmt.Fprintln(w, "Read all unsuppressed occurrences with list_findings. Only issues marked claimable support automatic verification.")
-	fmt.Fprintln(w, "Use scan, list_issues and claim_issue. Edit with your own tools, then verify_fix or release_issue. Claims expire after 30 minutes.")
+	fmt.Fprintln(w, "Use scan, list_issues and claim_issue. File reservations last 30 minutes. See list_claims, preview with check_fix, then verify_fix or release_issue.")
 }
 
 func runMCP(args []string, in io.Reader, out, stderr io.Writer) int {
@@ -69,8 +69,8 @@ func runMCP(args []string, in io.Reader, out, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	server := agentmcp.New(cli.db, work, *profile, func(ctx context.Context) string {
-		return scanForMCP(ctx, work, *profile)
+	server := agentmcp.New(cli.db, work, *profile, func(ctx context.Context, incremental bool) string {
+		return scanForMCP(ctx, work, *profile, incremental)
 	})
 	if err := server.Serve(ctx, in, out); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(stderr, "bluntcode mcp:", err)
@@ -104,8 +104,8 @@ func lockMCPStartup(ctx context.Context) (*instance.Guard, error) {
 
 // Hold the instance lock only for the scan. If the desktop owns it, start
 // a distinct scan there. Never attach to (or cancel) someone else's scan.
-func scanForMCP(ctx context.Context, work core.Workspace, profile string) string {
-	cfg := scanConfig{profile: profile, profileSet: true, idOnly: true, path: work.RootPath, quiet: true, timeout: 5 * time.Minute}
+func scanForMCP(ctx context.Context, work core.Workspace, profile string, incremental bool) string {
+	cfg := scanConfig{profile: profile, profileSet: true, incremental: incremental, idOnly: true, path: work.RootPath, quiet: true, timeout: 5 * time.Minute}
 	interrupts := make(chan os.Signal, 1)
 	stop := context.AfterFunc(ctx, func() { interrupts <- os.Interrupt })
 	defer stop()
@@ -126,7 +126,8 @@ func scanForMCP(ctx context.Context, work core.Workspace, profile string) string
 	if !ok {
 		return ""
 	}
-	status, body, err := client.request(ctx, http.MethodPost, "api/v1/workspaces/"+work.ID+"/scans", `{"profile":`+jsonString(profile)+"}")
+	payload, _ := json.Marshal(map[string]any{"profile": profile, "incremental": incremental})
+	status, body, err := client.request(ctx, http.MethodPost, "api/v1/workspaces/"+work.ID+"/scans", string(payload))
 	var started remoteScan
 	if err != nil || status < 200 || status >= 300 || json.Unmarshal(body, &started) != nil || started.ID == "" {
 		return ""

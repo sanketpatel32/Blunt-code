@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"bluntcode/internal/analyzers"
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -99,6 +101,32 @@ func (Adapter) Normalize(_ context.Context, result analyzers.AnalyzerResult) ([]
 	}
 	analyzers.SetFingerprints(findings)
 	return findings, nil, nil
+}
+
+// Preview checks one in-memory edit without honoring ignore directives.
+// It does not replace a scan with workspace selection and coverage checks.
+func Preview(path string, data []byte) []analyzers.Finding {
+	return checkFile(path, bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), true)
+}
+
+// CanVerify prevents a parse failure from looking like a fixed duplicate.
+// The normal scanner deliberately skips JSON with comments and YAML templates.
+func CanVerify(rule string, data []byte) bool {
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	switch rule {
+	case "duplicate-json-key":
+		return json.Valid(data)
+	case "duplicate-yaml-key":
+		d := yaml.NewDecoder(bytes.NewReader(data))
+		for count := 0; ; count++ {
+			var node yaml.Node
+			if err := d.Decode(&node); err != nil {
+				return err == io.EOF && count > 0
+			}
+		}
+	default:
+		return true
+	}
 }
 
 func checkFile(path string, data []byte, untrusted bool) []analyzers.Finding {

@@ -101,7 +101,7 @@ func connectMCP(t *testing.T, root string) func(string, mcpObject, bool) mcpObje
 	if err := enc.Encode(mcpObject{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(rpc("tools/list", nil)["tools"].([]any)) != 6 {
+	if len(rpc("tools/list", nil)["tools"].([]any)) != 8 {
 		t.Fatal("tools/list")
 	}
 	return func(name string, args mcpObject, wantErr bool) mcpObject {
@@ -227,6 +227,101 @@ func TestMCPIgnoreIsNotAFix(t *testing.T) {
 	}
 }
 
+func TestMCPFileReservationsAndPreview(t *testing.T) {
+	paths := isolateDataDir(t)
+	root := t.TempDir()
+	write := func(file, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, file), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("first.json", `{"x":1,"x":2}`)
+	write("second.json", `{"y":1,"y":2}`)
+	a, b := connectMCP(t, root), connectMCP(t, root)
+	id := a("scan", nil, false)["scan_id"]
+	db, err := database.Open(t.Context(), paths.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// A different rule in the same file must not be issued to a second
+	// agent, even if it explicitly requests that fingerprint.
+	other := strings.Repeat("d", 64)
+	_, err = db.SQL.Exec(`INSERT INTO findings(id,scan_id,analyzer_run_id,analyzer_id,rule_id,fingerprint,severity,category,message,relative_path,start_line)
+ SELECT ?,scan_id,analyzer_run_id,'correctness','other',?,'low','test','another rule',relative_path,1 FROM findings WHERE scan_id=? AND relative_path='first.json'`, database.NewID(), other, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := a("claim_issue", mcpObject{"file": "first.json", "severity": "medium", "analyzer": "correctness", "scan_id": id}, false)
+	fp := mcpObject{"fingerprint": receipt["issue"].(mcpObject)["fingerprint"]}
+	b("claim_issue", mcpObject{"fingerprint": other}, true)
+	if len(b("list_issues", mcpObject{"file": "first.json"}, false)["issues"].([]any)) != 0 {
+		t.Fatal("reserved file visible")
+	}
+	if len(b("list_findings", mcpObject{"file": "first.json"}, false)["findings"].([]any)) != 2 {
+		t.Fatal("report incomplete")
+	}
+	if b("claim_issue", nil, false)["issue"].(mcpObject)["file"] != "second.json" {
+		t.Fatal("agent didn't skip busy file")
+	}
+	claims := a("list_claims", nil, false)["claims"].([]any)
+	if len(claims) != 2 || claims[0].(mcpObject)["mine"] == claims[1].(mcpObject)["mine"] {
+		t.Fatal(claims)
+	}
+	b("check_fix", fp, true)
+	preview := func(want string) {
+		t.Helper()
+		if r := a("check_fix", fp, false); r["status"] != want {
+			t.Fatal(r)
+		}
+	}
+	preview("unchanged")
+	write("first.json", `{"x":1,"x":3}`)
+	preview("still_present")
+	write("first.json", `{"x":`)
+	preview("unverified")
+	write("first.json", `{"x":3}`)
+	preview("ready")
+	if a("list_issues", nil, false)["scan_id"] != id {
+		t.Fatal("preview started a scan")
+	}
+	if r := a("verify_fix", fp, false); r["status"] != "verified" || r["reused_files"] != float64(1) {
+		t.Fatal(r)
+	}
+	if len(b("list_claims", nil, false)["claims"].([]any)) != 1 {
+		t.Fatal("wrong lease released")
+	}
+	a("claim_issue", mcpObject{"scan_id": id}, true)
+}
+
+func TestMCPRejectsStaleAndRegressiveFixes(t *testing.T) {
+	isolateDataDir(t)
+	root := t.TempDir()
+	write := func(text string) {
+		if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"x":`)
+	a := connectMCP(t, root)
+	first := a("scan", nil, false)
+	write(`{"x":1}`)
+	a("claim_issue", nil, true)
+	write(`{"x":`)
+	a("scan", mcpObject{"incremental": true}, false)
+	a("claim_issue", mcpObject{"scan_id": first["scan_id"]}, true)
+	fp := mcpObject{"fingerprint": a("claim_issue", nil, false)["issue"].(mcpObject)["fingerprint"]}
+	write(`{"x":1,"x":2}`)
+	if r := a("verify_fix", fp, false); r["status"] != "unverified" || r["new_in_file"] != float64(1) {
+		t.Fatal(r)
+	}
+	write(`{"x":2}`)
+	if r := a("verify_fix", fp, false); r["status"] != "verified" {
+		t.Fatal(r)
+	}
+}
+
 func TestMCPCompleteReport(t *testing.T) {
 	paths := isolateDataDir(t)
 	root := t.TempDir()
@@ -251,6 +346,9 @@ func TestMCPCompleteReport(t *testing.T) {
 		}
 	}
 	q := call("list_issues", nil, false)
+	if rows := call("list_issues", mcpObject{"claimable_only": true}, false)["issues"].([]any); len(rows) != 1 || rows[0].(mcpObject)["analyzer"] != "correctness" {
+		t.Fatal(rows)
+	}
 	if len(q["issues"].([]any)) != 3 || q["total_findings"] != float64(4) || len(q["analyzers"].([]any)) == 0 {
 		t.Fatal(q)
 	}

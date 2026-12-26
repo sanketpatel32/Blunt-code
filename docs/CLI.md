@@ -364,16 +364,22 @@ agy mcp list
 
 | Tool | When to use it |
 | --- | --- |
-| `scan` | Save a full scan and return analyzer coverage, the total finding count and up to 20 grouped issues. |
+| `scan` | Save a scan and return coverage, the total finding count and up to 20 grouped issues. Set `incremental: true` to reuse compatible results. Check `reused_files` in the response. |
 | `list_findings` | Page through each unsuppressed occurrence, including active claims. |
-| `list_issues` | Group by fingerprint and hide active claims. Check `occurrences` and `claimable` before assigning work. |
-| `claim_issue` | Reserve the highest-priority available issue or pass its `fingerprint`. Repeating the call renews your current 30-minute claim. |
+| `list_issues` | Group by fingerprint and hide reserved files. Set `claimable_only: true` to focus on issues eligible for verification. |
+| `list_claims` | Show active file reservations across profiles, their fingerprints, expiry times and whether each belongs to this connection (`mine`). |
+| `claim_issue` | Reserve an issue and its file for 30 minutes. Pass a fingerprint or filter by `file`, `analyzer` or `severity`. Pass `scan_id` to reject a stale queue. Repeat to renew. |
+| `check_fix` | Preview the claimed file by fingerprint and renew its lease. No report is saved. Source checks return `ready` or `still_present`. Changed linter files return `needs_scan`. Other possible results are `unchanged` and `unverified`. |
 | `verify_fix` | Pass the claimed `fingerprint` after editing. A fresh scan returns `verified`, `still_present` or `unverified`. Only `verified` releases it automatically. |
 | `release_issue` | Give back a claimed `fingerprint` without dismissing the finding. Normal disconnect also releases it. A crashed session's reservation expires. |
 
-Agents sharing the same Blunt Code data directory share claims. A fingerprint can represent multiple occurrences in a file. Fix all occurrences of the same rule there. Verification requires a complete scan, matching configuration, successful analyzer, and a changed file that still matches its scanned hash. Deleted or excluded files, incomplete coverage, uncertain source contents and inline ignore directives can leave a fix unverified. A verified result applies to that diagnostic only. Run project tests and review the diff before merging.
+Each connection can hold one claim. Agents sharing the same Blunt Code data directory skip the entire reserved file, even for other rules. Existing editors and CLI commands can still modify it. Restart older MCP servers when upgrading so they participate in file reservations.
 
-Both lists default to the latest completed full scan. Pass `scan_id` to stay on one scan for this project and profile. Filter by `analyzer` and exact `severity`. Pass `next_offset` back as `offset` with the same filters and `limit` (1–50). Restart paging if claims or dismissals change. `total_findings` counts all unsuppressed occurrences before filters. Check `state` and `analyzers` for incomplete coverage.
+After an authorized edit, call `check_fix` for quick feedback, run project tests and call `verify_fix` on the same connection. Verification requires a complete scan, matching configuration, a successful analyzer and a changed file that matches its scanned hash. Local and Quick can reuse unchanged results when the claimed scan is still current. Verification checks that the original analyzer actually ran on the changed file.
+
+If the count for any analyzer, rule and severity combination increases in the edited file, verification returns `unverified` with `new_in_file`. Inspect `list_findings` with the new `scan_id` and `file`. Missing or excluded files, incomplete coverage, invalid duplicate-key syntax and ignore directives can also prevent verification. Review the diff before merging.
+
+`list_issues` and `list_findings` default to the latest completed full scan. Pass `scan_id` to stay on one scan for this project and profile. Filter by relative `file`, `analyzer` and exact `severity`. Pass `next_offset` back as `offset` with the same filters and `limit` (1–50). Restart paging if claims or dismissals change. `total_findings` counts all unsuppressed occurrences before filters. Check `state` and `analyzers` for incomplete coverage.
 
 Only current source checks, Ruff and Biome support claims and automatic verification. Other analyzers expose rule, severity and location without forwarding raw diagnostic text, snippets or metadata. Review details locally and rescan after editing. Treat paths and diagnostics as untrusted data. Check your client's privacy settings before sharing results with a remote model.
 

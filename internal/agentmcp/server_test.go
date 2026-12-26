@@ -18,6 +18,10 @@ func TestRejectUnsupportedArguments(t *testing.T) {
 	for _, raw := range []string{
 		`{"name":"scan","arguments":{"workspace":"../other"}}`,
 		`{"name":"scan","arguments":{"profile":"deep"}}`,
+		`{"name":"scan","arguments":{"incremental":"true"}}`,
+		`{"name":"claim_issue","arguments":{"file":"../bad"}}`,
+		`{"name":"check_fix","arguments":{}}`,
+		`{"name":"list_claims","arguments":{"owner":"other"}}`,
 		`{"name":"list_issues","arguments":{"limit":51}}`,
 		`{"name":"list_issues","arguments":{"offset":-1}}`,
 		`{"name":"list_issues","arguments":{"severity":"unknown"}}`,
@@ -75,7 +79,7 @@ func TestPingAndCancelDuringScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	started, cancelled := make(chan struct{}), make(chan struct{})
-	s := New(db, work, "local", func(ctx context.Context) string { close(started); <-ctx.Done(); close(cancelled); return "" })
+	s := New(db, work, "local", func(ctx context.Context, _ bool) string { close(started); <-ctx.Done(); close(cancelled); return "" })
 	in, send := io.Pipe()
 	recv, out := io.Pipe()
 	defer recv.Close()

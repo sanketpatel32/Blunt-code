@@ -181,7 +181,11 @@ Point your agent's stdio MCP configuration at the installed binary and one proje
 }
 ```
 
-Try asking your agent to “Scan this project, claim the highest-priority issue, fix it, run the relevant tests and verify the fix. Release the issue if you can’t finish.”
+Try asking your agent to “Claim one source issue in this project, fix it and preview the edit with check_fix. Run the relevant tests, then verify the fix. Release the file if you can’t finish.”
+
+Agents sharing a Blunt Code data directory reserve different files. Use `list_claims` to see which files are busy and `list_issues` with `claimable_only: true` to find available work. The reservation coordinates participating agents. You can still edit the file yourself.
+
+`check_fix` previews an edit without starting a project scan. `verify_fix` can reuse unchanged files on Local and Quick scans. It requires a fresh check of the edited file and flags increases in findings there before releasing the claim.
 
 The default `local` profile runs source, secrets and static security checks offline. Append `"--profile", "quick"` for Ruff and Biome, or choose `standard` or `deep` for broader checks. These profiles may download tools or contact external services. Each server is limited to one directory and one profile. The agent uses its own permissions to edit files and run tests.
 
