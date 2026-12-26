@@ -42,8 +42,9 @@ def isolated_profile():
             try:
                 profile.cleanup()
                 break
-            except PermissionError:
-                if attempt == 19:
+            except OSError as error:
+                # Cache files can be locked or created while rmtree walks.
+                if error.winerror not in (5, 32, 145) or attempt == 19:
                     raise
                 time.sleep(0.25)
 
