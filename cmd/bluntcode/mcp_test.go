@@ -137,7 +137,7 @@ func TestMCPClaimAndVerify(t *testing.T) {
 	isolated("list_findings", mcpObject{"scan_id": first["scan_id"]}, true)
 	isolated("claim_issue", nil, true)
 	issue := a("claim_issue", nil, false)["issue"].(mcpObject)
-	if issue["file"] != "package.json" || issue["rule"] != "duplicate-json-key" {
+	if issue["file"] != "package.json" || issue["rule"] != "duplicate-json-key" || issue["first_line"] != float64(1) {
 		t.Fatal(issue)
 	}
 	fp := mcpObject{"fingerprint": issue["fingerprint"]}

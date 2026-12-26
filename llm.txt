@@ -1,11 +1,11 @@
 # Blunt Code — llm.txt for AI agents
 
 > Blunt Code checks local projects on Windows and Linux. Run `bluntcode agent scan . --profile local` for an offline JSON summary without opening a window.
-- **Version:** 0.66.0 (2026-12-27)
+- **Version:** 0.67.0 (2026-12-27)
 - **Repo:** https://github.com/sanketpatel32/Blunt-code
 - **Platform:** Windows 10/11 amd64 (desktop and CLI), Linux amd64 (CLI)
 - **License:** MIT (`LICENSE`), third-party notices (`THIRD_PARTY_NOTICES.md`)
-- **Latest release ZIP:** `BluntCode-0.66.0-windows-amd64.zip` + `.sha256` + `.sha256.sig`
+- **Latest release ZIP:** `BluntCode-0.67.0-windows-amd64.zip` + `.sha256` + `.sha256.sig`
 
 ## Agent skill and terminal scans
 
@@ -18,6 +18,8 @@ The optional [$bluntcode skill](https://github.com/sanketpatel32/Blunt-code/tree
 5. Edit only when authorized. Run project tests and repeat the same scan. Check that a fresh ID covers the affected file and rule and that the original issue cleared.
 
 ## Editor diagnostics
+
+Pipe up to 2 MiB of UTF-8 to `bluntcode findings check-buffer <relative-path>` to preview conflicts and configuration checks without saving. The result has state `preview` and no scan ID to query. Use a real scan to verify changes. Diagnostics can include a built-in fix hint and first occurrence location.
 
 List recent scan IDs with `bluntcode trends . --limit 10 --json`. For a short review, use `bluntcode findings diagnostics . --severity medium+ --limit 10`. Filter by `--file`, `--analyzer` or `--rule`. Read `matched_diagnostics` and `truncated` alongside the unfiltered `total_findings`. Selected editor references are a subset.
 

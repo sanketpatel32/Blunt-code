@@ -26,7 +26,7 @@ import (
 
 const (
 	ID      = "secrets"
-	version = "1.0.1"
+	version = "1.1.0"
 )
 
 const remediation = "Rotate the exposed credential, remove it from the source and version history, and load the replacement from a secret manager or environment variable."
@@ -125,11 +125,13 @@ func (a *Adapter) Run(ctx context.Context, plan analyzers.AnalyzerPlan, _ analyz
 	}
 	env := rawEnvelope{AnalyzerID: ID, Version: version, Diagnostics: []rawDiagnostic{}}
 	notedTotalTruncation := false
-	for _, file := range files {
+	var partial, ignored []string
+	for index, file := range files {
 		if err := ctx.Err(); err != nil {
 			return analyzers.AnalyzerResult{Plan: plan}, err
 		}
 		if len(env.Diagnostics) >= maxFindingsPerRun {
+			partial = append(partial, files[index:]...)
 			env.Truncated = true
 			if !notedTotalTruncation {
 				env.Notes = append(env.Notes, fmt.Sprintf("scan truncated at the %d-finding limit; remaining files were not scanned", maxFindingsPerRun))
@@ -137,13 +139,15 @@ func (a *Adapter) Run(ctx context.Context, plan analyzers.AnalyzerPlan, _ analyz
 			}
 			break
 		}
-		data, binary, readErr := readCapped(file)
+		data, binary, capped, readErr := readCapped(file)
 		if readErr != nil {
 			env.FilesUnreadable++
+			partial = append(partial, file)
 			continue
 		}
 		if binary {
 			env.FilesSkippedBinary++
+			ignored = append(ignored, file)
 			continue
 		}
 		env.FilesScanned++
@@ -152,9 +156,13 @@ func (a *Adapter) Run(ctx context.Context, plan analyzers.AnalyzerPlan, _ analyz
 		if truncated {
 			env.Notes = append(env.Notes, fmt.Sprintf("%s truncated at the %d-finding per-file limit", rel, maxFindingsPerFile))
 		}
-		if room := maxFindingsPerRun - len(env.Diagnostics); len(found) > room {
-			found = found[:room]
+		room := maxFindingsPerRun - len(env.Diagnostics)
+		if capped || truncated || len(found) > room {
+			partial = append(partial, file)
 			env.Truncated = true
+		}
+		if len(found) > room {
+			found = found[:room]
 			if !notedTotalTruncation {
 				env.Notes = append(env.Notes, fmt.Sprintf("scan truncated at the %d-finding limit", maxFindingsPerRun))
 				notedTotalTruncation = true
@@ -166,7 +174,11 @@ func (a *Adapter) Run(ctx context.Context, plan analyzers.AnalyzerPlan, _ analyz
 	if err != nil {
 		return analyzers.AnalyzerResult{Plan: plan}, err
 	}
-	return analyzers.AnalyzerResult{Plan: plan, Stdout: stdout, ExitCode: 0, StartedAt: started, FinishedAt: time.Now()}, nil
+	result := analyzers.AnalyzerResult{Plan: plan, Stdout: stdout, ExitCode: 0, StartedAt: started, FinishedAt: time.Now(), UnevaluatedPaths: partial, IgnoredPaths: ignored}
+	if len(partial) > 0 {
+		result.Warnings = []string{fmt.Sprintf("Secrets scan incomplete for %d files. Check read errors, the 1 MiB limit and finding caps.", len(partial))}
+	}
+	return result, nil
 }
 
 func (a *Adapter) Normalize(_ context.Context, result analyzers.AnalyzerResult) ([]analyzers.Finding, []analyzers.Metric, error) {
@@ -249,28 +261,23 @@ func planSelection(plan analyzers.AnalyzerPlan) (files []string, root string, er
 	return files, root, nil
 }
 
-// readCapped reads at most maxScanBytes and reports whether the file looks
-// binary (a NUL byte within the first binarySniffBytes bytes).
-func readCapped(path string) (data []byte, binary bool, err error) {
+// A one-byte lookahead distinguishes exact-size inputs from partial scans.
+func readCapped(path string) (data []byte, binary, capped bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	defer f.Close()
-	buf := make([]byte, maxScanBytes)
-	n, readErr := io.ReadFull(f, buf)
-	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
-		return nil, false, readErr
+	data, err = io.ReadAll(io.LimitReader(f, maxScanBytes+1))
+	if err != nil {
+		return nil, false, false, err
 	}
-	data = buf[:n]
-	sniff := data
-	if len(sniff) > binarySniffBytes {
-		sniff = sniff[:binarySniffBytes]
+	capped = len(data) > maxScanBytes
+	if capped {
+		data = data[:maxScanBytes]
 	}
-	if bytes.IndexByte(sniff, 0) >= 0 {
-		return data, true, nil
-	}
-	return data, false, nil
+	binary = bytes.IndexByte(data[:min(len(data), binarySniffBytes)], 0) >= 0
+	return data, binary, capped, nil
 }
 
 // scanFile detects secrets in one file's content and caps the per-file result.

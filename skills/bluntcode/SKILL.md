@@ -33,6 +33,8 @@ PowerShell assigns only stdout to `$raw`. If your host merges streams, add `2> $
 
 ## Inspect and verify
 
+For unsaved source checks in 0.67+, pipe UTF-8 directly to `bluntcode findings check-buffer <relative-path>` via stdin. Keep unsaved contents out of arguments and logs. This limited preview checks conflicts and configuration mistakes, produces no usable scan ID and cannot verify a fix. Use `first_file`, `first_line` and `hint` when available to inspect both occurrences. A secrets read limit or missing file can leave coverage incomplete.
+
 In 0.66+, use `bluntcode trends . --limit 10 --json` to locate a completed scan. For a focused review, combine `bluntcode findings diagnostics . --scan <id>` with `--file <relative-path>`, `--analyzer <id>`, `--rule <id>`, `--severity medium+` or `--limit 10`. Check `matched_diagnostics`, `truncated` and `total_findings`. A selected or filtered handoff is only a subset. Never infer a clean project from an empty subset.
 
 For a low-impact review of existing results in 0.65+, use `bluntcode findings diagnostics .` or pin the folder’s full scan with `--scan <id>`. Check `finished_at` and `profile`. Report the age of the saved results. They cannot verify later edits. A “since” reference in editor output means only new findings were copied.

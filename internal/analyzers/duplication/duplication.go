@@ -18,7 +18,7 @@ import (
 
 const (
 	ID          = "duplication"
-	version     = "1.0.0"
+	version     = "1.1.0"
 	blockLines  = 10
 	maxWindows  = 500_000
 	maxFindings = 5000
@@ -140,6 +140,7 @@ func (idx *index) scan(ctx context.Context, paths []string, file int, data []byt
 				AnalyzerID: ID, RuleID: "duplicate-block", Category: analyzers.CategoryMaintainability, Severity: analyzers.SeverityMedium,
 				Title: "Repeated code block", Message: fmt.Sprintf("This block also starts at %s:%d.", paths[first.file], first.line),
 				Remediation:  "If both copies should change together, extract a shared function and test both callers.",
+				Metadata:     map[string]any{"first_file": paths[first.file], "first_line": first.line},
 				RelativePath: paths[file], StartLine: start, StartColumn: 1, EndLine: line,
 			})
 		} else {

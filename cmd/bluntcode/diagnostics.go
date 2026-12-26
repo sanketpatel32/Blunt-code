@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -9,14 +10,41 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"bluntcode/internal/analyzers"
+	"bluntcode/internal/analyzers/correctness"
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
 	"bluntcode/internal/redact"
 	"bluntcode/internal/scans"
 	"bluntcode/internal/workspace"
 )
+
+const bufferUsage = "bluntcode findings check-buffer <relative-path>"
+
+// The buffer comes through stdin. Never load project files or open scan history.
+func checkBuffer(args []string, input io.Reader, out, errOut io.Writer) int {
+	if len(args) != 1 || !safeDiagnosticPath(filepath.ToSlash(args[0])) {
+		fmt.Fprintln(errOut, "usage: "+bufferUsage)
+		return 2
+	}
+	data, err := io.ReadAll(io.LimitReader(input, correctness.MaxBytes+1))
+	if err != nil || len(data) > correctness.MaxBytes || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		fmt.Fprintln(errOut, "Expected up to 2 MiB of UTF-8 text on stdin.")
+		return 3
+	}
+	rows, ok := correctness.CheckBuffer(filepath.ToSlash(args[0]), data)
+	if !ok {
+		fmt.Fprintln(errOut, "Incomplete preview. Check the configuration syntax or finding limit.")
+		return 3
+	}
+	analyzers.SetFingerprints(rows)
+	if writeDiagnostics(out, scanSummary{state: "preview", profile: "source", findings: rows}) != nil {
+		return 3
+	}
+	return 0
+}
 
 const savedUsage = "bluntcode findings diagnostics <workspace-path> [--scan <id>] [--file <relative-path>] [--analyzer <id>] [--rule <id>] [--severity <spec>] [--limit N]"
 
@@ -114,6 +142,9 @@ type diagnosticSnapshot struct {
 }
 
 type editorDiagnostic struct {
+	Hint        string             `json:"hint,omitempty"`
+	FirstLine   int                `json:"first_line,omitempty"`
+	FirstFile   string             `json:"first_file,omitempty"`
 	File        string             `json:"file"`
 	Line        int                `json:"line"`
 	Column      int                `json:"column"`
@@ -122,6 +153,39 @@ type editorDiagnostic struct {
 	Rule        string             `json:"rule"`
 	Title       string             `json:"title"`
 	Fingerprint string             `json:"fingerprint"`
+}
+
+func safeDiagnosticPath(file string) bool {
+	return filepath.IsLocal(file) && file != "." && !strings.ContainsAny(file, ":\\") &&
+		filepath.ToSlash(filepath.Clean(file)) == file && terminalSafe(file) == file && redact.Credentials(file) == file
+}
+
+// These built-ins provide fixed guidance. Never pass through arbitrary tool metadata.
+func addGuidance(row *editorDiagnostic, f analyzers.Finding) {
+	switch f.AnalyzerID {
+	case "structure", "correctness", "duplication":
+		row.Hint = terminalSafe(redact.Credentials(f.Remediation))
+	default:
+		return
+	}
+	var line int
+	switch n := f.Metadata["first_line"].(type) {
+	case int:
+		line = n
+	case float64:
+		line = int(n)
+	}
+	if line < 1 || line > analyzers.MaxSourceBytes {
+		return
+	}
+	path := row.File
+	if f.AnalyzerID == "duplication" {
+		path, _ = f.Metadata["first_file"].(string)
+		if !safeDiagnosticPath(path) {
+			return
+		}
+	}
+	row.FirstLine, row.FirstFile = line, path
 }
 
 func writeDiagnostics(w io.Writer, s scanSummary) error {
@@ -147,15 +211,16 @@ func writeFilteredDiagnostics(w io.Writer, s scanSummary, filter diagnosticFilte
 			(!filter.severity.Empty() && !filter.severity.Matches(f.Severity)) {
 			continue
 		}
-		if !filepath.IsLocal(file) || file == "." || strings.ContainsAny(file, ":\\") ||
-			filepath.ToSlash(filepath.Clean(file)) != file || terminalSafe(file) != file || redact.Credentials(file) != file {
+		if !safeDiagnosticPath(file) {
 			continue
 		}
-		snapshot.Diagnostics = append(snapshot.Diagnostics, editorDiagnostic{
+		row := editorDiagnostic{
 			File: file, Line: max(1, f.StartLine), Column: max(1, f.StartColumn), Severity: f.Severity,
 			Analyzer: f.AnalyzerID, Rule: terminalSafe(redact.Credentials(f.RuleID)),
 			Title: terminalSafe(redact.Credentials(f.Title)), Fingerprint: f.Fingerprint,
-		})
+		}
+		addGuidance(&row, f)
+		snapshot.Diagnostics = append(snapshot.Diagnostics, row)
 	}
 	snapshot.Matched = len(snapshot.Diagnostics)
 	if filter.limit > 0 {

@@ -19,6 +19,17 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.67.0] - 2026-12-27
+
+### Added
+- Preview conflicts and configuration issues in the current editor buffer without saving, starting a project scan or changing history. The CLI accepts the same input via `findings check-buffer`.
+- Catch repeated dotenv assignments, duplicate keys in JSON with comments, import capitalization mismatches, Go self-assignments and cleanup deferred before checking the acquisition error.
+- Editor diagnostics now include built-in fix guidance and links to the original key, assignment or repeated code block when available.
+
+### Fixed
+- Type-only re-exports no longer create runtime import cycles. JSX and TSX projects keep React as a possible runtime dependency.
+- The secrets detector reports incomplete coverage for unreadable or truncated files and finding limits instead of silently treating those checks as complete.
+
 ## [0.66.0] - 2026-12-27
 
 ### Added

@@ -65,11 +65,23 @@ func (p *project) readGo(file string, data []byte) bool {
 			if !declared[n] {
 				pkg.references[n.Name] = true
 			}
+		case *ast.AssignStmt:
+			if !skip && n.Tok == token.ASSIGN && len(n.Lhs) == 1 && len(n.Rhs) == 1 {
+				left, ok := n.Lhs[0].(*ast.Ident)
+				if ok && left.Name != "_" && identifier(n.Rhs[0]) == left.Name {
+					p.report(location{file, line(n.Pos())}, "self-assignment", analyzers.SeverityMedium, analyzers.CategoryCorrectness,
+						"Variable assigned to itself", "This assignment writes the current value back to the same variable.", "Remove the no-op or check whether the right side should use a different variable.")
+				}
+			}
 		case *ast.BlockStmt:
 			if skip {
 				return true
 			}
 			for i, stmt := range n.List {
+				if i >= 2 && earlyClose(n.List[i-2], n.List[i-1], stmt) {
+					p.report(location{file, line(n.List[i-1].Pos())}, "defer-before-error-check", analyzers.SeverityMedium, analyzers.CategoryCorrectness,
+						"Close deferred before checking the error", "Cleanup is registered even when acquisition fails. The returned resource may be nil.", "Handle the error before deferring Close on the returned resource.")
+				}
 				if _, returned := stmt.(*ast.ReturnStmt); !returned || i+1 == len(n.List) {
 					continue
 				}
@@ -84,6 +96,43 @@ func (p *project) readGo(file string, data []byte) bool {
 		return true
 	})
 	return true
+}
+
+func identifier(expr ast.Expr) string {
+	if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+// Require a direct two-result call, deferred Close on its first result and
+// an immediate nil check on its second result. No guesses across branches.
+func earlyClose(first, second, third ast.Stmt) bool {
+	d, ok := second.(*ast.DeferStmt)
+	if !ok || len(d.Call.Args) != 0 {
+		return false
+	}
+	sel, ok := d.Call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Close" {
+		return false
+	}
+	a, ok := first.(*ast.AssignStmt)
+	if !ok || len(a.Lhs) != 2 || len(a.Rhs) != 1 {
+		return false
+	}
+	if _, ok := a.Rhs[0].(*ast.CallExpr); !ok {
+		return false
+	}
+	resource, errID := identifier(a.Lhs[0]), identifier(a.Lhs[1])
+	if resource == "" || resource == "_" || errID == "" || errID == "_" || identifier(sel.X) != resource {
+		return false
+	}
+	guard, ok := third.(*ast.IfStmt)
+	if !ok || guard.Init != nil {
+		return false
+	}
+	cmp, ok := ast.Unparen(guard.Cond).(*ast.BinaryExpr)
+	return ok && cmp.Op == token.NEQ && ((identifier(cmp.X) == errID && identifier(cmp.Y) == "nil") || (identifier(cmp.Y) == errID && identifier(cmp.X) == "nil"))
 }
 
 func hasDirective(doc *ast.CommentGroup) bool {

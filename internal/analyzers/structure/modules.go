@@ -141,7 +141,7 @@ func readModule(data []byte) *module {
 		} else if !quoted(part) {
 			// Only explicit named imports give a complete list of consumed
 			// symbols. Default, namespace and barrel imports stay conservative.
-			named := part == "{" && t == "import"
+			named := part == "{"
 			wantName := false
 			allTypes, typeName := named, false
 			for n := 0; n < 512 && part != "" && part != ";" && part != "from"; n++ {
@@ -175,6 +175,9 @@ func readModule(data []byte) *module {
 				continue
 			}
 			r.typeOnly = r.typeOnly || allTypes && len(r.names) > 0
+			if t == "export" {
+				r.names = nil
+			} // Re-exports are opaque consumers.
 			part = next()
 		}
 		if !quoted(part) {
@@ -194,13 +197,15 @@ func quoted(t string) bool {
 	return len(t) > 2 && (t[0] == '\'' || t[0] == '"') && t[0] == t[len(t)-1]
 }
 
-func (p *project) resolve(file, spec string) string {
+// Resolve exact spelling first. A second lookup may suggest a unique
+// case-only match, without turning the broken import into a runtime edge.
+func resolve(file, spec string, lookup func(string) string) string {
 	if !strings.HasPrefix(spec, "./") && !strings.HasPrefix(spec, "../") {
 		return ""
 	}
 	base := path.Join(path.Dir(file), spec)
-	if p.modules[base] != nil {
-		return base
+	if exact := lookup(base); exact != "" {
+		return exact
 	}
 	switch path.Ext(base) {
 	case ".js", ".jsx", ".mjs", ".cjs":
@@ -208,7 +213,7 @@ func (p *project) resolve(file, spec string) string {
 	}
 	for _, stem := range []string{base, base + "/index"} {
 		for _, ext := range []string{".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"} {
-			if target := stem + ext; p.modules[target] != nil {
+			if target := lookup(stem + ext); target != "" {
 				return target
 			}
 		}
@@ -238,6 +243,22 @@ func packageName(spec string) string {
 
 func (p *project) analyzeModules(ctx context.Context) error {
 	files := slices.Sorted(maps.Keys(p.modules))
+	folded := make(map[string]string, len(files))
+	for _, file := range files {
+		key := strings.ToLower(file)
+		if _, exists := folded[key]; exists {
+			folded[key] = ""
+		} else {
+			folded[key] = file
+		}
+	}
+	exact := func(name string) string {
+		if p.modules[name] != nil {
+			return name
+		}
+		return ""
+	}
+	insensitive := func(name string) string { return folded[strings.ToLower(name)] }
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -249,6 +270,10 @@ func (p *project) analyzeModules(ctx context.Context) error {
 				owner.used = map[string]bool{}
 			}
 			owner.hasSource = true
+			// JSX transforms can insert a React runtime import at build time.
+			if strings.HasSuffix(strings.ToLower(file), ".tsx") || strings.HasSuffix(strings.ToLower(file), ".jsx") {
+				owner.used["react"] = true
+			}
 			owner.dynamic = owner.dynamic || m.dynamic
 		}
 		imports := map[string]bool{}
@@ -257,7 +282,18 @@ func (p *project) analyzeModules(ctx context.Context) error {
 			if owner != nil {
 				owner.used[packageName(r.spec)] = true
 			}
-			target := p.resolve(file, r.spec)
+			target := resolve(file, r.spec, exact)
+			if target == "" && !p.incomplete {
+				if match := resolve(file, r.spec, insensitive); match != "" {
+					p.report(location{file, r.line}, "import-case-mismatch", analyzers.SeverityMedium, analyzers.CategoryCorrectness,
+						"Import differs from the file name by case", fmt.Sprintf("The relative import only matches %s when case is ignored.", match),
+						"Match directory and file capitalization so the import works on case-sensitive systems.")
+					// A misspelled reference is evidence of use, not a reason to remove the module.
+					p.modules[match].imported = true
+					p.modules[match].opaque = true
+					continue
+				}
+			}
 			if target == "" {
 				if owner != nil && (strings.HasPrefix(r.spec, "@/") || strings.HasPrefix(r.spec, "~/") || strings.HasPrefix(r.spec, "#")) {
 					owner.aliases = true

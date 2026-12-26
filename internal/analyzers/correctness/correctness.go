@@ -20,7 +20,7 @@ import (
 
 const (
 	ID         = "correctness"
-	version    = "1.1.0"
+	version    = "1.2.0"
 	MaxBytes   = analyzers.MaxSourceBytes
 	maxPerFile = 500
 	maxPerScan = 10000
@@ -110,12 +110,15 @@ func Preview(path string, data []byte) []analyzers.Finding {
 }
 
 // CanVerify prevents a parse failure from looking like a fixed duplicate.
-// The normal scanner deliberately skips JSON with comments and YAML templates.
-func CanVerify(rule string, data []byte) bool {
+// Match the same dialect as the original check.
+func CanVerify(path, rule string, data []byte) bool {
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	switch rule {
 	case "duplicate-json-key":
-		return json.Valid(data)
+		return json.Valid(jsonInput(path, data))
+	case "duplicate-env-key":
+		_, valid := envKeys(path, data)
+		return valid
 	case "duplicate-yaml-key":
 		d := yaml.NewDecoder(bytes.NewReader(data))
 		for count := 0; ; count++ {
@@ -127,6 +130,24 @@ func CanVerify(rule string, data []byte) bool {
 	default:
 		return true
 	}
+}
+
+// A manual preview can distinguish an unsupported config from a clean one.
+// A complete conflict block takes precedence over parsing its broken syntax.
+func CheckBuffer(path string, data []byte) ([]analyzers.Finding, bool) {
+	rows := Preview(path, data)
+	if len(rows) > 0 {
+		return rows, len(rows) <= maxPerFile
+	}
+	switch {
+	case envFile(path):
+		return nil, CanVerify(path, "duplicate-env-key", data)
+	case strings.HasSuffix(strings.ToLower(path), ".json") || allowsComments(path):
+		return nil, CanVerify(path, "duplicate-json-key", data)
+	case strings.HasSuffix(strings.ToLower(path), ".yaml") || strings.HasSuffix(strings.ToLower(path), ".yml"):
+		return nil, CanVerify(path, "duplicate-yaml-key", data)
+	}
+	return nil, true
 }
 
 func checkFile(path string, data []byte, untrusted bool) []analyzers.Finding {
@@ -175,15 +196,21 @@ func checkFile(path string, data []byte, untrusted bool) []analyzers.Finding {
 	if len(rows) > 0 || !utf8.Valid(data) {
 		return rows
 	}
+	if envFile(path) {
+		findings, _ := envKeys(path, data)
+		return findings
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".yml", ".yaml":
 		return duplicateYAMLKeys(path, data)
-	case ".json":
+	case ".json", ".jsonc":
 	default:
 		return nil
 	}
 	// Some projects intentionally store JSON with comments in .json files.
 	// Only diagnose malformed syntax in manifests that require strict JSON.
+	original := data
+	data = jsonInput(path, data)
 	if !json.Valid(data) {
 		switch filepath.Base(path) {
 		case "package.json", "composer.json":
@@ -223,12 +250,12 @@ func checkFile(path string, data []byte, untrusted bool) []analyzers.Finding {
 			}}
 		}
 	}
-	return duplicateKeys(path, data)
+	return duplicateKeys(path, data, original)
 }
 
 // Token offsets identify quoted keys without retaining names or values in reports.
 // A separate map for each object lets array elements reuse field names.
-func duplicateKeys(path string, data []byte) []analyzers.Finding {
+func duplicateKeys(path string, data, original []byte) []analyzers.Finding {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var scopes []map[string]int
@@ -271,7 +298,7 @@ func duplicateKeys(path string, data []byte) []analyzers.Finding {
 					Remediation:  "Keep one value for this key or give the entries distinct names.",
 					RelativePath: path,
 					StartLine:    line,
-					StartColumn:  utf8.RuneCount(data[lineStart:keyStart]) + 1,
+					StartColumn:  utf8.RuneCount(original[lineStart:keyStart]) + 1,
 					EndLine:      line,
 					Metadata:     map[string]any{"first_line": first},
 				})

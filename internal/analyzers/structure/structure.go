@@ -20,7 +20,7 @@ import (
 
 const (
 	ID          = "structure"
-	version     = "1.0.0"
+	version     = "1.1.0"
 	maxBytes    = 64 << 20
 	maxFindings = 3000
 )
@@ -61,11 +61,15 @@ type project struct {
 }
 
 func (p *project) add(at location, rule string, severity analyzers.Severity, title, message, fix string) {
+	p.report(at, rule, severity, analyzers.CategoryMaintainability, title, message, fix)
+}
+
+func (p *project) report(at location, rule string, severity analyzers.Severity, category analyzers.Category, title, message, fix string) {
 	if len(p.rows) >= maxFindings {
 		p.truncated = true
 		return
 	}
-	p.rows = append(p.rows, analyzers.Finding{AnalyzerID: ID, RuleID: rule, Category: analyzers.CategoryMaintainability,
+	p.rows = append(p.rows, analyzers.Finding{AnalyzerID: ID, RuleID: rule, Category: category,
 		Severity: severity, Title: title, Message: message, Remediation: fix, RelativePath: at.file, StartLine: at.line, StartColumn: 1, EndLine: at.line})
 }
 
@@ -88,7 +92,7 @@ func (Adapter) Run(ctx context.Context, plan analyzers.AnalyzerPlan, _ analyzers
 			return result, err
 		}
 		rel := analyzers.RelativePath(root, file)
-		if strings.EqualFold(path.Ext(rel), ".json") && path.Base(rel) != "package.json" {
+		if (strings.EqualFold(path.Ext(rel), ".json") || strings.EqualFold(path.Ext(rel), ".jsonc")) && path.Base(rel) != "package.json" {
 			continue
 		}
 		data, err := analyzers.ReadSource(dir, rel)

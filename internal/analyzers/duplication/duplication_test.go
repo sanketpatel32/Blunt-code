@@ -49,7 +49,7 @@ func TestDuplicateLocationsAndCoverage(t *testing.T) {
 		t.Fatalf("%+v %v", rows, err)
 	}
 	row := rows[0]
-	if row.RelativePath != "second.ts" || row.StartLine != 2 || row.EndLine != 17 || !strings.Contains(row.Message, "first.ts:1") {
+	if row.Metadata["first_file"] != "first.ts" || row.Metadata["first_line"] != float64(1) || row.RelativePath != "second.ts" || row.StartLine != 2 || row.EndLine != 17 || !strings.Contains(row.Message, "first.ts:1") {
 		t.Fatalf("copy: %+v", row)
 	}
 	if err := analyzers.ValidateFinding(row); err != nil || row.Fingerprint == "" {

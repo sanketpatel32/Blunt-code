@@ -301,6 +301,9 @@ func TestRunReadsAtMostOneMiB(t *testing.T) {
 	if findings[0].StartLine != 1 {
 		t.Fatalf("finding line = %d, want 1", findings[0].StartLine)
 	}
+	if len(result.UnevaluatedPaths) != 1 || result.UnevaluatedPaths[0] != path || len(result.Warnings) == 0 {
+		t.Fatal("partial read must warn")
+	}
 	if strings.Contains(findings[0].Message, "ABCDE2") {
 		t.Fatal("found the secret planted beyond the read cap")
 	}
@@ -321,6 +324,9 @@ func TestRunPerFileCapAddsNote(t *testing.T) {
 	var env rawEnvelope
 	if err := json.Unmarshal(result.Stdout, &env); err != nil {
 		t.Fatal(err)
+	}
+	if len(result.UnevaluatedPaths) != 1 || len(result.Warnings) == 0 {
+		t.Fatal("per-file limit must warn")
 	}
 	if len(env.Diagnostics) != maxFindingsPerFile {
 		t.Fatalf("got %d diagnostics, want the per-file cap of %d", len(env.Diagnostics), maxFindingsPerFile)
@@ -353,6 +359,9 @@ func TestRunTotalCapAddsTruncationDiagnostic(t *testing.T) {
 	if len(env.Diagnostics) != maxFindingsPerRun {
 		t.Fatalf("got %d diagnostics, want the run cap of %d", len(env.Diagnostics), maxFindingsPerRun)
 	}
+	if len(result.UnevaluatedPaths) != 5 || len(result.Warnings) == 0 {
+		t.Fatalf("missing unscanned files: %d", len(result.UnevaluatedPaths))
+	}
 	if !env.Truncated || !hasNote(env.Notes, "scan truncated at the 5000-finding limit") {
 		t.Fatalf("missing total truncation diagnostic: truncated=%v notes=%v", env.Truncated, env.Notes)
 	}
@@ -380,4 +389,16 @@ func hasNote(notes []string, fragment string) bool {
 		}
 	}
 	return false
+}
+
+func TestExactReadCapAndUnreadableCoverage(t *testing.T) {
+	dir := t.TempDir()
+	exact := writeFile(t, dir, "exact.txt", strings.Repeat(" ", maxScanBytes))
+	if _, _, capped, err := readCapped(exact); err != nil || capped {
+		t.Fatal(err, capped)
+	}
+	result, err := New().Run(t.Context(), analyzers.AnalyzerPlan{Metadata: map[string]any{planKeyRoot: dir, planKeyFiles: []string{filepath.Join(dir, "missing.txt")}}}, nil)
+	if err != nil || len(result.Warnings) != 1 || len(result.UnevaluatedPaths) != 1 {
+		t.Fatal(err, result.Warnings)
+	}
 }

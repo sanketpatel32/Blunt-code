@@ -117,6 +117,8 @@ Set-Location Blunt-code
 
 Run **Blunt Code: Scan Folder** for one check or **Blunt Code: Start Scanning on Save** for continuous checks. Select a finding in **Problems** to jump to the line. **Copy Findings for Agent** puts the scan ID and visible finding references on your clipboard.
 
+**Before saving**, run **Blunt Code: Check Current File Without Saving** to preview merge conflicts, duplicate configuration entries and JSON manifest errors. Choose a result to jump to the line. The preview stays local and does not create a scan record. For project-wide checks such as import capitalization and Go cleanup mistakes, run a Local scan.
+
 **Review without rescanning.** Run **Blunt Code: Open Last Scan Without Scanning** or `bluntcode findings diagnostics .`. Check the saved timestamp before relying on a location. **Find and Open Issue** searches by file, title, analyzer or rule. **Toggle New Findings Since This Scan** hides existing findings until you toggle it off. **Pause Scanning on Save** keeps markers visible.
 
 **Compare two saved scans.** Use **Choose a Saved Scan** to open an older result. Run **Toggle New Findings Since This Scan** and choose a newer scan from the same folder and profile. **Filter Findings by File** narrows Problems to one file. Use **Copy Selected Findings for Agent** to share only the references you pick.
@@ -253,7 +255,7 @@ Pinned versions come from [internal/tools/manifest.json](https://github.com/sank
 
 | Analyzer | Type / OS | Languages & inputs | Checks |
 |---|---|---|---|
-| **Source checks** | Built-in (Win, Linux) | Selected text files up to 2 MiB | Complete Git conflict blocks, duplicate keys in JSON objects or YAML mappings, invalid syntax and non-object roots in `package.json` and `composer.json` |
+| **Source checks** | Built-in (Win, Linux) | Selected text files up to 2 MiB | Complete Git conflict blocks, duplicate JSON, JSONC, YAML and dotenv entries, invalid syntax and non-object roots in `package.json` and `composer.json` |
 | **Secrets** | Built-in (Win, Linux) | 40+ file types incl. `.env`, Dockerfile, YAML | AWS, GitHub, Slack, JWT, Stripe, OpenAI, Anthropic, Azure credentials with entropy & placeholder filtering |
 | **Pentest Suite** | Built-in (Win, Linux) | All source files | Static OWASP Top 10 pattern pass (injection sinks, weak crypto, debug endpoints) |
 | **TODO** | Built-in (Win, Linux) | Code & config comments | `TODO`/`FIXME`/`HACK`/`XXX`/`BUG` debt with owner attribution |
@@ -265,7 +267,7 @@ Pinned versions come from [internal/tools/manifest.json](https://github.com/sank
 | **OSV Scanner** `2.8.1` | Managed (Win, Linux) | Lockfiles & manifests | Known CVEs matched against local per-ecosystem OSV databases |
 | **Trivy** `0.77.0` | Managed (Win) | Dependencies, Dockerfile, YAML, JSON, TOML | CVEs, secrets, and misconfigs; excluded in untrusted diff/PR scans |
 | **Checkov** `3.4.17` | Managed (Win) | Terraform, Dockerfile, K8s, CloudFormation | IaC policy checks (`--skip-download`, Prisma/update checks off) |
-| **Project structure** | Built-in (Win, Linux) | Go, JS/TS, private npm packages | [Dead code, dependency usage and import cycles](docs/analyzers.md#project-structure) |
+| **Project structure** | Built-in (Win, Linux) | Go, JS/TS, private npm packages | [Go correctness, dead code, dependency usage, import casing and cycles](docs/analyzers.md#project-structure) |
 | **Duplicate code** | Built-in (Win, Linux) | Python, JS/TS | [Repeated blocks of 10 or more lines](docs/analyzers.md#duplicate-code-and-complexity), with both locations |
 | **DAST Probe** | Built-in (Win, Linux) | `--target <url>` | Live HTTP probe (security headers, CSP, CORS reflection, banners, exposed paths); loopback-only in offline mode |
 

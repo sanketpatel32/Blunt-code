@@ -49,13 +49,35 @@ function scan(root, configured, done, mode = 'scan', jobs = 1) {
   })
 }
 
+// Keep unsaved text off the command line, disk and project scan history.
+function previewBuffer(configured, file, text) {
+  return new Promise((resolve, reject) => {
+    const fail = () => reject(Error('Cannot preview this file. Check the format, 2 MiB limit and Blunt Code version (0.67+).'))
+    const child = execFile(executable(configured), ['findings', 'check-buffer', file],
+      { cwd: os.homedir(), windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 15000 }, (error, stdout) => {
+        if (error) return fail()
+        try {
+          const result = JSON.parse(stdout)
+          if (result.state !== 'preview' || !Array.isArray(result.diagnostics)) return fail()
+          resolve(result.diagnostics)
+        } catch { fail() }
+      })
+    child.stdin.on('error', fail)
+    child.stdin.end(text, 'utf8')
+  })
+}
+
+function safeFile(file) {
+  return typeof file === 'string' && !/[:\\\x00-\x1f]/.test(file) &&
+    file.split('/').every(p => p && p !== '.' && p !== '..')
+}
+
 function visibleRows(report, minimum) {
-  return report.diagnostics.filter(row => typeof row.file === 'string' &&
-    !/[:\\\x00-\x1f]/.test(row.file) && row.file.split('/').every(p => p && p !== '.' && p !== '..') &&
+  return report.diagnostics.filter(row => safeFile(row.file) &&
     levels.indexOf(row.severity) >= Math.max(0, levels.indexOf(minimum)))
 }
 
-function setup(v, context, run = scan) {
+function setup(v, context, run = scan, preview = previewBuffer) {
   const { workspace, window } = v
   const problems = v.languages.createDiagnosticCollection('bluntcode')
   const status = window.createStatusBarItem(v.StatusBarAlignment.Left, 10)
@@ -79,7 +101,12 @@ function setup(v, context, run = scan) {
       const line = Math.max(0, row.line - 1)
       const col = Math.max(0, row.column - 1)
       const item = new v.Diagnostic(new v.Range(line, col, line, col + 1),
-        row.title || row.rule || row.analyzer, severity[levels.indexOf(row.severity)])
+        [row.title || row.rule || row.analyzer, row.hint].filter(Boolean).join('\n'), severity[levels.indexOf(row.severity)])
+      if (safeFile(row.first_file) && Number.isSafeInteger(row.first_line) && row.first_line > 0) {
+        const first = row.first_line - 1
+        const location = new v.Location(v.Uri.joinPath(folder.uri, row.first_file), new v.Range(first, 0, first, 1))
+        item.relatedInformation = [new v.DiagnosticRelatedInformation(location, 'First occurrence')]
+      }
       item.source = 'Blunt Code'
       item.code = row.analyzer + '/' + row.rule
       if (!groups.has(row.file)) groups.set(row.file, [])
@@ -95,6 +122,35 @@ function setup(v, context, run = scan) {
       (baseline ? ' · Since scan ' + baseline.id : '') + ' · ' + report.duration_ms + ' ms · ' + (watching ? 'Scanning on save' : 'Manual') +
       (!baseline && delta?.available ? ' · ' + delta.new + ' new, ' + delta.fixed + ' fixed' : '') +
       '\nShowing ' + visible.length + ' of ' + report.total_findings + ' findings. Click for Problems.'
+  }
+
+  async function checkCurrent() {
+    if (!workspace.isTrusted) return
+    const doc = window.activeTextEditor?.document
+    const root = doc?.uri.scheme === 'file' && workspace.getWorkspaceFolder(doc.uri)
+    if (!root) return window.showInformationMessage('Open a file in a trusted local folder first.')
+    const file = path.relative(root.uri.fsPath, doc.uri.fsPath).split(path.sep).join('/')
+    const version = doc.version
+    const stale = () => doc.isClosed || window.activeTextEditor?.document !== doc || version !== doc.version
+    if (doc.offsetAt(doc.lineAt(doc.lineCount - 1).range.end) > 2 * 1024 * 1024) {
+      return window.showWarningMessage('The file exceeds the 2 MiB preview limit.')
+    }
+    let issues
+    try {
+      issues = await preview(workspace.getConfiguration('bluntcode', doc.uri).get('executable'), file, doc.getText())
+    } catch (error) {
+      return window.showWarningMessage(error.message)
+    }
+    if (stale()) return
+    if (!issues.length) return window.showInformationMessage('No conflict or supported configuration issue detected in this buffer. Project checks were not run.')
+    const choices = issues.map(row => ({
+      label: row.title, description: 'Line ' + row.line + (row.first_line ? ' · first on line ' + row.first_line : ''),
+      detail: row.hint, row
+    }))
+    const pick = await window.showQuickPick(choices, { placeHolder: 'Unsaved preview · jump to a source issue' })
+    if (!pick || stale()) return
+    const { line, column } = pick.row
+    await window.showTextDocument(doc, { selection: new v.Range(line - 1, column - 1, line - 1, column) })
   }
 
   function stop() {
@@ -240,6 +296,7 @@ function setup(v, context, run = scan) {
   }
   const command = (id, fn) => v.commands.registerCommand('bluntcode.' + id, fn)
   context.subscriptions.push({dispose: stop}, status, problems,
+    command('checkCurrent', checkCurrent),
     command('scan', () => select('scan')), command('start', () => select('start')),
     command('saved', () => select('saved')), command('pause', pause),
     command('history', () => select('history')), command('focus', focusFile),
@@ -254,4 +311,4 @@ function setup(v, context, run = scan) {
     workspace.onDidChangeConfiguration(e => { if (report && !failure && !running && e.affectsConfiguration('bluntcode.minimumSeverity')) render() }))
 }
 
-module.exports = { activate: context => setup(require('vscode'), context), setup, scan, visibleRows }
+module.exports = { activate: context => setup(require('vscode'), context), setup, scan, visibleRows, previewBuffer }

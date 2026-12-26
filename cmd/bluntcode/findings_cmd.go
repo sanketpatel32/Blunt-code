@@ -25,6 +25,7 @@ func printFindingsHelp(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  "+savedUsage)
+	fmt.Fprintln(w, "  "+bufferUsage+"  preview source checks from stdin without saving")
 	fmt.Fprintln(w, "  bluntcode findings search <query> [--workspace <id|path>] [--severity <sev>] [--analyzer <id>] [--limit N] [--json]")
 	fmt.Fprintln(w, "  bluntcode findings list <scan-id|workspace-path> [--severity <sev>] [--analyzer <id>] [--format text|json|jsonl|csv] [--output <file>]")
 	fmt.Fprintln(w, "  bluntcode findings preview <scan-id> <finding-id> [--lines N] [--json]")
@@ -43,6 +44,9 @@ func runFindings(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	if args[0] == "check-buffer" {
+		return checkBuffer(args[1:], os.Stdin, stdout, stderr)
+	}
 	app, release, err := openDBOnly()
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode findings: %v\n", err)

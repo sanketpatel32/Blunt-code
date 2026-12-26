@@ -14,7 +14,7 @@ test('limits editor paths and filters by severity', () => {
   assert.deepEqual(visibleRows(report, 'high'), [])
 })
 
-function harness() {
+function harness(preview) {
   const folder = { name:'demo', uri:{ scheme:'file', fsPath:'/demo' } }
   const commands = {}, events = {}, runs = [], status = { show(){}, hide(){} }
   const settings = { minimumSeverity:'info', saveDelay:1 }
@@ -27,10 +27,13 @@ function harness() {
   for (const key of ['SaveTextDocument','CreateFiles','DeleteFiles','RenameFiles','ChangeWorkspaceFolders','ChangeConfiguration']) {
     workspace['onDid' + key] = fn => { events[key] = fn }
   }
+  const window = h.window = {createStatusBarItem:() => status, showInformationMessage:m => { h.info = m },
+    showWarningMessage:m => { h.warning = m },
+      showQuickPick:(items, options) => h.pick ? h.pick(items, options) : items[0], showTextDocument:(uri, options) => { h.opened = [uri, options.selection.coords] }}
   setup({
-    workspace,
-    window:{createStatusBarItem:() => status, showInformationMessage:m => { h.info = m },
-      showQuickPick:(items, options) => h.pick ? h.pick(items, options) : items[0], showTextDocument:(uri, options) => { h.opened = [uri, options.selection.coords] }},
+    workspace, window,
+    Location:class { constructor(uri, range) { Object.assign(this,{uri,range}) } },
+    DiagnosticRelatedInformation:class { constructor(location, message) { Object.assign(this,{location,message}) } },
     languages:{createDiagnosticCollection:() => ({
       clear:() => { h.entries = [] }, set:entries => { h.entries = entries }
     })},
@@ -40,7 +43,7 @@ function harness() {
     Range:class { constructor(...args) { this.coords = args } },
     Diagnostic:class { constructor(range, message, severity) { Object.assign(this,{range,message,severity}) } },
     Uri:{joinPath:(base,file) => base.fsPath + '/' + file}
-  }, {subscriptions:[]}, (root, exe, done, mode) => { h.modes.push(mode); runs.push(done) })
+  }, {subscriptions:[]}, (root, exe, done, mode) => { h.modes.push(mode); runs.push(done) }, preview)
   return h
 }
 
@@ -223,4 +226,40 @@ test('do not copy stale or cancelled selections', async () => {
   choose()
   await old
   assert.equal(h.clip, undefined)
+})
+
+test('editor shows guidance and a safe clickable original location', async () => {
+  const h = harness()
+  await h.commands.scan()
+  h.runs[0](null, {...report,diagnostics:[
+    {...row,hint:'Keep one entry.',first_file:'lib/other.yaml',first_line:2},
+    {...row,first_file:'../outside',first_line:1}
+  ]})
+  const [a,b] = h.entries[0][1]
+  assert.match(a.message,/Keep one entry/)
+  assert.equal(a.relatedInformation[0].location.uri,'/demo/lib/other.yaml')
+  assert.deepEqual(a.relatedInformation[0].location.range.coords,[1,0,1,1])
+  assert.equal(b.relatedInformation,undefined)
+})
+
+test('buffer preview uses unsaved text and drops stale replies without scheduling scans', async () => {
+  const h = harness(async (_,file,text) => {
+    assert.equal(file,row.file)
+    assert.equal(text,'unsaved')
+    return [row]
+  })
+  const doc = {
+    uri:{scheme:'file',folder:h.folder,fsPath:'/demo/'+row.file},
+    lineCount:1, lineAt:()=>({range:{end:8}}), offsetAt:()=>8,
+    version:1, getText:()=>'unsaved'
+  }
+  h.window.activeTextEditor = {document:doc}
+  const old = h.commands.checkCurrent()
+  doc.version++
+  await old
+  assert.equal(h.opened,undefined)
+  await h.commands.checkCurrent()
+  assert.deepEqual(h.opened[1],[2,1,2,2])
+  assert.equal(h.runs.length,0)
+  assert.equal(h.clip,undefined)
 })

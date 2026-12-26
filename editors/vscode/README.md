@@ -1,11 +1,17 @@
 # Blunt Code
 
-See local code quality findings in Problems while you work. Requires the [Blunt Code CLI](https://github.com/sanketpatel32/Blunt-code#install) 0.66 or newer on Windows or Linux. The extension uses no runtime npm packages.
+See local code quality findings in Problems while you work. Requires the [Blunt Code CLI](https://github.com/sanketpatel32/Blunt-code#install) 0.67 or newer on Windows or Linux. The extension uses no runtime npm packages.
 
 1. Open a trusted local folder. If the CLI is portable, set `bluntcode.executable` to its absolute path in user settings.
 2. Run **Blunt Code: Scan Folder** or **Blunt Code: Start Scanning on Save**. Choose one folder if the workspace has several.
 3. Click the status bar count to open Problems. Select a finding to jump to the source. Set `bluntcode.minimumSeverity` to filter results and `bluntcode.saveDelay` to adjust how long to wait after edits.
 4. Use **Blunt Code: Stop Scanning and Clear Problems** to end the session. Scanning on save is off again after reloading the window.
+
+## Before saving
+
+Run **Blunt Code: Check Current File Without Saving** in a trusted local folder. It checks up to 2 MiB of editor text for unresolved conflicts, duplicate configuration entries and JSON manifest errors. Pick an issue to jump to the line. The CLI reads the text through stdin without writing it to disk or adding to scan history. Project-wide checks require a saved scan.
+
+In Problems, built-in diagnostics can include a fix hint. Expand a duplicate key, assignment or repeated code finding to open the first occurrence when available.
 
 ## Review a scan
 

@@ -24,7 +24,7 @@ func TestJSONScopes(t *testing.T) {
 		t.Fatalf("wrong duplicate location: %+v", rows)
 	}
 	for _, data := range []string{`[{"a":0},{"a":1}]`, `{"a":1,"A":2}`, `{"a":{"a":"a"}}`, `{"a":1,"a":2,}`, `{"x":"\\\"","x:y":2}`} {
-		if got := checkFile("tsconfig.json", []byte(data), false); len(got) != 0 {
+		if got := checkFile("data.json", []byte(data), false); len(got) != 0 {
 			t.Errorf("false positive for %q: %+v", data, got)
 		}
 	}
@@ -127,5 +127,49 @@ func TestAdapterSelectionAndLimits(t *testing.T) {
 	cancel()
 	if _, err := a.Run(cancelled, plan, nil); err != context.Canceled {
 		t.Errorf("want cancellation, got %v", err)
+	}
+}
+
+func TestConfigDialects(t *testing.T) {
+	input := []byte("{\r\n  \"url\": \"https://host/*inside*/\", // comment\n  /* café */ \"u\\u0072l\": [1,2,],\n}")
+	for _, name := range []string{"biome.jsonc", "tsconfig.json", "tsconfig.app.json", "jsconfig.json", ".vscode/settings.json"} {
+		rows := Preview(name, input)
+		if len(rows) != 1 || rows[0].RuleID != "duplicate-json-key" || rows[0].StartLine != 3 || rows[0].StartColumn != 14 || rows[0].Metadata["first_line"] != 2 {
+			t.Fatalf("%s: %+v", name, rows)
+		}
+		if !CanVerify(name, "duplicate-json-key", []byte("{/* ok */ \"v\":1,}")) {
+			t.Fatal(name)
+		}
+	}
+	if rows := Preview(".vscode/package.json", input); len(rows) != 1 || rows[0].RuleID != "invalid-manifest" {
+		t.Fatal(rows)
+	}
+	for _, bad := range []string{"{,}", "[1,,]", "{/* unterminated", "{\"a\":1,\"a\":,}"} {
+		if _, ok := CheckBuffer("code.jsonc", []byte(bad)); ok {
+			t.Fatal(bad)
+		}
+	}
+	if CanVerify("config.json", "duplicate-json-key", input) {
+		t.Fatal("comments accepted in strict JSON")
+	}
+}
+
+func TestEnvScopesAndPrivacy(t *testing.T) {
+	for _, name := range []string{".env", ".env.local", "app.env"} {
+		rows := Preview(name, []byte("#PRIVATE_KEY_NAME=x\nPRIVATE_KEY_NAME=first\nexport PRIVATE_KEY_NAME=\"hidden=value\" # ok\nprivate_key_name=z"))
+		if len(rows) != 1 || rows[0].RuleID != "duplicate-env-key" || rows[0].StartLine != 3 || rows[0].StartColumn != 8 || rows[0].Metadata["first_line"] != 2 {
+			t.Fatal(rows)
+		}
+		if strings.Contains(rows[0].Message, "PRIVATE") || strings.Contains(rows[0].Message, "hidden") {
+			t.Fatal("value disclosure")
+		}
+	}
+	for _, input := range []string{"TEXT=\"start\nA=1\nA=2\nend\"", "A=1\nA=2\n{{template}}", "A=1\nA=\"broken"} {
+		if _, ok := CheckBuffer(".env", []byte(input)); ok {
+			t.Fatal("ambiguous dotenv accepted")
+		}
+	}
+	if got := Preview("setup.sh", []byte("A=1\nA=2")); len(got) > 0 {
+		t.Fatal(got)
 	}
 }

@@ -38,6 +38,7 @@ func New(db *database.DB, work core.Workspace, profile string, scan func(context
 }
 
 type issue struct {
+	FirstLine   int    `json:"first_line,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 	Analyzer    string `json:"analyzer"`
 	Rule        string `json:"rule"`
@@ -149,6 +150,7 @@ func (s *Server) fresh(ctx context.Context, incremental bool) (core.Scan, error)
 func (s *Server) available(ctx context.Context, id string, args arguments) ([]issue, error) {
 	rows, err := s.db.SQL.QueryContext(ctx, `SELECT f.fingerprint,f.analyzer_id,coalesce(f.rule_id,''),f.severity,coalesce(f.relative_path,''),
  coalesce(min(f.start_line),0),coalesce(f.start_column,0),substr(f.message,1,512),substr(coalesce(f.remediation,''),1,512),
+ CASE WHEN f.analyzer_id='correctness' AND json_valid(f.metadata_json) THEN coalesce(CAST(json_extract(f.metadata_json,'$.first_line') AS INTEGER),0) ELSE 0 END,
  count(*), (f.analyzer_id IN ('correctness','ruff','biome') AND coalesce(f.relative_path,'')<>'' AND coalesce(f.rule_id,'')<>'' AND c.fingerprint IS NULL) AS claimable
  FROM findings f LEFT JOIN agent_claims c ON c.workspace_id=? AND c.expires_at>?
  AND (c.relative_path=f.relative_path OR (c.relative_path IS NULL AND c.fingerprint=f.fingerprint))
@@ -169,7 +171,7 @@ func (s *Server) available(ctx context.Context, id string, args arguments) ([]is
 	issues := []issue{}
 	for rows.Next() {
 		var item issue
-		if err := rows.Scan(&item.Fingerprint, &item.Analyzer, &item.Rule, &item.Severity, &item.File, &item.Line, &item.Column, &item.Message, &item.Hint, &item.Occurrences, &item.Claimable); err != nil {
+		if err := rows.Scan(&item.Fingerprint, &item.Analyzer, &item.Rule, &item.Severity, &item.File, &item.Line, &item.Column, &item.Message, &item.Hint, &item.FirstLine, &item.Occurrences, &item.Claimable); err != nil {
 			return nil, errStorage
 		}
 		if !filepath.IsLocal(item.File) || strings.ContainsAny(item.File, "\r\n\x00") || redact.Credentials(item.File) != item.File {
@@ -180,9 +182,12 @@ func (s *Server) available(ctx context.Context, id string, args arguments) ([]is
 			item.Rule = rule
 			item.Claimable = false
 		}
-		// Additional analyzers can quote source, matched credentials or logs.
-		// Expose only the rule and location for these diagnostics.
+		// Structure and duplication provide fixed hints. Keep raw source,
+		// external tool logs and credential previews out of the response.
 		switch item.Analyzer {
+		case "structure", "duplication":
+			item.Message = "Review this rule in the local report."
+			item.Hint = redact.Credentials(item.Hint)
 		case correctness.ID, "ruff", "biome":
 			item.Message = redact.Credentials(item.Message)
 			item.Hint = redact.Credentials(item.Hint)
@@ -516,7 +521,7 @@ func validEdit(c *claim, data []byte) bool {
 	lower := strings.ToLower(string(data))
 	switch c.Analyzer {
 	case correctness.ID:
-		return !strings.Contains(lower, "bluntcode:ignore") && correctness.CanVerify(c.Rule, data)
+		return !strings.Contains(lower, "bluntcode:ignore") && correctness.CanVerify(c.File, c.Rule, data)
 	case "ruff":
 		return !strings.Contains(lower, "noqa")
 	case "biome":

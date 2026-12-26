@@ -9,6 +9,9 @@ Run `bluntcode agent scan . --profile local` from the project root. Use the retu
 
 | Rule | What it reports |
 |---|---|
+| `import-case-mismatch` | A relative JS or TS import resolves only after ignoring capitalization. Check each path segment before deploying to a case-sensitive system. |
+| `self-assignment` | A Go assignment such as `x = x` writes the same variable back to itself. |
+| `defer-before-error-check` | A Go call returns a resource and error, immediately followed by `defer resource.Close()` and a check of the same error against nil. Check that the resource is valid before registering cleanup. |
 | `import-cycle` | A chain of relative JavaScript or TypeScript imports that leads back to an active module. The finding points to the closing import. |
 | `unreachable-statement` | A statement immediately after a Go return in the same block. Labeled statements are skipped. |
 | `unused-function` | An unexported Go function whose identifier has no other reference in selected files of the same package. Methods, entry points and test helpers are skipped. |
@@ -18,7 +21,9 @@ Run `bluntcode agent scan . --profile local` from the project root. Use the retu
 | `high-fan-out` | A file with at least 25 direct imports in Go or 25 distinct module paths in JavaScript or TypeScript. |
 | `long-function` | A Go function or method longer than 100 lines, including comments and blank lines. |
 
-Cycles and unreachable statements have medium severity. The other findings are low-severity review suggestions. Check build tags, generated callers, package entry points, path aliases, plugins and framework conventions before removing anything. The Go checker reads syntax without type checking. The JavaScript and TypeScript checker recognizes common literal imports, re-exports and `require` calls. Type-only imports and lazy `import()` calls count as usage without adding a runtime cycle edge.
+The three correctness checks, cycles and unreachable statements have medium severity. The other findings are low-severity review suggestions. Check build tags, generated callers, package entry points, path aliases, plugins and framework conventions before removing anything. The Go checker reads syntax without type checking. The JavaScript and TypeScript checker recognizes common literal imports, re-exports and `require` calls. Type-only imports and lazy `import()` calls count as usage without adding a runtime cycle edge.
+
+The Go checks use syntax, skip tests and generated files, and do not prove the resource can be nil. Import casing checks use selected modules only. They skip ambiguous case matches and incomplete project graphs. Type-only re-exports do not add runtime edges. A selected JSX or TSX file counts as possible use of React because a JSX transform can insert that import.
 
 Unused export, module and dependency suggestions require `"private": true` in the nearest selected `package.json`. Nonliteral imports can disable those suggestions. Read failures and parse errors in Go suppress unused-code suggestions. The analyzer limits reads to 2 MiB per file and 64 MiB total, bounds the file set and import graph, and caps results at 3,000 findings.
 
@@ -54,9 +59,17 @@ Local, Standard, Deep and Security scans run the correctness analyzer on selecte
 
 YAML checks compare string keys within one mapping. Separate documents, nested mappings and list elements can reuse keys. The checker does not expand aliases or merge keys and skips YAML it cannot parse, including unrendered templates.
 
-Each JSON object has its own key scope. Escaped spellings of the same key count as duplicates. Nonstandard JSON dialects with comments or trailing commas are outside the duplicate check.
+Each JSON object has its own key scope. Escaped spellings of the same key count as duplicates. The checker accepts comments and trailing commas in `.jsonc`, `tsconfig.json`, `tsconfig.*.json`, `jsconfig.json` and selected JSON files under `.vscode`. Strict package and Composer manifests still reject them. The checker preserves the source locations of keys and skips unsupported syntax in other JSON files.
+
+The `duplicate-env-key` rule compares case-sensitive assignment names in a single `.env`, `.env.*` or `*.env` file. It handles optional `export`, comments and quoted single-line values. It skips complex or multiline files rather than interpreting shell syntax. It reports line numbers without quoting variable names or values.
+
+The editor and CLI can [preview source checks](CLI.md#editor-diagnostics) on unsaved UTF-8 text. Duplicate keys and assignments carry the first occurrence line. Repeated code blocks also include the original file when available.
 
 The analyzer reports at most 500 findings per file and 10,000 per run. An unreadable or oversized input or a finding limit produces a coverage warning. Binary files are skipped. Findings include source positions, without copying key names or values into reports.
+
+## Secrets coverage
+
+The built-in secrets detector examines up to 1 MiB of each source file. It keeps matches found in that prefix. Unreadable files, additional content beyond the limit, and more than 50 findings in a file or 5,000 in a run now produce an incomplete coverage warning. A file of exactly 1 MiB is within the limit. Check coverage before relying on a clean result.
 
 ## Managed tool platform matrix
 

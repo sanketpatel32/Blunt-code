@@ -149,3 +149,34 @@ func TestWatchDependencyInputs(t *testing.T) {
 		t.Fatal(before)
 	}
 }
+
+func TestBufferOnly(t *testing.T) {
+	var out, errs bytes.Buffer
+	if code := checkBuffer([]string{".env.local"}, strings.NewReader("HIDDEN=one\nHIDDEN=two\n"), &out, &errs); code != 0 {
+		t.Fatal(code, errs.String())
+	}
+	var snap diagnosticSnapshot
+	if json.Unmarshal(out.Bytes(), &snap) != nil || snap.State != "preview" || snap.ScanID != "" || len(snap.Diagnostics) != 1 || strings.Contains(out.String(), "HIDDEN") {
+		t.Fatal(out.String())
+	}
+	d := snap.Diagnostics[0]
+	if d.FirstLine != 1 || d.FirstFile != ".env.local" || d.Line != 2 || d.Hint == "" {
+		t.Fatal(d)
+	}
+	for _, pair := range [][2]string{{"../outside", "a"}, {"x.jsonc", "[1,,]"}, {"x.json", "{}" + "\x00"}, {".env", "K=\"missing"}} {
+		out.Reset()
+		if code := checkBuffer([]string{pair[0]}, strings.NewReader(pair[1]), &out, &errs); code == 0 || out.Len() != 0 {
+			t.Fatal(pair, code)
+		}
+	}
+}
+
+func TestRelatedLocationsAreBounded(t *testing.T) {
+	for _, file := range []string{"../outside", "C:/foo", "/root", "safe/a.ts"} {
+		var row editorDiagnostic
+		addGuidance(&row, analyzers.Finding{AnalyzerID: "duplication", Metadata: map[string]any{"first_file": file, "first_line": float64(7)}})
+		if (row.FirstLine == 7 && row.FirstFile == file) != (file == "safe/a.ts") {
+			t.Fatal(file, row)
+		}
+	}
+}
