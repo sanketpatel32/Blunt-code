@@ -18,38 +18,36 @@ two different kinds of third-party software:
    recompile any of them. Each tool is used under its own upstream license,
    listed below for the exact version that release pins.
 
-Everything in this file was checked against the upstream license files and
-package metadata for the versions pinned in `internal/tools/manifest.json` and
-`go.mod` / `web/package-lock.json` at Blunt Code 0.50.0. When a pin changes,
-update the matching row here in the same commit.
+The version sources are `internal/tools/manifest.json`, `go.mod` and
+`web/package-lock.json`. Update the matching row here whenever a pin changes.
 
 ## 1. Managed analyzer tools (downloaded at install time, not redistributed)
 
 | Tool | Pinned version | License (SPDX) | Upstream source | License text |
 | :--- | :--- | :--- | :--- | :--- |
-| Ruff | 0.16.0 | MIT | [astral-sh/ruff](https://github.com/astral-sh/ruff/releases/tag/0.16.0) | [LICENSE](https://github.com/astral-sh/ruff/blob/0.16.0/LICENSE) |
-| Biome | 2.5.6 | MIT OR Apache-2.0 | [biomejs/biome](https://github.com/biomejs/biome/releases/tag/%40biomejs%2Fbiome%402.5.6) | [LICENSE-MIT](https://github.com/biomejs/biome/blob/%40biomejs/biome%402.5.6/LICENSE-MIT), [LICENSE-APACHE](https://github.com/biomejs/biome/blob/%40biomejs/biome%402.5.6/LICENSE-APACHE) |
+| Ruff | 0.17.8 | MIT | [astral-sh/ruff](https://github.com/astral-sh/ruff/releases/tag/0.17.8) | [LICENSE](https://github.com/astral-sh/ruff/blob/0.17.8/LICENSE) |
+| Biome | 2.6.12 | MIT OR Apache-2.0 | [biomejs/biome](https://github.com/biomejs/biome/releases/tag/%40biomejs%2Fbiome%402.6.12) | [LICENSE-MIT](https://github.com/biomejs/biome/blob/%40biomejs/biome%402.6.12/LICENSE-MIT), [LICENSE-APACHE](https://github.com/biomejs/biome/blob/%40biomejs/biome%402.6.12/LICENSE-APACHE) |
 | Gitleaks | 8.30.1 | MIT | [gitleaks/gitleaks](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) | [LICENSE](https://github.com/gitleaks/gitleaks/blob/v8.30.1/LICENSE) |
-| OSV-Scanner | 2.5.1 | Apache-2.0 | [google/osv-scanner](https://github.com/google/osv-scanner/releases/tag/v2.5.1) | [LICENSE](https://github.com/google/osv-scanner/blob/v2.5.1/LICENSE) |
-| Trivy | 0.74.0 | Apache-2.0 | [aquasecurity/trivy](https://github.com/aquasecurity/trivy/releases/tag/v0.74.0) | [LICENSE](https://github.com/aquasecurity/trivy/blob/v0.74.0/LICENSE) |
-| Checkov | 3.3.16 | Apache-2.0 | [PyPI `checkov==3.3.16`](https://pypi.org/project/checkov/3.3.16/) | [LICENSE](https://github.com/bridgecrewio/checkov/blob/3.3.16/LICENSE) |
-| uv | 0.11.16 | MIT OR Apache-2.0 | [astral-sh/uv](https://github.com/astral-sh/uv/releases/tag/0.11.16) | [LICENSE-MIT](https://github.com/astral-sh/uv/blob/0.11.16/LICENSE-MIT), [LICENSE-APACHE](https://github.com/astral-sh/uv/blob/0.11.16/LICENSE-APACHE) |
-| Semgrep (CE) | 1.172.0 | LGPL-2.1-or-later | [PyPI `semgrep==1.172.0`](https://pypi.org/project/semgrep/1.172.0/) (Windows wheel) | [LICENSE](https://github.com/semgrep/semgrep/blob/v1.172.0/LICENSE) |
-| SonarQube Community Build | 26.8.0.126808 | LGPL-3.0 platform; bundled analyzers SSALv1 or LGPL-3.0 (see below); embedded Elasticsearch under Elastic-2.0 | [binaries.sonarsource.com](https://binaries.sonarsource.com/Distribution/sonarqube/sonarqube-26.8.0.126808.zip) | [LICENSE.txt](https://github.com/SonarSource/sonarqube/blob/26.8.0.126808/LICENSE.txt), [SSALv1](https://www.sonarsource.com/license/ssal/) |
-| SonarScanner CLI | 7.3.0.5189 | LGPL-3.0; its bundled JRE (Eclipse Temurin 17.0.15+6) is GPL-2.0 WITH Classpath-exception-2.0 | [binaries.sonarsource.com](https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-7.3.0.5189-windows-x64.zip) | [LICENSE.txt](https://github.com/SonarSource/sonar-scanner-cli/blob/7.3.0.5189/LICENSE.txt) |
-| Eclipse Temurin JDK | 21.0.12+8 | GPL-2.0 WITH Classpath-exception-2.0 | [adoptium/temurin21-binaries](https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.12%2B8) | [OpenJDK LICENSE](https://github.com/openjdk/jdk21u/blob/jdk-21.0.12%2B8/LICENSE); full notices ship in the JDK's `legal/` directory |
+| OSV-Scanner | 2.8.1 | Apache-2.0 | [google/osv-scanner](https://github.com/google/osv-scanner/releases/tag/v2.8.1) | [LICENSE](https://github.com/google/osv-scanner/blob/v2.8.1/LICENSE) |
+| Trivy | 0.77.0 | Apache-2.0 | [aquasecurity/trivy](https://github.com/aquasecurity/trivy/releases/tag/v0.77.0) | [LICENSE](https://github.com/aquasecurity/trivy/blob/v0.77.0/LICENSE) |
+| Checkov | 3.4.17 | Apache-2.0 | [PyPI `checkov==3.4.17`](https://pypi.org/project/checkov/3.4.17/) | [LICENSE](https://github.com/bridgecrewio/checkov/blob/3.4.17/LICENSE) |
+| uv | 0.14.0 | MIT OR Apache-2.0 | [astral-sh/uv](https://github.com/astral-sh/uv/releases/tag/0.14.0) | [LICENSE-MIT](https://github.com/astral-sh/uv/blob/0.14.0/LICENSE-MIT), [LICENSE-APACHE](https://github.com/astral-sh/uv/blob/0.14.0/LICENSE-APACHE) |
+| Semgrep (CE) | 1.190.0 | LGPL-2.1-or-later | [PyPI `semgrep==1.190.0`](https://pypi.org/project/semgrep/1.190.0/) (Windows wheel) | [LICENSE](https://github.com/semgrep/semgrep/blob/v1.190.0/LICENSE) |
+| SonarQube Community Build | 26.12.0.136340 | LGPL-3.0 platform; bundled analyzers SSALv1 or LGPL-3.0 (see below); embedded Elasticsearch under Elastic-2.0 | [binaries.sonarsource.com](https://binaries.sonarsource.com/Distribution/sonarqube/sonarqube-26.12.0.136340.zip) | [LICENSE.txt](https://github.com/SonarSource/sonarqube/blob/26.12.0.136340/LICENSE.txt), [SSALv1](https://www.sonarsource.com/license/ssal/) |
+| SonarScanner CLI | 8.5.0.16571 | LGPL-3.0; its bundled JRE is GPL-2.0 WITH Classpath-exception-2.0 | [binaries.sonarsource.com](https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.5.0.16571-windows-x64.zip) | [LICENSE.txt](https://github.com/SonarSource/sonar-scanner-cli/blob/8.5.0.16571/LICENSE.txt) |
+| Eclipse Temurin JDK | 21.0.13.1+2 | GPL-2.0 WITH Classpath-exception-2.0 | [adoptium/temurin21-binaries](https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.13.1%2B2) | [OpenJDK LICENSE](https://github.com/openjdk/jdk21u/blob/jdk-21.0.13.1%2B2/LICENSE); full notices ship in the JDK's `legal/` directory |
 
 ### Semgrep (LGPL-2.1-or-later)
 
-- What is installed: the official, unmodified `semgrep==1.172.0` Windows wheel
+- What is installed: the official, unmodified `semgrep==1.190.0` Windows wheel
   from PyPI (SHA-256 pinned in the manifest), which contains the Python CLI and
   the compiled `semgrep-core.exe`. It is installed by uv into a private
   directory and run only as a separate process.
 - License text: the wheel itself carries the full LGPL-2.1 text at
-  `semgrep-1.172.0.dist-info/licenses/LICENSE`, which stays in place after
+  `semgrep-1.190.0.dist-info/licenses/LICENSE`, which stays in place after
   install. Blunt Code does not remove or edit it.
 - Source: the corresponding source for this exact version is
-  [semgrep/semgrep at tag `v1.172.0`](https://github.com/semgrep/semgrep/tree/v1.172.0).
+  [semgrep/semgrep at tag `v1.190.0`](https://github.com/semgrep/semgrep/tree/v1.190.0).
   Blunt Code makes no modifications to Semgrep, so the upstream source is the
   complete corresponding source.
 - Blunt Code is not a derivative work of Semgrep and does not link to it; it
@@ -65,17 +63,11 @@ update the matching row here in the same commit.
   are covered by this repository's MIT license. The SonarSource, Semgrep and
   Checkov rule sets that ship inside those tools stay under their own licenses.
 
-### SonarQube Community Build 26.8.0.126808
+### SonarQube Community Build 26.12.0.136340
 
-The SonarQube ZIP's own `COPYING` file says: *"SonarQube Community Build is
-released under the LGPLv3 license, and packaged with SSALv1 analyzers."* The
-plugin manifests in `lib/extensions/` of this exact build show:
-
-| License | Bundled analyzers (plugin version) |
-| :--- | :--- |
-| SSALv1 (Sonar Source-Available License v1.0) | C# and VB.NET 10.31.0, Flex 2.18.0, HTML 3.30.0, Java 8.37.0, Java Symbolic Execution 8.16.4, JavaScript/TypeScript/CSS 13.4.0, PHP 3.59.0, Python 5.27.0, Kotlin 3.7.0, Ruby 1.24.0, Scala 1.24.0, XML 2.18.0, IaC 2.13.0, Text 2.47.0 |
-| LGPL-3.0 | Go 1.40.0, JaCoCo 1.6.0, Clean as You Code 2.6.0 |
-| Not stated in the plugin manifest | Rust 1.8.0 (covered by the SSALv1 statement in `COPYING`) |
+See the upstream ZIP's `COPYING` and each bundled plugin's manifest in
+`lib/extensions/` for its license and exact version. The platform is LGPL-3.0
+and bundled analyzers include both SSALv1 and LGPL-3.0 components.
 
 The embedded Elasticsearch under `elasticsearch/` is distributed under the
 Elastic License 2.0 (`elasticsearch/LICENSE.txt` in the ZIP). Third-party Java
@@ -120,16 +112,16 @@ dependencies are resolved and installed by uv the same way as Semgrep's.
 | :--- | :--- | :--- |
 | github.com/jchv/go-webview2 | 56598839c808 | MIT, WebView2Loader BSD-3-Clause |
 | github.com/jchv/go-winloader | c1995be93bd1 | ISC |
-| golang.org/x/sys | v0.37.0 | BSD-3-Clause |
-| golang.org/x/exp | v0.0.0-20251023183803-a4bb9ffd2546 | BSD-3-Clause |
-| modernc.org/sqlite | v1.46.1 | BSD-3-Clause (contains SQLite, which is public domain) |
-| modernc.org/libc | v1.67.6 | BSD-3-Clause (third-party components listed in its `LICENSE-3RD-PARTY.md`) |
+| golang.org/x/sys | v0.51.0 | BSD-3-Clause |
+| gopkg.in/yaml.v3 | v3.0.1 | MIT AND Apache-2.0 |
+| modernc.org/sqlite | v1.64.0 | BSD-3-Clause (contains SQLite, which is public domain) |
+| modernc.org/libc | v1.83.5 | BSD-3-Clause (third-party components listed in its `LICENSE-3RD-PARTY.md`) |
 | modernc.org/mathutil | v1.7.1 | BSD-3-Clause |
-| modernc.org/memory | v1.11.0 | BSD-3-Clause |
-| github.com/dustin/go-humanize | v1.0.1 | MIT |
+| modernc.org/memory | v1.13.2 | BSD-3-Clause |
+| github.com/dustin/go-humanize | v1.1.0 | MIT |
 | github.com/google/uuid | v1.6.0 | BSD-3-Clause |
-| github.com/mattn/go-isatty | v0.0.20 | MIT |
-| github.com/ncruces/go-strftime | v1.0.0 | MIT |
+| github.com/mattn/go-isatty | v0.0.24 | MIT |
+| github.com/ncruces/go-strftime | v1.2.2 | MIT |
 | github.com/remyoudompheng/bigfft | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause |
 
 The Go standard library and runtime linked into the binary are BSD-3-Clause
@@ -137,17 +129,18 @@ The Go standard library and runtime linked into the binary are BSD-3-Clause
 
 ### Web UI runtime packages (from `web/package-lock.json`)
 
-The embedded web UI bundles 98 npm packages: the direct `dependencies` in
+The web UI lockfile includes 102 runtime packages: the direct `dependencies` in
 `web/package.json` and their transitive runtime dependencies. Dev-only tooling
 (Vite, Vitest, TypeScript, Tailwind, Playwright and others) is not shipped.
 Licenses, taken from the lockfile:
 
 | License (SPDX) | Packages |
 | :--- | :--- |
-| MIT | 82 packages, including `react`, `react-dom`, `@radix-ui/*`, `recharts`, `motion`, `clsx`, `tailwind-merge` |
+| MIT | 85 packages, including `react`, `react-dom`, `@radix-ui/*`, `recharts`, `motion`, `clsx`, `tailwind-merge` |
 | ISC | `lucide-react`, `d3-array`, `d3-color`, `d3-format`, `d3-interpolate`, `d3-path`, `d3-scale`, `d3-shape`, `d3-time`, `d3-time-format`, `d3-timer`, `internmap` |
 | Apache-2.0 | `class-variance-authority` |
 | BSD-3-Clause | `d3-ease` |
+| OFL-1.1 | `@fontsource-variable/geist` (full license below) |
 | 0BSD | `tslib` |
 | MIT AND ISC AND BSD-3-Clause | `victory-vendor` |
 
@@ -238,3 +231,99 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 ## Geist and Geist Mono
 
 The desktop app bundles Geist and Geist Mono by The Geist Project Authors under the SIL Open Font License 1.1. The [license](web/public/geist-license.txt) ships with the app. No font server is contacted.
+
+## Geist font license
+
+Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://openfontlicense.org
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.

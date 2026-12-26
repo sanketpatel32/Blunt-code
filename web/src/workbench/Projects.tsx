@@ -105,6 +105,7 @@ export function Projects({
 }) {
   const [q, search] = useState(''),
     [order, sort] = useState('recent');
+  const orderLabel = orders[order as keyof typeof orders];
   const [scope, setScope] = useState('all');
   const matches = items.filter((w) =>
     (w.name + ' ' + w.root_path).toLowerCase().includes(q.toLowerCase().trim()),
@@ -178,9 +179,9 @@ export function Projects({
           )}
         </div>
         <Menu.Root modal={false}>
-          <Menu.Trigger className="sort" aria-label="Sort projects" title="Sort projects">
+          <Menu.Trigger className="sort" aria-label={orderLabel + ', sort projects'} title="Sort projects">
             <ArrowDownWideNarrow />
-            {orders[order as keyof typeof orders]}
+            {orderLabel}
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Content className="sort-menu" align="end" sideOffset={6} collisionPadding={10}>

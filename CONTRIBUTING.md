@@ -1,11 +1,12 @@
 # Contributing
 
-Use Go 1.26.3 or newer (the `go` line in `go.mod`) and Node.js 24 to match CI.
-Vite also accepts Node.js 20 from 20.19.0 onward, or Node.js 22.12.0 and later
-(`^20.19.0 || >=22.12.0` in `web/package-lock.json`). Run
+Use Go 1.27.5 (see `go.mod`) and Node.js 26 LTS to match CI. Run
 `powershell -File scripts\verify.ps1` before submitting changes — it is the
-whole local gate (gofmt, go vet, go build, go test, web typecheck, web tests,
-contrast audit). CI (`.github/workflows/ci.yml`) runs the same gates on every
+local gate (gofmt, module verification, installer tests on Windows, vet,
+build, Go tests, lint, typecheck, web tests and contrast audit). To run the
+browser test after rebuilding the embedded UI, run `npx playwright install chromium`
+and `npm run smoke` in `web/`. It creates an isolated app and fixture, then
+cleans them up. CI (`.github/workflows/ci.yml`) runs the same gates on every
 push and pull request, with `go test ./...` on both `windows-latest` and
 `ubuntu-latest`. `-SkipWeb` skips the slow web half while iterating on
 Go-only changes; never ship on a `-SkipWeb` run. Parser fixtures must be

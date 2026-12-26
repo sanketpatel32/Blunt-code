@@ -36,8 +36,10 @@ jobs:
         run: |
           echo "TEMP=${{ runner.temp }}" >> "$GITHUB_ENV"
           echo "TMP=${{ runner.temp }}" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -47,6 +49,13 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "gofmt drift in:"; echo "$unformatted"; exit 1
           fi
+      - run: go mod verify
+      - name: Check reachable Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Verify installer trust checks
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./scripts/test-installer.ps1
       - name: go vet
         run: go vet ./...
       - name: go build
@@ -59,8 +68,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Build and sign Linux package
@@ -87,16 +98,28 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 24
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run lint
       - name: typecheck + build
         run: npm run build
       - name: vitest
         run: npm test
       - name: contrast audit
         run: npm run audit:contrast
+      - name: Check the embedded app in Chromium
+        run: |
+          cp -R dist/. ../cmd/bluntcode/static/
+          npx playwright install --with-deps chromium
+          npm run smoke

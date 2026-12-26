@@ -9,6 +9,8 @@ param(
   [switch]$DesktopShortcut,
   # Print what would be installed and exit without changing anything.
   [switch]$WhatIf,
+  # Download and authenticate the release without installing or launching it.
+  [switch]$VerifyOnly,
   # Seconds to wait for a running Blunt Code to exit before refusing. Used by
   # the in-app updater, which closes the app right after launching us.
   [int]$WaitForCloseSeconds = 0,
@@ -29,10 +31,22 @@ function Write-Info([string]$Text, [string]$Color = 'White') {
 }
 
 function Assert-SafeInstallDir([string]$Path) {
-  $full = [IO.Path]::GetFullPath($Path)
-  $local = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
-  if ($full -eq $local -or $full -eq [IO.Path]::GetPathRoot($full)) {
+  $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+  $local = [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\')
+  if ($full -eq $local -or $full -eq [IO.Path]::GetPathRoot($full).TrimEnd('\')) {
     throw "Refusing unsafe install directory: $full"
+  }
+  if (Test-Path -LiteralPath $full) {
+    $directory = Get-Item -LiteralPath $full -Force
+    if (-not $directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw 'Choose a dedicated installation directory.'
+    }
+    $known = @('bluntcode.exe', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'uninstall.ps1')
+    $entries = @(Get-ChildItem -LiteralPath $full -Force)
+    if ($entries.Count -and ('bluntcode.exe' -notin $entries.Name -or
+        ($entries | Where-Object { $_.PSIsContainer -or $_.Name -notin $known }))) {
+      throw 'Choose an empty folder or a Blunt Code folder without unrelated files.'
+    }
   }
   return $full
 }
@@ -62,13 +76,11 @@ function Write-Step([int]$Number, [int]$Total, [string]$Text) {
   Write-Host "[$Number/$Total] $Text" -ForegroundColor Cyan
 }
 
-# Installed-version probe: asks the existing bluntcode.exe directly so an
-# upgrade, reinstall, or downgrade is labeled honestly. Any failure reads as
-# an unknown previous version rather than blocking the install.
+# Read version metadata without running a previously installed binary.
 function Get-InstalledVersion([string]$Executable) {
   if (-not (Test-Path -LiteralPath $Executable)) { return '' }
   try {
-    $out = (& $Executable '--version' 2>$null | Select-Object -First 1)
+    $out = (Get-Item -LiteralPath $Executable).VersionInfo.ProductVersion
     if ($out -match '(\d+\.\d+\.\d+)') { return $Matches[1] }
   } catch { }
   return ''
@@ -122,10 +134,28 @@ function Save-Download([string]$Url, [string]$OutFile) {
   }
 }
 
+function Assert-Release([string]$ArchivePath, [string]$Verifier, [string]$VerifierHash) {
+  if ((Get-FileHash -LiteralPath $Verifier -Algorithm SHA256).Hash -ne $VerifierHash) {
+    throw 'Verifier checksum mismatch. Nothing was executed.'
+  }
+  & $Verifier verify -in "$ArchivePath.sha256" -sig "$ArchivePath.sha256.sig" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Invalid release signature. Nothing was installed.' }
+  $row = [IO.File]::ReadAllText("$ArchivePath.sha256")
+  $name = [regex]::Escape([IO.Path]::GetFileName($ArchivePath))
+  if ($row -cnotmatch "\A([a-fA-F0-9]{64})  $name\r?\n?\z") {
+    throw 'The signed checksum does not match the requested release.'
+  }
+  $expected = $Matches[1]
+  if ((Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash -ne $expected) {
+    throw 'Download checksum mismatch. Nothing was installed.'
+  }
+}
+
 if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
   throw 'LOCALAPPDATA is not available on this Windows account.'
 }
-$install = Assert-SafeInstallDir $InstallDir
+$install = [IO.Path]::GetFullPath($InstallDir)
+if (-not $VerifyOnly) { $install = Assert-SafeInstallDir $install }
 
 # --- Pre-flight checks -------------------------------------------------------
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -138,30 +168,25 @@ if ($drive.AvailableFreeSpace -lt 300MB) {
 if ($Silent) { $NoLaunch = $true }
 
 Write-Step 1 5 'Fetching release info...'
-$headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'BluntCode-Installer' }
-if ($Version) {
-  $releaseEndpoint = "https://api.github.com/repos/$repository/releases/tags/v$Version"
-} else {
-  $releaseEndpoint = "https://api.github.com/repos/$repository/releases/latest"
+if (-not $Version) {
+  # The public latest redirect avoids the GitHub API's anonymous quota.
+  $request = [Net.HttpWebRequest]::Create("https://github.com/$repository/releases/latest")
+  $request.AllowAutoRedirect = $false
+  $request.UserAgent = 'BluntCode-Installer'
+  $response = $request.GetResponse()
+  try {
+    if ($response.Headers['Location'] -cnotmatch '/releases/tag/v([0-9]+\.[0-9]+\.[0-9]+)\z') {
+      throw 'Could not determine the latest release tag.'
+    }
+    $Version = $Matches[1]
+  } finally { $response.Close() }
 }
-try {
-  $release = Invoke-RestMethod -Uri $releaseEndpoint -Headers $headers
-} catch {
-  if ($Version) {
-    throw "Release v$Version was not found in $repository. Check the version (example: -Version 0.6.0) or drop the flag for the latest."
-  }
-  throw
-}
-$archive = @($release.assets | Where-Object { $_.name -match '^BluntCode-.+-windows-amd64\.zip$' }) | Select-Object -First 1
-if ($null -eq $archive) {
-  throw 'The release does not contain a Windows amd64 ZIP.'
-}
-$checksum = @($release.assets | Where-Object { $_.name -eq "$($archive.name).sha256" }) | Select-Object -First 1
-if ($null -eq $checksum) {
-  throw "The release is missing $($archive.name).sha256."
-}
-$version = "$($release.tag_name)".TrimStart('v')
-if (-not $version) { $version = 'latest' }
+if ($Version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected a version such as 0.56.0.' }
+$archiveName = "BluntCode-$Version-windows-amd64.zip"
+$download = "https://github.com/$repository/releases/download"
+# The installer is the trust root. Never obtain the verifier hash from the download.
+$verifierTag = 'v0.56.0'
+$verifierHash = '593B614B1538E7823ED06ADDA002295E309E79E75EDF8FA909385934C8D3A4F5'
 
 # --- Upgrade awareness -------------------------------------------------------
 $executable = Join-Path $install 'bluntcode.exe'
@@ -170,64 +195,46 @@ $actionLabel = 'Installing'
 if ($installedVersion) {
   switch (Compare-Versions $installedVersion $version) {
     { $_ -lt 0 } { $actionLabel = "Upgrading $installedVersion ->" ; break }
-    { $_ -eq 0 } { $actionLabel = "Reinstalling $installedVersion" ; break }
+    { $_ -eq 0 } { $actionLabel = 'Reinstalling' ; break }
     default { $actionLabel = "DOWNGRADING $installedVersion ->" }
   }
 }
 
 if ($WhatIf) {
   Write-Host 'What-if plan (nothing was changed):'
-  Write-Host ("  release      : {0} (tag {1})" -f $archive.name, $release.tag_name)
-  Write-Host ("  size         : {0:N1} MB" -f ($archive.size / 1MB))
+  Write-Host "  release      : $archiveName (tag v$Version)"
   Write-Host ("  install dir  : {0}" -f $install)
   Write-Host ("  action       : {0} {1}" -f $actionLabel.TrimEnd(), $version)
   Write-Host ("  shortcuts    : Start-menu{0}, launch after install: {1}" -f ($(if ($DesktopShortcut) { ' + Desktop' } else { '' })), ($(if ($NoLaunch) { 'no' } else { 'yes' })))
-  exit 0
+  return
 }
 
-Write-Step 2 5 "Downloading $($archive.name)"
+Write-Step 2 5 "Downloading $archiveName"
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('.bluntcode-install-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $temporary -Force | Out-Null
 try {
-  $archivePath = Join-Path $temporary $archive.name
-  $checksumPath = Join-Path $temporary $checksum.name
-  Save-Download $archive.browser_download_url $archivePath
-  Save-Download $checksum.browser_download_url $checksumPath
-
-  Write-Step 3 5 'Verifying the SHA-256 checksum...'
-  $expected = (Get-Content -LiteralPath $checksumPath -Raw).Trim().Split()[0].ToLowerInvariant()
-  if ($expected -notmatch '^[a-f0-9]{64}$') {
-    throw 'The release checksum is invalid.'
+  $archivePath = Join-Path $temporary $archiveName
+  $verifier = Join-Path $temporary 'bluntcode-verify.exe'
+  Save-Download "$download/$verifierTag/bluntcode-verify.exe" $verifier
+  foreach ($suffix in @('.sha256.sig', '.sha256', '')) {
+    Save-Download "$download/v$Version/$archiveName$suffix" "$archivePath$suffix"
   }
-  $actual = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-  if ($actual -ne $expected) {
-    throw 'Download checksum mismatch. Nothing was installed.'
+  Write-Step 3 5 'Verifying the release signature and SHA-256 checksum...'
+  Assert-Release $archivePath $verifier $verifierHash
+  if ($VerifyOnly) {
+    Write-Output "Verified Blunt Code $Version"
+    return
   }
-
+  # Recheck after the download before replacing an existing directory.
+  $install = Assert-SafeInstallDir $install
   Write-Step 4 5 "$actionLabel $version at $install"
-  $running = Get-Process -Name 'bluntcode' -ErrorAction SilentlyContinue
-  if ($running) {
-    # Auto-close instead of hard-failing: try graceful CloseMainWindow, wait,
-    # then force-kill. This makes `irm | iex` idempotent — reinstalling 0.6.0
-    # over 0.6.0 no longer throws at line 203 when the app is still in the tray.
-    Write-Host 'Blunt Code is running — closing it for install...' -ForegroundColor Yellow
-    foreach ($p in $running) { try { $null = $p.CloseMainWindow() } catch {} }
-    $waited = 0
+  $running = Get-Process -Name 'bluntcode' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $executable }
+  foreach ($process in $running) {
+    $null = $process.CloseMainWindow()
     $grace = if ($WaitForCloseSeconds -gt 0) { $WaitForCloseSeconds } else { 8 }
-    while ($running -and $waited -lt $grace) {
-      Start-Sleep -Seconds 1
-      $waited += 1
-      $running = Get-Process -Name 'bluntcode' -ErrorAction SilentlyContinue
+    if (-not $process.WaitForExit(1000 * $grace)) {
+      throw 'Close Blunt Code and run the installer again.'
     }
-    if ($running) {
-      Write-Host 'Still running — force-closing...' -ForegroundColor Yellow
-      foreach ($p in $running) { try { Stop-Process -InputObject $p -Force -ErrorAction SilentlyContinue } catch {} }
-      Start-Sleep -Seconds 1
-      $running = Get-Process -Name 'bluntcode' -ErrorAction SilentlyContinue
-    }
-  }
-  if ($running) {
-    throw 'Close Blunt Code before installing an update. Still running after auto-close attempt — open Task Manager -> End task bluntcode.exe, then re-run. Tip: `irm ...install-latest.ps1 | iex` now auto-closes after 8s; for in-app updates use `-WaitForCloseSeconds 30`.'
   }
 
   $staging = Join-Path $temporary 'staging'

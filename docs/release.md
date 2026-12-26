@@ -6,8 +6,8 @@
 - Verify each Windows artifact URL, SHA-256, version, license, and notice.
   Update the matching row in `THIRD_PARTY_NOTICES.md` whenever a manifest pin changes.
 - Re-test Ruff, Biome, Semgrep local rules, SonarQube bootstrap/scanner/API, and managed Java together.
-- For Semgrep, verify the official uv 0.11.16 archive SHA-256, the exact
-  `semgrep==1.172.0` dependency resolution, private uv directories, a
+- For Semgrep, verify the official uv 0.14.0 archive SHA-256, the exact
+  `semgrep==1.190.0` dependency resolution, private uv directories, a
   disconnected local-rules scan, and no telemetry/version-check request.
 - Do not publish a manifest containing `latest` or an unverified checksum.
 - Verify loopback binding, installer signature/checksum, offline analysis, and report path redaction.
@@ -15,6 +15,7 @@
   `BluntCode-X.Y.Z-windows-amd64.zip.sha256.sig` next to the zip and `.sha256`. The in-app updater
   (`internal/selfupdate`) downloads only from the exact release tag, verifies that signature against
   `ReleaseSigningKey` when one is pinned, then the SHA-256, and never runs a downloaded script.
+- Publish the generated `install-latest.ps1`, `install.cmd` and `bluntcode-verify.exe` together. The generated script pins the tag and digest of the verifier built by the packaging script. Keep previous verifier assets available for saved installers. Check the public release with `install-latest.ps1 -VerifyOnly`.
 - Package Linux with `scripts/package-linux.sh --signing-key-file` and publish
   `BluntCode-X.Y.Z-linux-amd64.tar.gz` with its `.sha256` and `.sha256.sig`. Verify the signature,
   checksum, extraction, static binary, and a packaged `scan --diff` smoke on Ubuntu (CI automates
@@ -23,8 +24,8 @@
 
 ## Managed SonarQube Windows lifecycle gate
 
-Before shipping the pinned `26.8.0.126808` Community Build,
-`7.3.0.5189` scanner, and Temurin `21.0.12+8` bundle, run this on a clean
+Before shipping the pinned `26.12.0.136340` Community Build,
+`8.5.0.16571` scanner, and Temurin `21.0.13.1+2` bundle, run this on a clean
 Windows account (no system Java and no existing SonarQube service):
 
 1. Start Blunt Code with an empty `%LOCALAPPDATA%\BluntCode`, install the

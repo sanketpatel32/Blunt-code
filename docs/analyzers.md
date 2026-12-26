@@ -16,17 +16,17 @@ The analyzer reports at most 500 findings per file and 10,000 per run. An unread
 
 | Analyzer | windows-amd64 | linux-amd64 |
 | :--- | :--- | :--- |
-| Ruff 0.16.0 | Managed zip | Managed tar.gz |
-| Biome 2.5.6 | Managed raw executable | Managed raw binary |
+| Ruff 0.17.8 | Managed zip | Managed tar.gz |
+| Biome 2.6.12 | Managed raw executable | Managed raw binary |
 | Gitleaks 8.30.1 | Managed zip | Managed tar.gz |
-| Semgrep 1.172.0 | Managed uv + wheel | Managed uv + wheel |
-| OSV Scanner 2.5.1 | Managed raw executable | Managed raw binary |
-| Trivy 0.74.0 | Managed zip | Not available yet |
-| Checkov 3.3.16 | Managed uv + wheel | Not available yet |
-| SonarQube 26.8.0.126808 | Managed server, scanner, and Java bundle | Not available yet |
+| Semgrep 1.190.0 | Managed uv + wheel | Managed uv + wheel |
+| OSV Scanner 2.8.1 | Managed raw executable | Managed raw binary |
+| Trivy 0.77.0 | Managed zip | Not available yet |
+| Checkov 3.4.17 | Managed uv + wheel | Not available yet |
+| SonarQube 26.12.0.136340 | Managed server, scanner, and Java bundle | Not available yet |
 | Built-in source checks, secrets, TODO, license, static pentest, and DAST probe | In-process | In-process |
 
-The uv 0.11.16 support tool is managed on both Windows x64 and Linux x64 for
+The uv 0.14.0 support tool is managed on both Windows x64 and Linux x64 for
 the private Semgrep/Checkov Python installations; it is not an analyzer. A
 tool without an entry for the current platform is still registered with an
 empty executable, so its readiness check fails openly and the scan degrades
@@ -34,20 +34,20 @@ to `completed_with_warnings` instead of passing silently.
 
 ## Managed Semgrep
 
-Semgrep 1.172.0 is installed privately under the Blunt Code application data
-directory. Setup first downloads the checksum-pinned official uv 0.11.16
+Semgrep 1.190.0 is installed privately under the Blunt Code application data
+directory. Setup first downloads the checksum-pinned official uv 0.14.0
 archive for the current platform (Windows x64 zip or Linux x64 tar.gz), then
 downloads the SHA-256-verified Semgrep platform wheel into that private directory. The
-manifest identifies the wheel as `semgrep==1.172.0`. It runs its managed uv
+manifest identifies the wheel as `semgrep==1.190.0`. It runs its managed uv
 executable directly with:
 
 ```text
-uv tool install --managed-python <verified-local-semgrep-1.172.0.whl>
+uv tool install --managed-python <verified-local-semgrep-1.190.0.whl>
 ```
 
 `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, `UV_CACHE_DIR`, and
 `UV_PYTHON_INSTALL_DIR` all point below the private
-`tools/semgrep/1.172.0` directory in Blunt Code application data. No global
+`tools/semgrep/1.190.0` directory in Blunt Code application data. No global
 PATH, user uv directory, user Python, or system tool installation is used.
 
 Setup also extracts the bundled Blunt Code local rules pack (version 1.0.0) to

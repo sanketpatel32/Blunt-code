@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-  [string]$Version = '0.55.0',
+  [string]$Version = '0.56.0',
   # No $PSScriptRoot here: Windows PowerShell 5.1 leaves it empty inside
   # param() default expressions, so resolve after the body starts.
   [string]$OutputDir = '',
@@ -55,7 +55,22 @@ Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $root 'scripts\uninstall.ps1') -Destination $payload
-Copy-Item -LiteralPath (Join-Path $root 'scripts\install-latest.ps1') -Destination $output -Force
+# Bind each published installer to the verifier built from this checkout.
+$verifier = Join-Path $output 'bluntcode-verify.exe'
+Push-Location $root
+try {
+  go build -trimpath -buildvcs=false -ldflags="-s -w" -o $verifier ./cmd/releasesign
+  if ($LASTEXITCODE -ne 0) { throw 'Verifier build failed.' }
+} finally { Pop-Location }
+$digest = (Get-FileHash -LiteralPath $verifier -Algorithm SHA256).Hash
+$installer = Get-Content -LiteralPath (Join-Path $root 'scripts\install-latest.ps1') -Raw
+$installer = $installer -replace "(?m)^\x24verifierTag = '.*'", ("{0} = 'v{1}'" -f '$verifierTag', $Version)
+$installer = $installer -replace "(?m)^\x24verifierHash = '.*'", ("{0} = '{1}'" -f '$verifierHash', $digest)
+if (-not $installer.Contains("'$digest'") -or -not $installer.Contains("'v$Version'")) {
+  throw 'Failed to pin installer verifier.'
+}
+[IO.File]::WriteAllText((Join-Path $output 'install-latest.ps1'), $installer, [Text.Encoding]::ASCII)
+Copy-Item -LiteralPath (Join-Path $root 'scripts\install.cmd') -Destination $output -Force
 Compress-Archive -LiteralPath $payload -DestinationPath $archive -Force
 $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -LiteralPath "$archive.sha256" -Value "$hash  $(Split-Path -Leaf $archive)" -NoNewline
@@ -72,7 +87,7 @@ if ($SigningKeyFile) {
     go run ./cmd/releasesign sign -key $SigningKeyFile -in "$archive.sha256" -out "$archive.sha256.sig"
     if ($LASTEXITCODE -ne 0) { throw "Signing $archive.sha256 failed with exit code $LASTEXITCODE" }
     if ($pinnedKey) {
-      go run ./cmd/releasesign verify -pub $pinnedKey -in "$archive.sha256" -sig "$archive.sha256.sig"
+      & $verifier verify -in "$archive.sha256" -sig "$archive.sha256.sig"
       if ($LASTEXITCODE -ne 0) { throw "The signing key does not match ReleaseSigningKey in internal/selfupdate/signing_key.go." }
     }
   } finally {

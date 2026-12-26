@@ -75,7 +75,9 @@ Command Prompt (`Win+R` → `cmd`):
 curl -fsSL -o "%TEMP%\install-bluntcode.cmd" https://github.com/sanketpatel32/Blunt-code/releases/latest/download/install.cmd && "%TEMP%\install-bluntcode.cmd"
 ```
 
-Installs to `%LOCALAPPDATA%\Programs\BluntCode`, verifies SHA-256, creates a Start Menu shortcut, and launches the app. No admin rights required.
+Installs to `%LOCALAPPDATA%\Programs\BluntCode`, checks the Ed25519 signature and SHA-256 digest, creates a Start Menu shortcut, and launches the app. No admin rights required.
+
+The installer is the initial trust point. It pins the verifier by SHA-256, then verifies the signed checksum for the exact Windows ZIP. To authenticate a download without installing, run `.\install-latest.ps1 -VerifyOnly` from a trusted copy of the script.
 
 To preview the installation, download `install-latest.ps1` from the [latest release](https://github.com/sanketpatel32/Blunt-code/releases/latest), review it, then run `.\install-latest.ps1 -WhatIf` from its folder. If your PowerShell policy blocks downloaded scripts, use the portable ZIP below.
 
@@ -102,7 +104,7 @@ Published releases also include `BluntCode-X.Y.Z-linux-amd64.tar.gz` with checks
 
 ### From source
 
-Use Go 1.26.3 or newer and Node.js 24 (the version used in CI). See [build requirements](CONTRIBUTING.md) for other supported Node.js versions.
+Use Go 1.27.5 or newer and Node.js 26 (the version used in CI). See [build requirements](CONTRIBUTING.md).
 
 ```powershell
 git clone https://github.com/sanketpatel32/Blunt-code.git
@@ -144,7 +146,7 @@ Set-Location Blunt-code
 - **Auditable scan provenance** — scan snapshots record content digests, effective configuration, analyzer/rule/parser versions, and dirty-tree state, tying stored results to the exact bytes scanned.
 - **Coverage-aware baselines** — versioned fingerprints separate logical issues from occurrences, and comparisons mark findings `not_evaluated` instead of `fixed` when the analyzer that would have caught them was disabled, failed, or excluded. Incremental reuse keys on input digests and tool versions, never mtime alone.
 - **Untrusted repo defaults** — scanned repositories cannot override analyzer configs (`.gitleaks.toml`, `ruff.toml`, `biome.json`, etc.) unless you explicitly enable `bluntcode workspace trust-config`. In untrusted diff/PR scans, Trivy is excluded because it cannot disable remote Terraform module downloads.
-- **Hardened exports & updates** — exports are written atomically with CSV formula-injection neutralization and escaped GitHub workflow commands. Release checksums carry Ed25519 signatures verified by the in-app updater; managed-tool installs stage, reject zip-slip paths, and swap atomically with rollback.
+- **Hardened exports & updates** — exports are written atomically with CSV formula-injection neutralization and escaped GitHub workflow commands. Release checksums carry Ed25519 signatures verified by the installer and in-app updater; managed-tool installs stage, reject zip-slip paths, and swap atomically with rollback.
 - **Evidence-backed claims** — risk grades pair with coverage and a `complete` flag so partial scans never look clean, and local-only scans omit an overall project grade. See [release-evidence.md](docs/release-evidence.md), [accessibility.md](docs/accessibility.md), and [metrics.md](docs/metrics.md).
 
 > Full release history is in [CHANGELOG.md](CHANGELOG.md).
@@ -256,13 +258,13 @@ Pinned versions come from [internal/tools/manifest.json](internal/tools/manifest
 | **Pentest Suite** | Built-in (Win, Linux) | All source files | Static OWASP Top 10 pattern pass (injection sinks, weak crypto, debug endpoints) |
 | **TODO** | Built-in (Win, Linux) | Code & config comments | `TODO`/`FIXME`/`HACK`/`XXX`/`BUG` debt with owner attribution |
 | **License Scanner** | Built-in (Win, Linux) | `LICENSE`/`COPYING`, `package.json`, `pyproject.toml`, `Cargo.toml`, `composer.json` | Copyleft flags, file-vs-manifest conflicts, undeclared workspaces |
-| **Ruff** `0.17.7` | Managed (Win, Linux) | Python | Lint, style, bugbear; extended rule selection in `deep`/`pentest` |
-| **Biome** `2.6.11` | Managed (Win, Linux) | JS/TS, React | Correctness and React rules (injected when the repo has no Biome config) |
+| **Ruff** `0.17.8` | Managed (Win, Linux) | Python | Lint, style, bugbear; extended rule selection in `deep`/`pentest` |
+| **Biome** `2.6.12` | Managed (Win, Linux) | JS/TS, React | Correctness and React rules (injected when the repo has no Biome config) |
 | **Gitleaks** `8.30.1` | Managed (Win, Linux) | All file types, workspace-wide | Credential scan (`--no-git`); repo config honored only with `trust-config` |
-| **Semgrep** `1.189.0` | Managed (Win, Linux) | Python, JS/TS | Bundled local security rule pack (no downloads, metrics off) |
-| **OSV Scanner** `2.8.0` | Managed (Win, Linux) | Lockfiles & manifests | Known CVEs matched against local per-ecosystem OSV databases |
+| **Semgrep** `1.190.0` | Managed (Win, Linux) | Python, JS/TS | Bundled local security rule pack (no downloads, metrics off) |
+| **OSV Scanner** `2.8.1` | Managed (Win, Linux) | Lockfiles & manifests | Known CVEs matched against local per-ecosystem OSV databases |
 | **Trivy** `0.77.0` | Managed (Win) | Dependencies, Dockerfile, YAML, JSON, TOML | CVEs, secrets, and misconfigs; excluded in untrusted diff/PR scans |
-| **Checkov** `3.4.15` | Managed (Win) | Terraform, Dockerfile, K8s, CloudFormation | IaC policy checks (`--skip-download`, Prisma/update checks off) |
+| **Checkov** `3.4.17` | Managed (Win) | Terraform, Dockerfile, K8s, CloudFormation | IaC policy checks (`--skip-download`, Prisma/update checks off) |
 | **SonarQube** `26.12.0.136340` | Managed server (Win) | Python, JS/TS | Code smells, hotspots, and metrics (local loopback server, scanner `8.5.0.16571`, JDK `21.0.13.1+2`, cold boot ≤10 min via `BLUNTCODE_SONAR_STARTUP_TIMEOUT`) |
 | **DAST Probe** | Built-in (Win, Linux) | `--target <url>` | Live HTTP probe (security headers, CSP, CORS reflection, banners, exposed paths); loopback-only in offline mode |
 

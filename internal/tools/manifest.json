@@ -2,37 +2,37 @@
   "artifacts": [
     {
       "tool_id": "ruff",
-      "version": "0.17.7",
+      "version": "0.17.8",
       "platform": "windows-amd64",
-      "source_url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-pc-windows-msvc.zip",
-      "sha256": "e19951c2aaa3df1a94259d2f56e02e3e7eeffa4d275c094b559d1adf9dd0d7a1",
+      "source_url": "https://github.com/astral-sh/ruff/releases/download/0.17.8/ruff-x86_64-pc-windows-msvc.zip",
+      "sha256": "ed862f3aa59beac013c20006dc283b2b8db9ffe2eae04d2fbe36e2ada9c2bed0",
       "archive_type": "zip",
       "executable": "ruff.exe",
-      "license_url": "https://github.com/astral-sh/ruff/blob/0.17.7/LICENSE",
+      "license_url": "https://github.com/astral-sh/ruff/blob/0.17.8/LICENSE",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "0.17.7"
+        "expect": "0.17.8"
       },
-      "download_bytes": 10442091
+      "download_bytes": 10436119
     },
     {
       "tool_id": "biome",
-      "version": "2.6.11",
+      "version": "2.6.12",
       "platform": "windows-amd64",
-      "source_url": "https://github.com/biomejs/biome/releases/download/%40biomejs/biome%402.6.11/biome-win32-x64.exe",
-      "sha256": "e9d5bfdb7fbcad553b1b3633b2001c6bba7d0c231c59618aaca8e749d3b7eb07",
+      "source_url": "https://github.com/biomejs/biome/releases/download/%40biomejs/biome%402.6.12/biome-win32-x64.exe",
+      "sha256": "4079a3bdc2b0eac898ac626831b779bd8547236a10cbbbe2138a005b2e9f3ecd",
       "archive_type": "exe",
       "executable": "biome.exe",
-      "license_url": "https://github.com/biomejs/biome/blob/%40biomejs/biome%402.6.11/LICENSE-MIT",
+      "license_url": "https://github.com/biomejs/biome/blob/%40biomejs/biome%402.6.12/LICENSE-MIT",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "2.6.11"
+        "expect": "2.6.12"
       },
-      "download_bytes": 107469824
+      "download_bytes": 104993792
     },
     {
       "tool_id": "gitleaks-secrets",
@@ -53,20 +53,20 @@
     },
     {
       "tool_id": "osv-dependencies",
-      "version": "2.8.0",
+      "version": "2.8.1",
       "platform": "windows-amd64",
-      "source_url": "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_windows_amd64.exe",
-      "sha256": "ab2fb619a98d3288f99d275e4076054abf70d0acdc79b27a88c083533d2aed47",
+      "source_url": "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_windows_amd64.exe",
+      "sha256": "aa70d283726977941ff7a0f227601f763b359b68d81f24e8514e7fe7b90809af",
       "archive_type": "exe",
       "executable": "osv-scanner.exe",
-      "license_url": "https://github.com/google/osv-scanner/blob/v2.8.0/LICENSE",
+      "license_url": "https://github.com/google/osv-scanner/blob/v2.8.1/LICENSE",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "2.8.0"
+        "expect": "2.8.1"
       },
-      "download_bytes": 63972352
+      "download_bytes": 64193024
     },
     {
       "tool_id": "container-trivy",
@@ -87,52 +87,52 @@
     },
     {
       "tool_id": "iac-checkov",
-      "version": "3.4.15",
+      "version": "3.4.17",
       "platform": "windows-amd64",
-      "source_url": "https://files.pythonhosted.org/packages/0c/61/bb5fa89f6a6736abb3e8d6482e704d9a60424bd239a22e355f3cbf95f5a5/checkov-3.4.15-py3-none-any.whl",
-      "sha256": "a317eefbf599a08d832dfce6bab33d38bcc229f1abdd3a818b6eccc3ffeb06f0",
+      "source_url": "https://files.pythonhosted.org/packages/40/b3/3e763950932bb9601797a9d96a25a9bea0377c5f1ba34be603a79e192919/checkov-3.4.17-py3-none-any.whl",
+      "sha256": "94379ff7ce8088faf1dd95746afd73d77ee93ba014464c03697e3acd6516bf9e",
       "archive_type": "wheel",
       "executable": "env/checkov/Scripts/python.exe",
-      "license_url": "https://github.com/bridgecrewio/checkov/blob/3.4.15/LICENSE",
+      "license_url": "https://github.com/bridgecrewio/checkov/blob/3.4.17/LICENSE",
       "install_kind": "uv_tool",
-      "package": "checkov==3.4.15",
-      "download_bytes": 2386900
+      "package": "checkov==3.4.17",
+      "download_bytes": 2386769
     },
     {
       "tool_id": "uv",
-      "version": "0.13.17",
+      "version": "0.14.0",
       "platform": "windows-amd64",
-      "source_url": "https://github.com/astral-sh/uv/releases/download/0.13.17/uv-x86_64-pc-windows-msvc.zip",
-      "sha256": "36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55",
+      "source_url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip",
+      "sha256": "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f",
       "archive_type": "zip",
       "executable": "uv.exe",
-      "license_url": "https://github.com/astral-sh/uv/blob/0.13.17/LICENSE-APACHE",
+      "license_url": "https://github.com/astral-sh/uv/blob/0.14.0/LICENSE-APACHE",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "0.13.17"
+        "expect": "0.14.0"
       },
-      "download_bytes": 16144625
+      "download_bytes": 15809813
     },
     {
       "tool_id": "semgrep",
-      "version": "1.189.0",
+      "version": "1.190.0",
       "platform": "windows-amd64",
-      "source_url": "https://files.pythonhosted.org/packages/06/df/6edcc7ba69b9ddacc5babe628dbd27f1dde8f9e90d2c3d6ec70c4ff13876/semgrep-1.189.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-win_amd64.whl",
-      "sha256": "407559c7eca3c2f543e3eb03def3fb5da8166a2e50f2f4015a84b175e28f5ab1",
+      "source_url": "https://files.pythonhosted.org/packages/40/f5/b996f31eb4e46eecb3e08e5ca257415d1464555a166fd57a00bfaf85e38b/semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-win_amd64.whl",
+      "sha256": "bf6f2f39523476944e15e40942123b0f172e404ef0e2f9bb28a16adf0c3ff762",
       "archive_type": "wheel",
       "executable": "semgrep.exe",
-      "license_url": "https://github.com/semgrep/semgrep/blob/v1.189.0/LICENSE",
+      "license_url": "https://github.com/semgrep/semgrep/blob/v1.190.0/LICENSE",
       "install_kind": "uv_tool",
-      "package": "semgrep==1.189.0",
+      "package": "semgrep==1.190.0",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "1.189.0"
+        "expect": "1.190.0"
       },
-      "download_bytes": 61772967
+      "download_bytes": 61608681
     },
     {
       "tool_id": "sonarqube-server",
@@ -175,38 +175,38 @@
     },
     {
       "tool_id": "ruff",
-      "version": "0.17.7",
+      "version": "0.17.8",
       "platform": "linux-amd64",
-      "source_url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf",
+      "source_url": "https://github.com/astral-sh/ruff/releases/download/0.17.8/ruff-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "eb8f0373b712c82e328f85665d1db98ca3442c7e3a7bf6ba64bc9cbaaf94d5d5",
       "archive_type": "tar.gz",
       "executable": "ruff-x86_64-unknown-linux-gnu/ruff",
-      "license_url": "https://github.com/astral-sh/ruff/blob/0.17.7/LICENSE",
-      "checksum_url": "https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-gnu.tar.gz.sha256",
+      "license_url": "https://github.com/astral-sh/ruff/blob/0.17.8/LICENSE",
+      "checksum_url": "https://github.com/astral-sh/ruff/releases/download/0.17.8/ruff-x86_64-unknown-linux-gnu.tar.gz.sha256",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "0.17.7"
+        "expect": "0.17.8"
       },
-      "download_bytes": 10328585
+      "download_bytes": 10288236
     },
     {
       "tool_id": "biome",
-      "version": "2.6.11",
+      "version": "2.6.12",
       "platform": "linux-amd64",
-      "source_url": "https://github.com/biomejs/biome/releases/download/%40biomejs/biome%402.6.11/biome-linux-x64",
-      "sha256": "c94c3ec02725db5bbeef2904990238f0321e8ba7c6a9f98b94f294719b0d3173",
+      "source_url": "https://github.com/biomejs/biome/releases/download/%40biomejs/biome%402.6.12/biome-linux-x64",
+      "sha256": "d28f1c467655b1e1dd0a90e3459d6f954c50a9e9f463838042fd82ddb2dee400",
       "archive_type": "binary",
       "executable": "biome",
-      "license_url": "https://github.com/biomejs/biome/blob/%40biomejs/biome%402.6.11/LICENSE-MIT",
+      "license_url": "https://github.com/biomejs/biome/blob/%40biomejs/biome%402.6.12/LICENSE-MIT",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "2.6.11"
+        "expect": "2.6.12"
       },
-      "download_bytes": 88052216
+      "download_bytes": 86375768
     },
     {
       "tool_id": "gitleaks-secrets",
@@ -228,58 +228,58 @@
     },
     {
       "tool_id": "osv-dependencies",
-      "version": "2.8.0",
+      "version": "2.8.1",
       "platform": "linux-amd64",
-      "source_url": "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64",
-      "sha256": "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494",
+      "source_url": "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64",
+      "sha256": "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f",
       "archive_type": "binary",
       "executable": "osv-scanner",
-      "license_url": "https://github.com/google/osv-scanner/blob/v2.8.0/LICENSE",
-      "checksum_url": "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_SHA256SUMS",
+      "license_url": "https://github.com/google/osv-scanner/blob/v2.8.1/LICENSE",
+      "checksum_url": "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_SHA256SUMS",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "2.8.0"
+        "expect": "2.8.1"
       },
-      "download_bytes": 62714016
+      "download_bytes": 62931104
     },
     {
       "tool_id": "uv",
-      "version": "0.13.17",
+      "version": "0.14.0",
       "platform": "linux-amd64",
-      "source_url": "https://github.com/astral-sh/uv/releases/download/0.13.17/uv-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c",
+      "source_url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
       "archive_type": "tar.gz",
       "executable": "uv-x86_64-unknown-linux-gnu/uv",
-      "license_url": "https://github.com/astral-sh/uv/blob/0.13.17/LICENSE-APACHE",
-      "checksum_url": "https://github.com/astral-sh/uv/releases/download/0.13.17/uv-x86_64-unknown-linux-gnu.tar.gz.sha256",
+      "license_url": "https://github.com/astral-sh/uv/blob/0.14.0/LICENSE-APACHE",
+      "checksum_url": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz.sha256",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "0.13.17"
+        "expect": "0.14.0"
       },
-      "download_bytes": 17621584
+      "download_bytes": 17300110
     },
     {
       "tool_id": "semgrep",
-      "version": "1.189.0",
+      "version": "1.190.0",
       "platform": "linux-amd64",
-      "source_url": "https://files.pythonhosted.org/packages/0b/79/02f1fcff3b474a5f46d3502f51c894bf4f1d99e401061474b0bf4cb723f0/semgrep-1.189.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_x86_64.whl",
-      "sha256": "9e811f0c93b0ca03a3c7400aa9ba9626ff665ca077172070a0d0f97c45f88739",
+      "source_url": "https://files.pythonhosted.org/packages/3f/42/7f8434f18c4a915ef59b444d074ad8a57cbec65d45df284f21654f94789d/semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_x86_64.whl",
+      "sha256": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb",
       "archive_type": "wheel",
       "executable": "semgrep",
-      "license_url": "https://github.com/semgrep/semgrep/blob/v1.189.0/LICENSE",
+      "license_url": "https://github.com/semgrep/semgrep/blob/v1.190.0/LICENSE",
       "install_kind": "uv_tool",
-      "package": "semgrep==1.189.0",
+      "package": "semgrep==1.190.0",
       "smoke": {
         "args": [
           "--version"
         ],
-        "expect": "1.189.0"
+        "expect": "1.190.0"
       },
-      "download_bytes": 74686347
+      "download_bytes": 74507723
     }
   ]
 }

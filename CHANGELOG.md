@@ -19,6 +19,20 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.56.0] - 2026-12-26
+
+### Added
+- The Windows installer checks the release signature before extracting the ZIP. Use `-VerifyOnly` to verify a download without installing it.
+- CI runs an isolated Chromium scan, keyboard and accessibility tests, dependency audits, and installer tamper tests. Dependabot checks Go, npm and workflow updates weekly.
+
+### Changed
+- Updated Ruff to 0.17.8, Biome to 2.6.12, Semgrep to 1.190.0, Checkov to 3.4.17, OSV-Scanner to 2.8.1 and uv to 0.14.0.
+- Updated Go to 1.27.5, SQLite and the web dependencies. Builds use Node.js 26 LTS. CI actions are pinned to reviewed commits.
+
+### Fixed
+- Project sorting now announces the visible sort order to assistive technology.
+- The installer reads installed version information without running the old executable and leaves unrelated instances of Blunt Code running.
+
 ## [0.55.0] - 2026-12-26
 
 ### Added

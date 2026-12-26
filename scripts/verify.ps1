@@ -73,6 +73,11 @@ Invoke-Gate 'gofmt' {
     }
 }
 
+Invoke-Gate 'go mod verify' { & go mod verify }
+if ($env:OS -eq 'Windows_NT') {
+    Invoke-Gate 'installer signature' { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts/test-installer.ps1') }
+}
+
 Invoke-Gate 'go vet' { & go vet ./... }
 
 Invoke-Gate 'go build' { & go build ./... }
@@ -80,6 +85,10 @@ Invoke-Gate 'go build' { & go build ./... }
 Invoke-Gate 'go test' { & go test ./... }
 
 if (-not $SkipWeb) {
+    Invoke-Gate 'web: lint' {
+        Push-Location (Join-Path $root 'web')
+        try { & npm run lint } finally { Pop-Location }
+    }
     Invoke-Gate 'web: tsc -b' {
         Push-Location (Join-Path $root 'web')
         try { & npx tsc -b } finally { Pop-Location }
