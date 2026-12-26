@@ -74,8 +74,11 @@ bluntcode scan <path> [options]
 
 ### Editor diagnostics
 
-Install Blunt Code 0.65 or newer and [download bluntcode.vsix](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). In VS Code or Cursor run **Extensions: Install from VSIX…** and select that file. Open a trusted local folder. For a portable CLI set `bluntcode.executable` in user settings to the full executable path.
+Install Blunt Code 0.66 or newer and [download bluntcode.vsix](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). In VS Code or Cursor run **Extensions: Install from VSIX…** and select that file. Open a trusted local folder. For a portable CLI set `bluntcode.executable` in user settings to the full executable path.
 
+- **Blunt Code: Choose a Saved Scan** lists successful full scans from the last 50 finished full scans, newest first. Search by date, profile or ID. Opening a result pauses automatic scanning. Cancelling leaves the current view unchanged. To compare saved scans, open the older one, pin it with **Toggle New Findings Since This Scan**, then open a newer one from the same folder and profile.
+- **Blunt Code: Filter Findings by File** lists files by matching count. Pick one to narrow Problems, search and copying. Choose **All files** to reset the filter. It stays active across scans of the same folder until you reset it or stop.
+- **Blunt Code: Copy Selected Findings for Agent** lets you select individual visible findings. Confirm to copy references with the scan ID and selected count. Cancelling or receiving a newer scan while you choose leaves the clipboard unchanged.
 - **Blunt Code: Open Last Scan Without Scanning** pauses automatic scans and reads the latest full scan from local history. The status bar labels it saved. Hover to check the profile and time. The source may have changed since then.
 - **Blunt Code: Pause Scanning on Save** cancels queued automatic scans and keeps markers. A running scan can finish. Use **Start Scanning on Save** to resume. Editor scans run one analyzer at a time by default. Adjust `bluntcode.maxJobs` from 1 to 3.
 - **Blunt Code: Toggle New Findings Since This Scan** pins the current fingerprints for this session. Only findings absent from the pinned set appear in Problems, search and copied results. The first view is usually empty. Use the command again to show everything. Switching folder or profile, stopping or reloading clears the baseline.
@@ -86,6 +89,16 @@ Install Blunt Code 0.65 or newer and [download bluntcode.vsix](https://github.co
 - **Blunt Code: Stop Scanning and Clear Problems** stops scheduling checks and clears markers. A running scan can finish in local history. Scanning on save lasts for this session. Unsaved edits are not scanned. If a scan fails, the status shows incomplete and previous markers remain until a successful scan or a stop.
 
 To read saved diagnostics without a fresh scan, use `bluntcode findings diagnostics .` or `bluntcode findings diagnostics . --scan <id>`. Both require the exact workspace folder and a completed full scan. The command returns the same diagnostic JSON with `finished_at` and current suppressions. It refuses an incomplete latest full scan, a diff scan or a different project’s ID. It never verifies edits made after the scan.
+
+For example, list recent IDs, show the ten most severe matches and inspect one rule in a file.
+
+```bash
+bluntcode trends . --limit 10 --json
+bluntcode findings diagnostics . --severity medium+ --limit 10
+bluntcode findings diagnostics . --file "app config.yaml" --analyzer correctness --rule duplicate-yaml-key
+```
+
+Combine filters with `--scan <id>`. File paths are relative to the project root. File, analyzer and rule matches are exact. Severity accepts a comma-separated list or a threshold such as `high+`. A positive `--limit` sorts matches by severity, then file and line. `matched_diagnostics` counts usable locations after filtering and before the limit. `truncated` tells you whether the limit omitted any. `total_findings`, analyzer states and comparison counts still describe the full scan.
 
 The extension runs a short CLI process per scan and can use a running desktop app. For changes outside the editor, run a terminal watcher separately with the app closed.
 

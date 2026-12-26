@@ -1,6 +1,6 @@
 # Blunt Code
 
-See local code quality findings in Problems while you work. Requires the [Blunt Code CLI](https://github.com/sanketpatel32/Blunt-code#install) 0.65 or newer on Windows or Linux. The extension uses no runtime npm packages.
+See local code quality findings in Problems while you work. Requires the [Blunt Code CLI](https://github.com/sanketpatel32/Blunt-code#install) 0.66 or newer on Windows or Linux. The extension uses no runtime npm packages.
 
 1. Open a trusted local folder. If the CLI is portable, set `bluntcode.executable` to its absolute path in user settings.
 2. Run **Blunt Code: Scan Folder** or **Blunt Code: Start Scanning on Save**. Choose one folder if the workspace has several.
@@ -9,6 +9,9 @@ See local code quality findings in Problems while you work. Requires the [Blunt 
 
 ## Review a scan
 
+- **Choose a Saved Scan** shows successful scans from the last 50 finished full scans. Search by time, profile or ID. Open an older scan, toggle the new findings filter, then open a newer scan from the same folder and profile to compare them without rescanning.
+- **Filter Findings by File** shows matching files ranked by issue count. Choose **All files** to reset the filter.
+- **Copy Selected Findings for Agent** lets you pick individual issues and copies only their references. Cancel to leave the clipboard unchanged.
 - **Open Last Scan Without Scanning** pauses automatic scans and loads saved results. Hover over the status bar count to check the time and profile.
 - **Toggle New Findings Since This Scan** hides issues already present. Scan after your edits to see what changed. Toggle again to see all findings. Switching folder or profile clears this filter.
 - **Find and Open Issue** searches by title, file, analyzer or rule, with the most severe results first.

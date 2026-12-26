@@ -30,7 +30,7 @@ function harness() {
   setup({
     workspace,
     window:{createStatusBarItem:() => status, showInformationMessage:m => { h.info = m },
-      showQuickPick:items => items[0], showTextDocument:(uri, options) => { h.opened = [uri, options.selection.coords] }},
+      showQuickPick:(items, options) => h.pick ? h.pick(items, options) : items[0], showTextDocument:(uri, options) => { h.opened = [uri, options.selection.coords] }},
     languages:{createDiagnosticCollection:() => ({
       clear:() => { h.entries = [] }, set:entries => { h.entries = entries }
     })},
@@ -144,4 +144,83 @@ test('pause cancels queued auto scans and retains markers', async () => {
   assert.equal(h.runs.length,1)
   assert.equal(h.entries.length,1)
   assert.match(h.status.tooltip,/Manual/)
+})
+
+test('history opens the chosen scan ID, labels it saved and pauses automatic scans', async () => {
+  const h = harness()
+  await h.commands.start()
+  h.runs[0](null, report)
+  h.pick = items => items[1]
+  const choice = h.commands.history()
+  h.runs[1](null, ['one','older'].map(scan_id => ({scan_id, profile:'local', total:2, finished_at:'2026-12-27T10:00:00Z'})))
+  await choice
+  assert.deepEqual(h.modes, ['start','history',{scanID:'older'}])
+  h.runs[2](null, {...report, scan_id:'older', finished_at:'2026-12-27T10:00:00Z'})
+  assert.match(h.status.text,/saved/)
+  assert.match(h.status.tooltip,/Manual/)
+  h.commands.copy()
+  assert.match(h.clip,/scan older/)
+})
+
+test('cancelled and superseded history choices cannot replace the current view', async () => {
+  const h = harness()
+  await h.commands.scan()
+  h.runs[0](null,report)
+  h.pick = () => undefined
+  const cancelled = h.commands.history()
+  h.runs[1](null,[{scan_id:'a'}])
+  await cancelled
+  assert.equal(h.entries.length,1)
+  h.pick = items => items[0]
+  const late = h.commands.history()
+  h.commands.stop()
+  h.runs[2](null,[{scan_id:'b'}])
+  await late
+  assert.equal(h.runs.length,3)
+  assert.deepEqual(h.entries,[])
+})
+
+test('file filter ranks by count and applies to Problems, browse and both copy commands', async () => {
+  const h = harness()
+  await h.commands.scan()
+  h.runs[0](null,{...report,total_findings:3,diagnostics:[
+    {...row,file:'other.yaml',fingerprint:'other'},row,{...row,line:7,fingerprint:'xyz'}
+  ]})
+  h.pick = items => items[1]
+  await h.commands.focus()
+  assert.equal(h.entries.length,1)
+  assert.equal(h.entries[0][1].length,2)
+  h.commands.copy()
+  assert.match(h.clip,/2\/3/)
+  assert.ok(!h.clip.includes('other.yaml'))
+  await h.commands.browse()
+  assert.deepEqual(h.opened,['/demo/lib/a b.yaml',[6,1,6,2]])
+  h.pick = (items,options) => {
+    assert.ok(options.canPickMany)
+    return [items[1]]
+  }
+  await h.commands.copySelected()
+  assert.match(h.clip,/1\/3 · selected/)
+  assert.match(h.clip,/xyz/)
+  assert.ok(!h.clip.includes('abc') && !h.clip.includes(row.title))
+  h.pick = items => items[0]
+  await h.commands.focus()
+  assert.equal(h.entries.length,2)
+})
+
+test('do not copy stale or cancelled selections', async () => {
+  const h = harness()
+  await h.commands.scan()
+  h.runs[0](null,report)
+  h.pick = () => []
+  await h.commands.copySelected()
+  assert.equal(h.clip, undefined)
+  let choose
+  h.pick = items => new Promise(resolve => { choose = () => resolve(items) })
+  const old = h.commands.copySelected()
+  await h.commands.scan()
+  h.runs[1](null,{...report,scan_id:'two'})
+  choose()
+  await old
+  assert.equal(h.clip, undefined)
 })

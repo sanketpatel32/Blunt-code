@@ -119,6 +119,10 @@ Run **Blunt Code: Scan Folder** for one check or **Blunt Code: Start Scanning on
 
 **Review without rescanning.** Run **Blunt Code: Open Last Scan Without Scanning** or `bluntcode findings diagnostics .`. Check the saved timestamp before relying on a location. **Find and Open Issue** searches by file, title, analyzer or rule. **Toggle New Findings Since This Scan** hides existing findings until you toggle it off. **Pause Scanning on Save** keeps markers visible.
 
+**Compare two saved scans.** Use **Choose a Saved Scan** to open an older result. Run **Toggle New Findings Since This Scan** and choose a newer scan from the same folder and profile. **Filter Findings by File** narrows Problems to one file. Use **Copy Selected Findings for Agent** to share only the references you pick.
+
+For a short terminal review, `bluntcode findings diagnostics . --severity medium+ --limit 10` reads the saved result without starting any analyzers.
+
 For other editors, run `bluntcode scan . --profile local --incremental --watch --format diagnostics`. [Editor setup and output format](docs/CLI.md#editor-diagnostics)
 
 ---

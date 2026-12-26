@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,12 @@ func TestSavedDiagnostics(t *testing.T) {
 	if json.Unmarshal(out.Bytes(), &snap) != nil || len(snap.Diagnostics) != 1 || snap.FinishedAt == "" {
 		t.Fatal(want)
 	}
+	for _, fn := range []func([]string, io.Writer, io.Writer) int{runStats, runTrends, runRisk} {
+		out.Reset()
+		if fn([]string{root, "--json"}, &out, &errs) != 0 || !json.Valid(out.Bytes()) {
+			t.Fatalf("invalid workspace JSON: %q %s", out.String(), errs.String())
+		}
+	}
 	writeWatchFile(t, root, "config.yaml", "x: 1\n")
 	for _, args := range [][]string{{"diagnostics", root}, {"diagnostics", root, "--scan", snap.ScanID}} {
 		out.Reset()
@@ -35,11 +42,49 @@ func TestSavedDiagnostics(t *testing.T) {
 			t.Fatalf("wanted saved output %s, got %s %s", want, out.String(), errs.String())
 		}
 	}
+	for _, test := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"--scan", snap.ScanID, "--file", "config.yaml", "--analyzer", "correctness", "--rule", "duplicate-yaml-key", "--severity", "medium+", "--limit", "1"}, 1},
+		{[]string{"--file", "other.yaml"}, 0},
+		{[]string{"--severity", "high+"}, 0},
+		{[]string{"--analyzer", "other"}, 0},
+		{[]string{"--rule", "other"}, 0},
+	} {
+		out.Reset()
+		var got diagnosticSnapshot
+		if runFindings(append([]string{"diagnostics", root}, test.args...), &out, &errs) != 0 || json.Unmarshal(out.Bytes(), &got) != nil || got.Total != 1 || got.Matched != test.want || got.Truncated || len(got.Diagnostics) != test.want || got.ScanID != snap.ScanID {
+			t.Fatalf("filters %v: %s %s", test.args, out.String(), errs.String())
+		}
+	}
 	for _, args := range [][]string{{"diagnostics", other, "--scan", snap.ScanID}, {"diagnostics", root, "--scan", "missing"}, {"diagnostics", root, "--scan", ""}} {
 		out.Reset()
 		if runFindings(args, &out, &errs) == 0 || out.Len() != 0 {
 			t.Fatalf("accepted invalid target %v", args)
 		}
+	}
+}
+
+func TestDiagnosticLimits(t *testing.T) {
+	for _, arg := range [][]string{{"--file", "../other"}, {"--rule", ""}, {"--severity", "bad"}, {"--limit", "-1"}, {"--limit", "0"}} {
+		if code := savedDiagnostics(context.Background(), nil, append([]string{"."}, arg...), io.Discard, io.Discard); code != 2 {
+			t.Fatalf("accepted %v", arg)
+		}
+	}
+	s := scanSummary{findings: []analyzers.Finding{
+		{RelativePath: "a.go", Severity: analyzers.SeverityLow},
+		{RelativePath: "b.go", Severity: analyzers.SeverityHigh},
+		{RelativePath: "c.go", Severity: analyzers.SeverityCritical},
+		{RelativePath: "../outside", Severity: analyzers.SeverityCritical},
+	}}
+	var buf bytes.Buffer
+	var got diagnosticSnapshot
+	if err := writeFilteredDiagnostics(&buf, s, diagnosticFilter{limit: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if json.Unmarshal(buf.Bytes(), &got) != nil || got.Total != 4 || got.Matched != 3 || !got.Truncated || len(got.Diagnostics) != 2 || got.Diagnostics[0].File != "c.go" || got.Diagnostics[1].File != "b.go" {
+		t.Fatal(buf.String())
 	}
 }
 

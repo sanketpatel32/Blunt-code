@@ -34,7 +34,8 @@ func runStats(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("stats", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	jsonOut := flags.Bool("json", false, "output JSON")
-	if err := flags.Parse(args); err != nil {
+	positional, err := parseFlagsInterspersed(flags, args)
+	if err != nil {
 		return 2
 	}
 
@@ -46,9 +47,13 @@ func runStats(args []string, stdout, stderr io.Writer) int {
 	defer release()
 	ctx := context.Background()
 
+	if len(positional) > 1 {
+		fmt.Fprintln(stderr, "bluntcode stats: expected at most one workspace path or ID")
+		return 2
+	}
 	// Workspace-specific stats
-	if flags.NArg() > 0 {
-		work, err := resolveWorkspace(ctx, app.db, flags.Arg(0))
+	if len(positional) > 0 {
+		work, err := resolveWorkspace(ctx, app.db, positional[0])
 		if err != nil {
 			fmt.Fprintf(stderr, "bluntcode stats: %v\n", err)
 			return 1
@@ -125,12 +130,13 @@ func runTrends(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	limitFlag := flags.Int("limit", 10, "maximum number of scans to trace")
 	jsonOut := flags.Bool("json", false, "output JSON")
-	if err := flags.Parse(args); err != nil {
+	positional, err := parseFlagsInterspersed(flags, args)
+	if err != nil {
 		return 2
 	}
 
-	if flags.NArg() == 0 {
-		fmt.Fprintln(stderr, "bluntcode trends: missing workspace path or ID")
+	if len(positional) != 1 {
+		fmt.Fprintln(stderr, "bluntcode trends: expected one workspace path or ID")
 		return 2
 	}
 
@@ -142,7 +148,7 @@ func runTrends(args []string, stdout, stderr io.Writer) int {
 	defer release()
 	ctx := context.Background()
 
-	work, err := resolveWorkspace(ctx, app.db, flags.Arg(0))
+	work, err := resolveWorkspace(ctx, app.db, positional[0])
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode trends: %v\n", err)
 		return 1
@@ -204,12 +210,13 @@ func runRisk(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("risk", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	jsonOut := flags.Bool("json", false, "output JSON")
-	if err := flags.Parse(args); err != nil {
+	positional, err := parseFlagsInterspersed(flags, args)
+	if err != nil {
 		return 2
 	}
 
-	if flags.NArg() == 0 {
-		fmt.Fprintln(stderr, "bluntcode risk: missing workspace path or ID")
+	if len(positional) != 1 {
+		fmt.Fprintln(stderr, "bluntcode risk: expected one workspace path or ID")
 		return 2
 	}
 
@@ -221,7 +228,7 @@ func runRisk(args []string, stdout, stderr io.Writer) int {
 	defer release()
 	ctx := context.Background()
 
-	work, err := resolveWorkspace(ctx, app.db, flags.Arg(0))
+	work, err := resolveWorkspace(ctx, app.db, positional[0])
 	if err != nil {
 		fmt.Fprintf(stderr, "bluntcode risk: %v\n", err)
 		return 1
@@ -234,6 +241,10 @@ func runRisk(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if len(snaps) == 0 {
+		if *jsonOut {
+			_ = writeJSONOutput(stdout, nil)
+			return 0
+		}
 		fmt.Fprintf(stdout, "No completed scan data available for %s.\n", work.Name)
 		return 0
 	}

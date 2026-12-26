@@ -33,6 +33,8 @@ PowerShell assigns only stdout to `$raw`. If your host merges streams, add `2> $
 
 ## Inspect and verify
 
+In 0.66+, use `bluntcode trends . --limit 10 --json` to locate a completed scan. For a focused review, combine `bluntcode findings diagnostics . --scan <id>` with `--file <relative-path>`, `--analyzer <id>`, `--rule <id>`, `--severity medium+` or `--limit 10`. Check `matched_diagnostics`, `truncated` and `total_findings`. A selected or filtered handoff is only a subset. Never infer a clean project from an empty subset.
+
 For a low-impact review of existing results in 0.65+, use `bluntcode findings diagnostics .` or pin the folder’s full scan with `--scan <id>`. Check `finished_at` and `profile`. Report the age of the saved results. They cannot verify later edits. A “since” reference in editor output means only new findings were copied.
 
 For references copied from the Blunt Code editor extension, match the scan ID and fingerprints to this workspace before acting. The copied list may be filtered. In 0.64+, `bluntcode scan . --profile local --incremental --format diagnostics` gives compact file locations, analyzer states and comparison counts. Check `total_findings` and the full findings list for missing locations. Only add `--watch` when continuous monitoring was requested.

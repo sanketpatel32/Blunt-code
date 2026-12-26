@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -90,6 +91,10 @@ func resolveWorkspace(ctx context.Context, db *database.DB, identifier string) (
 		}
 	}
 
+	// An absolute editor path must never fall through to a name or prefix match.
+	if filepath.IsAbs(trimmed) {
+		return core.Workspace{}, fmt.Errorf("workspace folder %q not registered", trimmed)
+	}
 	// 4. Exact name match (case-insensitive)
 	lower := strings.ToLower(trimmed)
 	for _, w := range all {

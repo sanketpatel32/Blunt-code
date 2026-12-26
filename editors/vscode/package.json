@@ -3,7 +3,7 @@
   "displayName": "Blunt Code",
   "description": "Run offline Blunt Code scans on demand or on save and jump to findings in Problems.",
   "publisher": "sanketpatel32",
-  "version": "0.65.0",
+  "version": "0.66.0",
   "license": "MIT",
   "repository": {"type":"git","url":"https://github.com/sanketpatel32/Blunt-code.git"},
   "engines": {"vscode": "^1.85.0"},
@@ -17,6 +17,9 @@
     "commands": [
       {"command":"bluntcode.scan","title":"Scan Folder","category":"Blunt Code"},
       {"command":"bluntcode.start","title":"Start Scanning on Save","category":"Blunt Code"},
+      {"command":"bluntcode.history","title":"Choose a Saved Scan","category":"Blunt Code"},
+      {"command":"bluntcode.focus","title":"Filter Findings by File","category":"Blunt Code"},
+      {"command":"bluntcode.copySelected","title":"Copy Selected Findings for Agent","category":"Blunt Code"},
       {"command":"bluntcode.saved","title":"Open Last Scan Without Scanning","category":"Blunt Code"},
       {"command":"bluntcode.pause","title":"Pause Scanning on Save","category":"Blunt Code"},
       {"command":"bluntcode.baseline","title":"Toggle New Findings Since This Scan","category":"Blunt Code"},

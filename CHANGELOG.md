@@ -19,6 +19,15 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.66.0] - 2026-12-27
+
+### Added
+- Choose a saved scan by date, profile or ID in VS Code and Cursor. Narrow Problems to one file and copy just the issues you select for an agent.
+- Filter saved CLI diagnostics by file, analyzer, rule and severity. Use `--limit` to return the most severe matches. Results include the matching count and whether the list was shortened.
+
+### Fixed
+- The stats, trends and risk commands now honor flags after the workspace argument. Absolute folder paths cannot fall back to a similarly named workspace.
+
 ## [0.65.0] - 2026-12-27
 
 ### Added

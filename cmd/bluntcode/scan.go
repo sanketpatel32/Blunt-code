@@ -1218,6 +1218,8 @@ func scopeGateFindings(findings []analyzers.Finding, analyzersAllow, categoriesA
 	return out
 }
 
+var severityPriority = map[analyzers.Severity]int{analyzers.SeverityCritical: 5, analyzers.SeverityHigh: 4, analyzers.SeverityMedium: 3, analyzers.SeverityLow: 2, analyzers.SeverityInfo: 1}
+
 // writeTopFindings prints up to n of the most serious findings under the
 // counts so the human summary answers "what should I fix first" without
 // opening the full report. Ordering is severity rank, then path.
@@ -1225,12 +1227,11 @@ func writeTopFindings(w io.Writer, findings []analyzers.Finding, n int) {
 	if len(findings) == 0 || n <= 0 {
 		return
 	}
-	rank := map[analyzers.Severity]int{analyzers.SeverityCritical: 5, analyzers.SeverityHigh: 4, analyzers.SeverityMedium: 3, analyzers.SeverityLow: 2, analyzers.SeverityInfo: 1}
 	top := make([]analyzers.Finding, len(findings))
 	copy(top, findings)
 	sort.SliceStable(top, func(i, j int) bool {
-		if rank[top[i].Severity] != rank[top[j].Severity] {
-			return rank[top[i].Severity] > rank[top[j].Severity]
+		if severityPriority[top[i].Severity] != severityPriority[top[j].Severity] {
+			return severityPriority[top[i].Severity] > severityPriority[top[j].Severity]
 		}
 		return top[i].RelativePath < top[j].RelativePath
 	})
