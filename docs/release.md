@@ -1,5 +1,7 @@
 # Release checklist
 
+- From the tagged checkout, run `git archive --format=zip --output=bluntcode-skill.zip HEAD:skills bluntcode`. Publish this separate asset alongside the app packages so the README download works. Check that extracting it yields `bluntcode/SKILL.md` and `bluntcode/agents/openai.yaml`. Confirm `bluntcode agent docs` from the package matches the tagged `llm.txt`.
+
 - If `internal/build/version.go` or the logo (`web/public/bluntcode-mark.svg`) changed, refresh the
   embedded Windows resources with `scripts\embed-windows-resources.ps1` (add `-ReuseIcon` for version-only changes) and rebuild, so the exe's
   icon and its Properties-sheet version stamp stay current.

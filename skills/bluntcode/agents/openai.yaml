@@ -1,0 +1,4 @@
+interface:
+  display_name: "Blunt Code"
+  short_description: "Scan projects and verify fixes with Blunt Code"
+  default_prompt: "Use $bluntcode to scan this project offline and report actionable findings without editing files."

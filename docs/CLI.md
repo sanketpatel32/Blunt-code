@@ -35,7 +35,7 @@ When the desktop owns the database, supported scan options are forwarded to its 
 
 All Blunt Code commands return deterministic exit codes suitable for CI/CD automation:
 
-- `0` — **Clean / Success**: Scan completed with full analyzer coverage and no gate violations.
+- `0` — The scan completed and passed the configured gates. Findings below the threshold can remain.
 - `1` — **Gate Tripped**: Findings tripped `--fail-on` or `--max-findings` on an otherwise-complete scan.
 - `2` — **Usage / Flag Error**: Missing required arguments, invalid flag value, an invalid path argument, or an unresolvable `--baseline`.
 - `3` — **Operational Failure / Incomplete Coverage**: The scan failed, timed out, was interrupted, ended in `completed_with_warnings` (some analyzers failed or ran degraded), or could not start/persist its result. Zero findings from an incomplete scan never read as a pass.
@@ -361,13 +361,28 @@ The queue omits dismissed issues and limits results to source checks (`local`) o
 
 ### Agent CLI
 
-Optimized commands for AI coding assistants (Claude, Gemini, Cursor, Antigravity).
+The [optional skill](../README.md#for-ai-agents) teaches an agent this workflow. You can also run it directly from the project directory. `bluntcode agent scan` adds `--json --quiet`, writes a summary to stdout and keeps diagnostics on stderr. The `local` profile uses built-in checks and saves history and reports locally.
 
-```bash
-# Print llm.txt developer guidance
-bluntcode agent docs
-bluntcode llm
+In PowerShell, save the exit code before running another command. Use the new scan ID so a concurrent scan cannot change which results you read.
 
-# Headless scan with automated --json --quiet defaults
-bluntcode agent scan <path> [scan flags]
+```powershell
+$raw = bluntcode agent scan . --profile local --fail-on high+
+$scanExit = $LASTEXITCODE
+$scan = $raw | ConvertFrom-Json -ErrorAction Stop
+if (-not $scan.scan_id) { throw "No scan ID (exit $scanExit)" }
+"Scan exit $scanExit"
+$scan | Select-Object scan_id, profile, state, timed_out, total_findings
+$scan.analyzers | Select-Object id, state, warning_count, findings
+$details = bluntcode findings list $scan.scan_id --json
+if ($LASTEXITCODE -ne 0) { throw 'Could not read findings' }
+$findings = $details | ConvertFrom-Json -ErrorAction Stop
+$findings | Select-Object severity, rule_id, relative_path, start_line
 ```
+
+On Linux, run `bluntcode agent scan "$PWD" --profile local --fail-on high+`, capture `$?` immediately and use the returned ID with `bluntcode findings list <scan-id> --json`.
+
+A duplicate YAML key is a medium finding. It passes `high+` (exit 0) and trips `medium+` (exit 1). Both scans can return valid JSON. Check the scan state, timeouts and analyzer warnings before reporting coverage. An empty [MCP queue](#local-mcp-tools) can coexist with findings from other analyzers. Use the same data directory as the server to read those findings by scan ID.
+
+For a review, stop here. For an authorized fix, check the intended behavior, edit the source, run the relevant tests and repeat the original command. Confirm a new scan ID, coverage of the affected file and rule, and that the original finding cleared.
+
+`bluntcode agent docs` and `bluntcode llm` print the embedded guide. The running app also serves `/llm.txt` and the shorter `/llms.txt`.

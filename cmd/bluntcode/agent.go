@@ -11,8 +11,8 @@ import (
 //go:embed llm.txt
 var llmText string
 
-// llm.txt is embedded here for `bluntcode llm`; the llms.txt flavor (shorter
-// intro, same body) is served from the static embed FS. Both mirror the
+// llm.txt is embedded here for `bluntcode llm`. The shorter llms.txt
+// is served from the static embed FS. Both mirror the
 // repo-root canon — agentdocs_test.go fails when any copy drifts.
 
 const agentUsage = "usage: bluntcode agent [--help] | bluntcode agent docs | bluntcode agent scan <path> [scan flags]"
@@ -32,7 +32,10 @@ func printAgentHelp(w io.Writer) {
 	fmt.Fprintln(w, "  bluntcode llm                alias for 'agent docs'")
 	fmt.Fprintln(w, "  bluntcode llms               alias for 'agent docs'")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Agent docs: llm.txt at repo root (also served as llms.txt), embedded in binary.")
+	fmt.Fprintln(w, "Offline scan: bluntcode agent scan . --profile local")
+	fmt.Fprintln(w, "Read results: bluntcode findings list <scan-id> --json")
+	fmt.Fprintln(w, "Shared queue: bluntcode mcp --workspace <directory> --profile local")
+	fmt.Fprintln(w, "Optional $bluntcode skill: https://github.com/sanketpatel32/Blunt-code/tree/main/skills/bluntcode")
 	fmt.Fprintln(w, "For full scan flags see: bluntcode scan --help")
 }
 

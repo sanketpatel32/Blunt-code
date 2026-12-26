@@ -22,6 +22,8 @@
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
+  <a href="#for-ai-agents">Agent skill</a> ·
+  <a href="#local-coding-agents-over-mcp">MCP</a> ·
   <a href="#cli">CLI</a> ·
   <a href="#analyzers-and-profiles">Analyzers</a> ·
   <a href="#privacy">Privacy</a> ·
@@ -137,6 +139,25 @@ Set-Location Blunt-code
 
 ---
 
+## For AI agents
+
+Use the [Blunt Code skill](https://github.com/sanketpatel32/Blunt-code/tree/main/skills/bluntcode) to run checks from a terminal and verify fixes. It works without MCP. Use [MCP](#local-coding-agents-over-mcp) when several agents need to reserve different issues.
+
+1. [Install Blunt Code](#install) and run `bluntcode --version` in your agent's terminal. See [CLI setup](#cli) if the command isn't on your PATH.
+2. [Download the skill ZIP](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode-skill.zip) and extract it once. If you have the source checkout, use its `skills/bluntcode` folder instead.
+3. Copy the whole `bluntcode` folder into your client's skills directory. Start a fresh session in the project you want to check.
+
+| Client | Installed skill file |
+|---|---|
+| Codex | `~/.agents/skills/bluntcode/SKILL.md` |
+| Antigravity CLI (Helium) | `~/.gemini/antigravity-cli/skills/bluntcode/SKILL.md` |
+
+Try a read-only review first.
+
+> Use $bluntcode to scan this project offline. Report the checks that ran and list findings by file and line. Leave my files unchanged.
+
+For a targeted fix, specify the issue and the intended behavior. Ask the agent to run the relevant tests and repeat the same scan. The [terminal walkthrough](docs/CLI.md#agent-cli) shows how to check the results yourself.
+
 ## Local coding agents over MCP
 
 Point your agent's stdio MCP configuration at the installed binary and one project. Replace both paths below. On Linux use absolute paths such as `/usr/local/bin/bluntcode` and `/home/me/project`.
@@ -156,7 +177,7 @@ Try asking your agent to “Scan this project, claim the highest-priority issue,
 
 The default `local` profile exposes built-in source checks such as unresolved conflicts and duplicate manifest keys. Append `"--profile", "quick"` for Ruff and Biome instead. Quick may download managed tools. Each server is limited to one directory and one profile. It writes scan history and claims to Blunt Code's local database. The agent uses its own permissions to edit files and run tests.
 
-See the [tool reference](docs/CLI.md#local-mcp-tools) for verification limits and privacy details.
+An empty queue means no issues are available to claim. The scan can still contain other findings. Use `bluntcode findings list <scan-id> --json` with the ID returned by MCP to review all unsuppressed findings. See the [tool reference](docs/CLI.md#local-mcp-tools) for verification limits and privacy details.
 
 ## CLI
 
@@ -164,13 +185,19 @@ The same executable handles desktop launches, CLI scans and MCP. The Windows ins
 
 ```powershell
 $env:Path = "$env:LOCALAPPDATA\Programs\BluntCode;$env:Path"
-bluntcode scan . --profile local
+bluntcode --version
+bluntcode agent scan . --profile local
 ```
 
 For a portable copy, use `.\bluntcode.exe` from its folder. While the app is open, `bluntcode scan` forwards supported options to the running instance.
 
+For future Windows sessions, add the installed folder to your user PATH and restart your terminal or agent. The installer leaves skill installation and MCP configuration to you.
+
 | Task | Command |
 |---|---|
+| Print the built-in agent guide | `bluntcode agent docs` |
+| Get a JSON summary without opening a window | `bluntcode agent scan . --profile local --fail-on high+` |
+| Read findings from that scan | `bluntcode findings list <scan-id> --json` |
 | Check a project for duplicate blocks and complex functions | `bluntcode scan . --profile deep` |
 | Gate changes against the main branch | `bluntcode scan . --diff origin/main --fail-on high+` |
 | Export the latest report | `bluntcode report . --format html --output report.html` |
@@ -188,18 +215,6 @@ The [CLI reference](docs/CLI.md) covers flags, baselines, hooks and report forma
 
 - [Windows GitHub Actions workflow](docs/ci.md#a-complete-github-actions-workflow) — builds from source, isolates `LOCALAPPDATA`, and uploads reports even when the gate fails.
 - [Linux package CI templates](docs/ci.md#linux-package-ci-templates) — GitHub Actions and Bitbucket Pipelines diff-gate examples using the published `linux-amd64` archive.
-
-### For AI agents
-
-Blunt Code ships `llm.txt` / `llms.txt` ([llmstxt.org](https://llmstxt.org)), `bluntcode agent docs`, and `bluntcode agent scan` for zero-overhead JSON integration without opening a window.
-
-```powershell
-bluntcode llm                                             # Print llm.txt (same as llms.txt)
-bluntcode agent docs                                      # Same — agent guide to stdout
-bluntcode agent scan "C:\my-app" --profile quick --fail-on high+  # Forces --json --quiet, progress on stderr
-```
-
-[llm.txt](https://github.com/sanketpatel32/Blunt-code/blob/main/llm.txt) lives at the repo root, is embedded in the binary, and is served at `http://127.0.0.1:<port>/llm.txt` while the app is running. It documents JSON schemas, API endpoints, exit codes, and PowerShell examples.
 
 ---
 

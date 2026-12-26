@@ -19,6 +19,17 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.60.1] - 2026-12-26
+
+### Added
+- Download the optional [Blunt Code skill](https://github.com/sanketpatel32/Blunt-code/releases/download/v0.60.1/bluntcode-skill.zip) for terminal scans and targeted fixes. The [setup guide](README.md#for-ai-agents) covers Codex and Antigravity CLI.
+
+### Changed
+- The CLI help and agent guides show how to read findings by scan ID, interpret severity thresholds and use MCP to share work.
+
+### Fixed
+- The short agent guide no longer lists SonarQube as a current analyzer.
+
 ## [0.60.0] - 2026-12-26
 
 ### Added
