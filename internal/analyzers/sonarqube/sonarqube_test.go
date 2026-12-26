@@ -191,7 +191,8 @@ func TestManagedServerShutdownTerminatesOwnedProcessTreeAfterGracePeriod(t *test
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows process tree behavior")
 	}
-	cmd := exec.Command("cmd.exe", "/c", "timeout /t 30 /nobreak >NUL")
+	// This test kills only the direct process. Avoid a shell or console dependency.
+	cmd := exec.Command("ping.exe", "-n", "31", "127.0.0.1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +223,8 @@ func TestTerminateProcessTreeStopsManagedChildOnWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows process tree behavior")
 	}
-	cmd := exec.Command("cmd.exe", "/c", "timeout /t 30 /nobreak >NUL")
+	// timeout exits immediately without a console, racing taskkill on CI.
+	cmd := exec.Command("cmd.exe", "/d", "/c", "ping -n 31 127.0.0.1 >NUL")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
