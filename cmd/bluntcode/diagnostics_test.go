@@ -11,6 +11,38 @@ import (
 	"bluntcode/internal/analyzers"
 )
 
+func TestSavedDiagnostics(t *testing.T) {
+	isolateDataDir(t)
+	var out, errs bytes.Buffer
+	root, other := t.TempDir(), t.TempDir()
+	writeWatchFile(t, root, "config.yaml", "x: 1\nx: 2\n")
+	writeWatchFile(t, other, "other.yaml", "x: 3\n")
+	for _, dir := range []string{other, root} {
+		out.Reset()
+		if runScanCommand([]string{dir, "--profile", "local", "--format", "diagnostics"}, &out, &errs) != 0 {
+			t.Fatal(errs.String())
+		}
+	}
+	want := out.String()
+	var snap diagnosticSnapshot
+	if json.Unmarshal(out.Bytes(), &snap) != nil || len(snap.Diagnostics) != 1 || snap.FinishedAt == "" {
+		t.Fatal(want)
+	}
+	writeWatchFile(t, root, "config.yaml", "x: 1\n")
+	for _, args := range [][]string{{"diagnostics", root}, {"diagnostics", root, "--scan", snap.ScanID}} {
+		out.Reset()
+		if runFindings(args, &out, &errs) != 0 || out.String() != want {
+			t.Fatalf("wanted saved output %s, got %s %s", want, out.String(), errs.String())
+		}
+	}
+	for _, args := range [][]string{{"diagnostics", other, "--scan", snap.ScanID}, {"diagnostics", root, "--scan", "missing"}, {"diagnostics", root, "--scan", ""}} {
+		out.Reset()
+		if runFindings(args, &out, &errs) == 0 || out.Len() != 0 {
+			t.Fatalf("accepted invalid target %v", args)
+		}
+	}
+}
+
 func TestDiagnosticSnapshots(t *testing.T) {
 	var buf bytes.Buffer
 	s := scanSummary{state: "completed_with_warnings", timedOut: true, findings: []analyzers.Finding{

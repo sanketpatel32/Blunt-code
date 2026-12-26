@@ -23,16 +23,19 @@ function executable(configured) {
   throw Error('Install Blunt Code or set bluntcode.executable to its absolute path.')
 }
 
-function scan(root, configured, done) {
-  const args = ['scan', root, '--profile', 'local', '--incremental', '--format', 'diagnostics', '--quiet']
+function scan(root, configured, done, mode = 'scan', jobs = 1) {
+  const saved = mode === 'saved'
+  const args = saved ? ['findings', 'diagnostics', root] :
+    ['scan', root, '--profile', 'local', '--incremental', '--jobs', String(jobs), '--format', 'diagnostics', '--quiet']
   return execFile(executable(configured), args, {
     cwd: os.homedir(), windowsHide: true, maxBuffer: 32 * 1024 * 1024
   }, (error, stdout) => {
     // Exit 1 is a completed scan that tripped a project gate.
+    if (error && saved) return done(Error('No completed full scan available. Check the folder and CLI version (0.65+).'))
     if (error && error.code !== 1) return done(Error('Scan incomplete. Check the Blunt Code CLI version (0.64+) and scan coverage.'))
     let report
     try { report = JSON.parse(stdout) } catch { return done(Error('Invalid diagnostics. Check the Blunt Code CLI version (0.64+).')) }
-    if (report?.state !== 'completed' || report.timed_out || report.profile !== 'local' ||
+    if (report?.state !== 'completed' || report.timed_out || (!saved && report.profile !== 'local') ||
         !report.scan_id || !Array.isArray(report.diagnostics)) return done(Error('Scan incomplete.'))
     done(null, report)
   })
@@ -50,11 +53,13 @@ function setup(v, context, run = scan) {
   const status = window.createStatusBarItem(v.StatusBarAlignment.Left, 10)
   status.name = 'Blunt Code'
   status.command = 'workbench.actions.view.problems'
-  let folder, timer, running, report, failure
+  let folder, timer, running, report, failure, baseline
+  let saved = false
   let watching = false
   let pending = false
   const settings = () => workspace.getConfiguration('bluntcode', folder?.uri)
   const rows = () => visibleRows(report, settings().get('minimumSeverity'))
+    .filter(row => !baseline || !row.fingerprint || !baseline.fingerprints.has(row.fingerprint))
   function render() {
     const groups = new Map()
     const visible = rows()
@@ -72,31 +77,45 @@ function setup(v, context, run = scan) {
     }
     problems.clear()
     problems.set([...groups].map(([file, items]) => [v.Uri.joinPath(folder.uri, file), items]))
-    status.text = (watching ? '$(eye) ' : '') + 'Blunt Code ' + visible.length + '/' + report.total_findings
+    status.text = (watching ? '$(eye) ' : '') + 'Blunt Code ' + (saved ? 'saved ' : '') +
+      (baseline ? 'new ' : '') + visible.length + '/' + report.total_findings
     const delta = report.comparison
-    status.tooltip = folder.name + ' · ' + report.duration_ms + ' ms · ' + (watching ? 'Scanning on save' : 'Manual') +
-      (delta?.available ? ' · ' + delta.new + ' new, ' + delta.fixed + ' fixed' : '') +
+    status.tooltip = folder.name + ' · ' + report.profile +
+      (saved ? ' · Saved ' + report.finished_at : '') +
+      (baseline ? ' · Since scan ' + baseline.id : '') + ' · ' + report.duration_ms + ' ms · ' + (watching ? 'Scanning on save' : 'Manual') +
+      (!baseline && delta?.available ? ' · ' + delta.new + ' new, ' + delta.fixed + ' fixed' : '') +
       '\nShowing ' + visible.length + ' of ' + report.total_findings + ' findings. Click for Problems.'
   }
 
   function stop() {
     clearTimeout(timer)
     watching = pending = false
-    folder = report = failure = undefined
+    folder = report = failure = baseline = undefined
     problems.clear()
     status.hide()
   }
-  function request() {
+  function pause() {
     clearTimeout(timer)
-    if (running) { pending = true; return }
+    if (pending === 'auto') pending = false
+    watching = false
+    if (report && !running && !failure) render()
+  }
+  function request(mode = 'scan') {
+    clearTimeout(timer)
+    if (running) { pending = mode; return }
     const target = folder
     running = true
-    status.text = '$(search) Blunt Code scanning'
+    status.text = mode === 'saved' ? '$(history) Blunt Code loading' : '$(search) Blunt Code scanning'
     status.tooltip = target.name
     status.show()
     function finish(error, result) {
       running = false
-      if (pending) { pending = false; request(); return }
+      if (pending) {
+        const next = pending
+        pending = false
+        request(next)
+        return
+      }
       if (folder !== target) return
       failure = error
       if (error) {
@@ -105,13 +124,15 @@ function setup(v, context, run = scan) {
         if (!watching) window.showWarningMessage(status.tooltip)
         return
       }
+      saved = mode === 'saved'
+      if (baseline && result.profile !== baseline.profile) baseline = undefined
       report = result
       render()
     }
-    try { run(target.uri.fsPath, settings().get('executable'), finish) }
+    try { run(target.uri.fsPath, settings().get('executable'), finish, mode, settings().get('maxJobs')) }
     catch (error) { finish(error) }
   }
-  async function select(auto) {
+  async function select(mode) {
     if (!workspace.isTrusted) return
     const folders = workspace.workspaceFolders || []
     if (!folders.length) return window.showInformationMessage('Open a local folder to scan.')
@@ -120,22 +141,52 @@ function setup(v, context, run = scan) {
     if (next.uri.scheme !== 'file') return window.showWarningMessage('Blunt Code needs a local folder.')
     if (folder !== next) stop()
     folder = next
-    watching = auto || watching
-    request()
+    if (mode === 'saved') pause()
+    if (mode === 'start') watching = true
+    request(mode)
   }
   function change(uri) {
     if (!watching || workspace.getWorkspaceFolder(uri) !== folder) return
     clearTimeout(timer)
-    timer = setTimeout(request, settings().get('saveDelay'))
+    timer = setTimeout(() => request('auto'), settings().get('saveDelay'))
+  }
+  function toggleBaseline() {
+    if (!report || running || failure) return window.showInformationMessage('Load a successful scan first.')
+    // Include all severities so lowering the filter cannot turn old issues into new ones.
+    baseline = baseline ? undefined : {
+      id: report.scan_id, profile: report.profile,
+      fingerprints: new Set(report.diagnostics.map(row => row.fingerprint))
+    }
+    render()
+  }
+  async function browse() {
+    if (!report || running || failure) return window.showInformationMessage('Load a successful scan first.')
+    const current = report
+    const list = rows().sort((a, b) => levels.indexOf(b.severity) - levels.indexOf(a.severity))
+    if (!list.length) return window.showInformationMessage('No findings match the current filters.')
+    const pick = await window.showQuickPick(list.map(row => ({
+      label: row.severity + ' · ' + (row.title || row.rule),
+      description: row.file + ':' + row.line, detail: row.analyzer + '/' + row.rule, row
+    })), { placeHolder: 'Search by file, title, analyzer or rule', matchOnDescription: true, matchOnDetail: true })
+    if (!pick || current !== report || failure || running) return
+    const { file, line, column } = pick.row
+    try {
+      await window.showTextDocument(v.Uri.joinPath(folder.uri, file), {
+        selection: new v.Range(line - 1, column - 1, line - 1, column)
+      })
+    } catch { window.showWarningMessage('Could not open this file. Scan the folder again to refresh locations.') }
   }
   function copy() {
     if (!report || running || failure) return window.showInformationMessage('Wait for a successful Blunt Code scan before copying findings.')
     const lines = rows().map(r => [r.file + ':' + r.line + ':' + r.column, r.severity, r.analyzer + '/' + r.rule, r.fingerprint].join(' '))
-    return v.env.clipboard.writeText(['Blunt Code scan ' + report.scan_id + ' · ' + lines.length + '/' + report.total_findings, ...lines].join('\n'))
+    const scope = (saved ? ' · saved ' + report.finished_at : '') + (baseline ? ' · since ' + baseline.id : '')
+    return v.env.clipboard.writeText(['Blunt Code scan ' + report.scan_id + ' · ' + lines.length + '/' + report.total_findings + scope, ...lines].join('\n'))
   }
   const command = (id, fn) => v.commands.registerCommand('bluntcode.' + id, fn)
   context.subscriptions.push({dispose: stop}, status, problems,
-    command('scan', () => select(false)), command('start', () => select(true)),
+    command('scan', () => select('scan')), command('start', () => select('start')),
+    command('saved', () => select('saved')), command('pause', pause),
+    command('baseline', toggleBaseline), command('browse', browse),
     command('stop', stop), command('copy', copy),
     workspace.onDidSaveTextDocument(doc => change(doc.uri)),
     workspace.onDidCreateFiles(e => e.files.forEach(change)),

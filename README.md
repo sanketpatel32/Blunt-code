@@ -117,6 +117,8 @@ Set-Location Blunt-code
 
 Run **Blunt Code: Scan Folder** for one check or **Blunt Code: Start Scanning on Save** for continuous checks. Select a finding in **Problems** to jump to the line. **Copy Findings for Agent** puts the scan ID and visible finding references on your clipboard.
 
+**Review without rescanning.** Run **Blunt Code: Open Last Scan Without Scanning** or `bluntcode findings diagnostics .`. Check the saved timestamp before relying on a location. **Find and Open Issue** searches by file, title, analyzer or rule. **Toggle New Findings Since This Scan** hides existing findings until you toggle it off. **Pause Scanning on Save** keeps markers visible.
+
 For other editors, run `bluntcode scan . --profile local --incremental --watch --format diagnostics`. [Editor setup and output format](docs/CLI.md#editor-diagnostics)
 
 ---

@@ -24,6 +24,7 @@ func printFindingsHelp(w io.Writer) {
 	fmt.Fprintln(w, "Blunt Code findings search and inspection")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
+	fmt.Fprintln(w, "  bluntcode findings diagnostics <workspace-path> [--scan <id>]  read saved results without scanning")
 	fmt.Fprintln(w, "  bluntcode findings search <query> [--workspace <id|path>] [--severity <sev>] [--analyzer <id>] [--limit N] [--json]")
 	fmt.Fprintln(w, "  bluntcode findings list <scan-id|workspace-path> [--severity <sev>] [--analyzer <id>] [--format text|json|jsonl|csv] [--output <file>]")
 	fmt.Fprintln(w, "  bluntcode findings preview <scan-id> <finding-id> [--lines N] [--json]")
@@ -51,6 +52,8 @@ func runFindings(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 
 	switch args[0] {
+	case "diagnostics":
+		return savedDiagnostics(ctx, app.db, args[1:], stdout, stderr)
 	case "search":
 		return runFindingsSearch(ctx, app, args[1:], stdout, stderr)
 	case "list", "ls":

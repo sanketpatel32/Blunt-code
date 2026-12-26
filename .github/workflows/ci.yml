@@ -62,6 +62,17 @@ jobs:
         run: go build ./...
       - name: go test
         run: go test ./...
+      # Keep signing local. Only unsigned binaries from the tested main commit leave CI.
+      - name: Build Windows release executable
+        if: github.event_name == 'push' && runner.os == 'Windows'
+        run: go build -ldflags="-s -w" -o bluntcode.exe ./cmd/bluntcode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'push' && runner.os == 'Windows'
+        with:
+          name: windows-amd64
+          path: bluntcode.exe
+          if-no-files-found: error
+          retention-days: 1
 
   linux-package:
     name: Linux package smoke
@@ -90,6 +101,15 @@ jobs:
           archive=$(find dist -maxdepth 1 -type f -name 'BluntCode-*-linux-amd64.tar.gz' -print -quit)
           test -n "$archive"
           ./scripts/smoke-linux-package.sh "$archive" "$BLUNT_TEST_SIGNING_PUBLIC_KEY"
+
+      # The disposable test key and its signature stay on this runner.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'push'
+        with:
+          name: linux-amd64
+          path: dist/BluntCode-*-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
 
   web:
     name: Web
@@ -124,3 +144,16 @@ jobs:
           cp -R dist/. ../cmd/bluntcode/static/
           npx playwright install --with-deps chromium
           npm run smoke
+      - name: Package the editor extension
+        if: github.event_name == 'push'
+        working-directory: editors/vscode
+        run: |
+          cp ../../LICENSE .
+          npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../../bluntcode.vsix
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event_name == 'push'
+        with:
+          name: editor-vsix
+          path: bluntcode.vsix
+          if-no-files-found: error
+          retention-days: 1

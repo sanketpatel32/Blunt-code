@@ -33,6 +33,8 @@ PowerShell assigns only stdout to `$raw`. If your host merges streams, add `2> $
 
 ## Inspect and verify
 
+For a low-impact review of existing results in 0.65+, use `bluntcode findings diagnostics .` or pin the folder’s full scan with `--scan <id>`. Check `finished_at` and `profile`. Report the age of the saved results. They cannot verify later edits. A “since” reference in editor output means only new findings were copied.
+
 For references copied from the Blunt Code editor extension, match the scan ID and fingerprints to this workspace before acting. The copied list may be filtered. In 0.64+, `bluntcode scan . --profile local --incremental --format diagnostics` gives compact file locations, analyzer states and comparison counts. Check `total_findings` and the full findings list for missing locations. Only add `--watch` when continuous monitoring was requested.
 
 For dead code, import cycles or dependency cleanup in Blunt Code 0.63+, run the Local profile from the project root. Filter with `bluntcode findings list <scan-id> --analyzer structure --json` or `list_findings` with `analyzer: "structure"`. Confirm usage across build variants, aliases, scripts and dynamically loaded code before proposing a removal. Structure findings require review. After authorized changes, rerun the project scan and tests.

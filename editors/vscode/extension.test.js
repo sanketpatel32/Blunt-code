@@ -18,7 +18,7 @@ function harness() {
   const folder = { name:'demo', uri:{ scheme:'file', fsPath:'/demo' } }
   const commands = {}, events = {}, runs = [], status = { show(){}, hide(){} }
   const settings = { minimumSeverity:'info', saveDelay:1 }
-  const h = { commands, events, runs, status, folder, settings }
+  const h = { commands, events, runs, status, folder, settings, modes:[] }
   const workspace = {
     isTrusted:true, workspaceFolders:[folder], getWorkspaceFolder:uri => uri.folder,
     getConfiguration:() => ({get:key => settings[key]})
@@ -29,7 +29,8 @@ function harness() {
   }
   setup({
     workspace,
-    window:{createStatusBarItem:() => status, showInformationMessage:m => { h.info = m }},
+    window:{createStatusBarItem:() => status, showInformationMessage:m => { h.info = m },
+      showQuickPick:items => items[0], showTextDocument:(uri, options) => { h.opened = [uri, options.selection.coords] }},
     languages:{createDiagnosticCollection:() => ({
       clear:() => { h.entries = [] }, set:entries => { h.entries = entries }
     })},
@@ -39,7 +40,7 @@ function harness() {
     Range:class { constructor(...args) { this.coords = args } },
     Diagnostic:class { constructor(range, message, severity) { Object.assign(this,{range,message,severity}) } },
     Uri:{joinPath:(base,file) => base.fsPath + '/' + file}
-  }, {subscriptions:[]}, (root, exe, done) => runs.push(done))
+  }, {subscriptions:[]}, (root, exe, done, mode) => { h.modes.push(mode); runs.push(done) })
   return h
 }
 
@@ -91,4 +92,56 @@ test('coalesces edits, keeps last good results on failure and ignores late compl
   await wait(12)
   assert.equal(h.runs.length, 4)
   assert.deepEqual(h.entries, [])
+})
+
+test('saved results stop the watcher, identify historical data and never start a fresh scan', async () => {
+  const h = harness()
+  await h.commands.start()
+  await h.commands.saved()
+  h.runs[0](null, report)
+  assert.deepEqual(h.modes, ['start', 'saved'])
+  h.runs[1](null, { ...report, profile:'deep', finished_at:'2026-12-27T10:00:00Z' })
+  assert.match(h.status.text, /saved/)
+  h.commands.copy()
+  assert.match(h.clip, /saved 2026-12-27/)
+  h.events.SaveTextDocument({uri:{folder:h.folder}})
+  await wait(12)
+  assert.equal(h.runs.length, 2)
+})
+
+test('baseline survives line moves and severity changes, picker opens most severe result', async () => {
+  const h = harness()
+  await h.commands.scan()
+  h.settings.minimumSeverity = 'high'
+  h.runs[0](null, report)
+  h.commands.baseline()
+  h.settings.minimumSeverity = 'info'
+  await h.commands.scan()
+  h.runs[1](null, { ...report, scan_id:'two', total_findings:3, diagnostics:[
+    {...row, line:17}, {...row, fingerprint:'def'}, {...row, file:'z.yaml', fingerprint:'xyz', severity:'high'}
+  ] })
+  assert.match(h.status.text, /new 2\/3/)
+  h.commands.copy()
+  assert.match(h.clip, /since one/)
+  assert.ok(!h.clip.includes('abc'))
+  await h.commands.browse()
+  assert.deepEqual(h.opened, ['/demo/z.yaml',[2,1,2,2]])
+  h.commands.baseline()
+  assert.match(h.status.text, /3\/3/)
+  h.commands.baseline()
+  await h.commands.saved()
+  h.runs[2](null, { ...report, profile:'standard' })
+  assert.match(h.status.text, /1\/1/)
+})
+
+test('pause cancels queued auto scans and retains markers', async () => {
+  const h = harness()
+  await h.commands.start()
+  h.events.SaveTextDocument({uri:{folder:h.folder}})
+  await wait(12)
+  h.commands.pause()
+  h.runs[0](null,report)
+  assert.equal(h.runs.length,1)
+  assert.equal(h.entries.length,1)
+  assert.match(h.status.tooltip,/Manual/)
 })

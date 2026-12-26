@@ -74,12 +74,18 @@ bluntcode scan <path> [options]
 
 ### Editor diagnostics
 
-Install Blunt Code 0.64 or newer and [download bluntcode.vsix](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). In VS Code or Cursor run **Extensions: Install from VSIX…** and select that file. Open a trusted local folder. For a portable CLI set `bluntcode.executable` in user settings to the full executable path.
+Install Blunt Code 0.65 or newer and [download bluntcode.vsix](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). In VS Code or Cursor run **Extensions: Install from VSIX…** and select that file. Open a trusted local folder. For a portable CLI set `bluntcode.executable` in user settings to the full executable path.
 
+- **Blunt Code: Open Last Scan Without Scanning** pauses automatic scans and reads the latest full scan from local history. The status bar labels it saved. Hover to check the profile and time. The source may have changed since then.
+- **Blunt Code: Pause Scanning on Save** cancels queued automatic scans and keeps markers. A running scan can finish. Use **Start Scanning on Save** to resume. Editor scans run one analyzer at a time by default. Adjust `bluntcode.maxJobs` from 1 to 3.
+- **Blunt Code: Toggle New Findings Since This Scan** pins the current fingerprints for this session. Only findings absent from the pinned set appear in Problems, search and copied results. The first view is usually empty. Use the command again to show everything. Switching folder or profile, stopping or reloading clears the baseline.
+- **Blunt Code: Find and Open Issue** lists visible findings by severity. Type a file name, rule, analyzer or title and press Enter to jump to the location.
 - **Blunt Code: Scan Folder** runs one offline incremental scan. In multi-root workspaces pick one folder. Open Problems with Ctrl+Shift+M. The status bar shows visible and total findings. Hover for duration and, when available, new and fixed counts.
 - **Blunt Code: Start Scanning on Save** scans immediately and again after editor saves, creates, renames and deletes. It groups rapid changes. Set `bluntcode.saveDelay` in milliseconds (default 750) and `bluntcode.minimumSeverity` from `info` to `critical`. Filters affect the editor only.
 - **Blunt Code: Copy Findings for Agent** copies the last successful scan ID and visible paths, positions, severities, analyzer/rule IDs and fingerprints. Review names before sharing. No clipboard data is sent automatically.
 - **Blunt Code: Stop Scanning and Clear Problems** stops scheduling checks and clears markers. A running scan can finish in local history. Scanning on save lasts for this session. Unsaved edits are not scanned. If a scan fails, the status shows incomplete and previous markers remain until a successful scan or a stop.
+
+To read saved diagnostics without a fresh scan, use `bluntcode findings diagnostics .` or `bluntcode findings diagnostics . --scan <id>`. Both require the exact workspace folder and a completed full scan. The command returns the same diagnostic JSON with `finished_at` and current suppressions. It refuses an incomplete latest full scan, a diff scan or a different project’s ID. It never verifies edits made after the scan.
 
 The extension runs a short CLI process per scan and can use a running desktop app. For changes outside the editor, run a terminal watcher separately with the app closed.
 

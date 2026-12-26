@@ -19,6 +19,15 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.65.0] - 2026-12-27
+
+### Added
+- [Open the last scan](docs/CLI.md#editor-diagnostics) in VS Code or Cursor without running analyzers. The CLI equivalent is `bluntcode findings diagnostics .`. Add `--scan <id>` to open a specific completed full scan for this project.
+- Pin a scan to see only new findings, search visible issues by file or rule, and jump to a source line. Pause scan-on-save while keeping markers visible.
+
+### Changed
+- Editor scans now run one analyzer at a time by default. Adjust `bluntcode.maxJobs` to allow up to three.
+
 ## [0.64.0] - 2026-12-27
 
 ### Added

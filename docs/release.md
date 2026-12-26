@@ -1,5 +1,7 @@
 # Release checklist
 
+On main pushes, CI retains the Windows executable, smoke-tested Linux archive and editor VSIX for one day. For a low-load release, verify the successful run SHA against the peeled tag and check artifact digests before use. Use the Windows executable with `package.ps1 -SkipBuild` in that checkout. Generate and sign the Linux archive checksum locally with the release key. Verify both signatures against the pinned public key. Never publish CI test signatures.
+
 - Keep `editors/vscode/package.json` at the application version. From the tagged checkout copy `LICENSE` into `editors/vscode` temporarily, then run `npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../../dist/bluntcode.vsix` there. Attach `bluntcode.vsix` to the same release. Test a Local scan and a clean rescan with the packaged CLI.
 
 - From the tagged checkout, run `git archive --format=zip --output=bluntcode-skill.zip HEAD:skills bluntcode`. Publish this separate asset alongside the app packages so the README download works. Check that extracting it yields `bluntcode/SKILL.md` and `bluntcode/agents/openai.yaml`. Confirm `bluntcode agent docs` from the package matches the tagged `llm.txt`.

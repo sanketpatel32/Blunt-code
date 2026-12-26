@@ -3,7 +3,7 @@
   "displayName": "Blunt Code",
   "description": "Run offline Blunt Code scans on demand or on save and jump to findings in Problems.",
   "publisher": "sanketpatel32",
-  "version": "0.64.0",
+  "version": "0.65.0",
   "license": "MIT",
   "repository": {"type":"git","url":"https://github.com/sanketpatel32/Blunt-code.git"},
   "engines": {"vscode": "^1.85.0"},
@@ -17,6 +17,10 @@
     "commands": [
       {"command":"bluntcode.scan","title":"Scan Folder","category":"Blunt Code"},
       {"command":"bluntcode.start","title":"Start Scanning on Save","category":"Blunt Code"},
+      {"command":"bluntcode.saved","title":"Open Last Scan Without Scanning","category":"Blunt Code"},
+      {"command":"bluntcode.pause","title":"Pause Scanning on Save","category":"Blunt Code"},
+      {"command":"bluntcode.baseline","title":"Toggle New Findings Since This Scan","category":"Blunt Code"},
+      {"command":"bluntcode.browse","title":"Find and Open Issue","category":"Blunt Code"},
       {"command":"bluntcode.stop","title":"Stop Scanning and Clear Problems","category":"Blunt Code"},
       {"command":"bluntcode.copy","title":"Copy Findings for Agent","category":"Blunt Code"}
     ],
@@ -30,6 +34,10 @@
         "bluntcode.minimumSeverity": {
           "type":"string", "enum":["info","low","medium","high","critical"], "default":"info",
           "description":"Lowest severity to show in Problems and include in copied findings."
+        },
+        "bluntcode.maxJobs": {
+          "type":"integer", "default":1, "minimum":1, "maximum":3,
+          "description":"Maximum analyzers to run at once during editor scans. The default runs them one at a time."
         },
         "bluntcode.saveDelay": {
           "type":"integer", "default":750, "minimum":250, "maximum":10000,
