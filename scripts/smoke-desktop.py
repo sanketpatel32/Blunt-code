@@ -1,5 +1,6 @@
 """Windows desktop smoke test. Run with Python 3.10+ and a built bluntcode.exe."""
 
+from contextlib import contextmanager
 import ctypes as win
 import os
 from pathlib import Path
@@ -30,12 +31,29 @@ def app_windows(pid):
     return visible
 
 
+@contextmanager
+def isolated_profile():
+    profile = tempfile.TemporaryDirectory()
+    try:
+        yield profile.name
+    finally:
+        # WebView2 can still be releasing its cache after WM_CLOSE.
+        for attempt in range(20):
+            try:
+                profile.cleanup()
+                break
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.25)
+
+
 def check(exe, hidden):
     startup = subprocess.STARTUPINFO()
     if hidden:
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+    with isolated_profile() as root:
         data = Path(root) / "BluntCode"
         env = dict(os.environ, LOCALAPPDATA=root)
         app = subprocess.Popen(
