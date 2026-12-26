@@ -180,3 +180,20 @@ func TestRelatedLocationsAreBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowPlanBuffer(t *testing.T) {
+	var out, errs bytes.Buffer
+	args := []string{".github/workflows/test.yaml", "--workflow-plan"}
+	if code := checkBuffer(args, strings.NewReader("jobs: {test: {needs: build}, build: {steps: [{run: private_text}]}}"), &out, &errs); code != 0 {
+		t.Fatal(code, errs.String())
+	}
+	if !strings.Contains(out.String(), "workflow_plan") || !strings.Contains(out.String(), "\"stage\":2") || strings.Contains(out.String(), "private_text") {
+		t.Fatal(out.String())
+	}
+	for _, invalid := range []string{"jobs: {test: {needs: build}}", "jobs: {test: {needs: test}}", "jobs: {test: {}, test: {}}"} {
+		out.Reset()
+		if checkBuffer(args, strings.NewReader(invalid), &out, &errs) != 3 || out.Len() != 0 {
+			t.Fatal(invalid, out.String())
+		}
+	}
+}

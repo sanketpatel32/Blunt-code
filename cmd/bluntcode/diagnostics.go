@@ -21,11 +21,12 @@ import (
 	"bluntcode/internal/workspace"
 )
 
-const bufferUsage = "bluntcode findings check-buffer <relative-path>"
+const bufferUsage = "bluntcode findings check-buffer <relative-path> [--workflow-plan]"
 
 // The buffer comes through stdin. Never load project files or open scan history.
 func checkBuffer(args []string, input io.Reader, out, errOut io.Writer) int {
-	if len(args) != 1 || !safeDiagnosticPath(filepath.ToSlash(args[0])) {
+	planning := len(args) == 2 && args[1] == "--workflow-plan"
+	if (!planning && len(args) != 1) || !safeDiagnosticPath(filepath.ToSlash(args[0])) {
 		fmt.Fprintln(errOut, "usage: "+bufferUsage)
 		return 2
 	}
@@ -37,6 +38,18 @@ func checkBuffer(args []string, input io.Reader, out, errOut io.Writer) int {
 	rows, ok := correctness.CheckBuffer(filepath.ToSlash(args[0]), data)
 	if !ok {
 		fmt.Fprintln(errOut, "Incomplete preview. Check the configuration syntax or finding limit.")
+		return 3
+	}
+	if planning {
+		if len(rows) == 0 {
+			if jobs := correctness.WorkflowPlan(filepath.ToSlash(args[0]), data); len(jobs) > 0 {
+				if err := json.NewEncoder(out).Encode(map[string]any{"state": "workflow_plan", "jobs": jobs}); err != nil {
+					return 3
+				}
+				return 0
+			}
+		}
+		fmt.Fprintln(errOut, "Cannot plan this workflow. Check source diagnostics, job IDs and literal needs entries.")
 		return 3
 	}
 	analyzers.SetFingerprints(rows)

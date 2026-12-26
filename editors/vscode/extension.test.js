@@ -263,3 +263,90 @@ test('buffer preview uses unsaved text and drops stale replies without schedulin
   assert.equal(h.runs.length,0)
   assert.equal(h.clip,undefined)
 })
+
+function activeBuffer(h, file, text) {
+  const lines = text.split('\n')
+  const doc = {
+    uri:{scheme:'file',folder:h.folder,fsPath:'/demo/'+file}, version:1, lineCount:lines.length,
+    getText:() => text, offsetAt:pos => pos,
+    lineAt:i => {
+      const start = lines.slice(0,i).reduce((n,line) => n+line.length+1,0)
+      const end = start+lines[i].length
+      return {text:lines[i].replace(/\r$/, ''), range:{end}, rangeIncludingLineBreak:{start,end:end+1}}
+    }
+  }
+  h.window.activeTextEditor = {document:doc,edit:async fn => {
+    fn({delete:range => {h.edited=text.slice(0,range.start)+text.slice(range.end)}})
+    return true
+  }}
+  return doc
+}
+
+test('cleanup verifies an adjacent duplicate before a single editor edit', async () => {
+  for (const [file,rule,text,want] of [
+    ['a.yaml','duplicate-yaml-key','port: 8\nport: 8\n','port: 8\n'],
+    ['.env.local','duplicate-env-key','PORT=8\r\nPORT=8','PORT=8'],
+    ['a.jsonc','duplicate-json-key','{\n "port": 8,\n "port": 8\n}','{\n "port": 8\n}']
+  ]) {
+    const line = file.endsWith('jsonc') ? 3 : 2
+    const calls = []
+    const h=harness(async (_,name,content) => {
+      calls.push(content)
+      return content===text ? [{...row,rule,line,first_line:line-1}] : []
+    })
+    activeBuffer(h,file,text)
+    await h.commands.cleanDuplicate()
+    assert.deepEqual(calls,[text,want])
+    assert.equal(h.edited,want)
+    assert.equal(h.runs.length,0)
+  }
+})
+
+test('cleanup refuses differing, commented, interpolated and compound entries', async () => {
+  for (const [rule,text] of [
+    ['duplicate-yaml-key','port: 1\nport: 2'],
+    ['duplicate-yaml-key','a: &x value\na: &x value'],
+    ['duplicate-yaml-key','port: 8 # note\nport: 8 # note'],
+    ['duplicate-env-key','PATH=$PATH\nPATH=$PATH'],
+    ['duplicate-json-key','"x": 1,"y": 2,\n"x": 1,"y": 2'],
+    ['duplicate-json-key','"a": {"b": 1},\n"a": {"b": 1}']
+  ]) {
+    const h=harness(async () => [{...row,rule,line:2,first_line:1}])
+    activeBuffer(h,'test.yaml',text)
+    await h.commands.cleanDuplicate()
+    assert.equal(h.edited,undefined)
+    assert.match(h.info,/No identical/)
+  }
+})
+
+test('cancelled, stale, failed or regressing cleanup does not modify text', async () => {
+  for (const mode of ['cancel','stale','error','new','same']) {
+    const duplicate={...row,line:2,first_line:1}
+    const h=harness(async (_,file,text) => {
+      if (text.includes('\n')) return [duplicate]
+      if (mode==='error') throw Error('invalid config')
+      if (mode==='stale') doc.version++
+      return mode==='new' ? [{rule:'new'}] : mode==='same' ? [duplicate] : []
+    })
+    const doc=activeBuffer(h,'test.yaml','port: 8\nport: 8')
+    if (mode==='cancel') h.pick=()=>undefined
+    await h.commands.cleanDuplicate()
+    assert.equal(h.edited,undefined,mode)
+  }
+})
+
+test('job order chooses a job in the current buffer without scanning', async () => {
+  const h=harness(async (_,file,text,plan) => {
+    assert.equal(plan,true)
+    return [{id:'test',line:2,stage:1,needs:[]},{id:'build',line:3,stage:2,needs:['test']}]
+  })
+  activeBuffer(h,'.github/workflows/test.yaml','jobs:\n  test: {}\n  build: {needs: test}')
+  h.pick=items => {
+    assert.match(items[1].label,/Stage 2/)
+    assert.match(items[1].detail,/Needs test/)
+    return items[1]
+  }
+  await h.commands.workflowPlan()
+  assert.deepEqual(h.opened[1],[2,0,2,0])
+  assert.equal(h.runs.length,0)
+})

@@ -1,6 +1,6 @@
 # Blunt Code
 
-See local code quality findings in Problems while you work. Requires the [Blunt Code CLI](https://github.com/sanketpatel32/Blunt-code#install) 0.67 or newer on Windows or Linux. The extension uses no runtime npm packages.
+See local code quality findings in Problems while you work. Requires the [Blunt Code CLI](https://github.com/sanketpatel32/Blunt-code#install) 0.68 or newer on Windows or Linux. The extension uses no runtime npm packages.
 
 1. Open a trusted local folder. If the CLI is portable, set `bluntcode.executable` to its absolute path in user settings.
 2. Run **Blunt Code: Scan Folder** or **Blunt Code: Start Scanning on Save**. Choose one folder if the workspace has several.
@@ -8,6 +8,10 @@ See local code quality findings in Problems while you work. Requires the [Blunt 
 4. Use **Blunt Code: Stop Scanning and Clear Problems** to end the session. Scanning on save is off again after reloading the window.
 
 ## Before saving
+
+**Show Workflow Job Order** reads a GitHub Actions file in the current editor. Search job IDs or dependencies and select a job to jump there. Jobs in the same stage have the same dependency depth. Conditions and runner schedules can still change when jobs run. Use **Check Current File Without Saving** for workflow diagnostics.
+
+**Remove an Identical Config Entry** checks for adjacent matching simple values in JSON, JSONC, YAML or dotenv. Choose one proposed removal to recheck the edited text before applying it, or cancel with Esc. Different values, comments and complex entries are left for review. Undo reverses the edit. Normal auto-save settings still apply.
 
 Run **Blunt Code: Check Current File Without Saving** in a trusted local folder. It checks up to 2 MiB of editor text for unresolved conflicts, duplicate configuration entries and JSON manifest errors. Pick an issue to jump to the line. The CLI reads the text through stdin without writing it to disk or adding to scan history. Project-wide checks require a saved scan.
 

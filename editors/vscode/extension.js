@@ -50,14 +50,20 @@ function scan(root, configured, done, mode = 'scan', jobs = 1) {
 }
 
 // Keep unsaved text off the command line, disk and project scan history.
-function previewBuffer(configured, file, text) {
+function previewBuffer(configured, file, text, plan = false) {
   return new Promise((resolve, reject) => {
-    const fail = () => reject(Error('Cannot preview this file. Check the format, 2 MiB limit and Blunt Code version (0.67+).'))
-    const child = execFile(executable(configured), ['findings', 'check-buffer', file],
+    const fail = () => reject(Error(plan
+      ? 'Cannot plan this workflow. Check the current file for issues and use literal job dependencies.'
+      : 'Cannot preview this file. Check the format, 2 MiB limit and Blunt Code version (0.68+).'))
+    const child = execFile(executable(configured), ['findings', 'check-buffer', file, ...(plan ? ['--workflow-plan'] : [])],
       { cwd: os.homedir(), windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 15000 }, (error, stdout) => {
         if (error) return fail()
         try {
           const result = JSON.parse(stdout)
+          if (plan) {
+            if (result.state !== 'workflow_plan' || !Array.isArray(result.jobs)) return fail()
+            return resolve(result.jobs)
+          }
           if (result.state !== 'preview' || !Array.isArray(result.diagnostics)) return fail()
           resolve(result.diagnostics)
         } catch { fail() }
@@ -65,6 +71,34 @@ function previewBuffer(configured, file, text) {
     child.stdin.on('error', fail)
     child.stdin.end(text, 'utf8')
   })
+}
+
+// Only offer adjacent, equivalent scalar entries. No comments, anchors,
+// interpolations, block values, compound JSON members or conflicting values.
+function redundantLines(doc, issues) {
+  const choices = []
+  for (const row of issues) {
+    if (!Number.isSafeInteger(row.first_line) || row.first_line < 1 || row.first_line + 1 !== row.line || row.line > doc.lineCount) continue
+    const first = doc.lineAt(row.first_line - 1).text.trimEnd()
+    const second = doc.lineAt(row.line - 1).text.trimEnd()
+    switch (row.rule) {
+      case 'duplicate-json-key': {
+        if (!first.endsWith(',') || first.slice(0, -1) !== second.replace(/,$/, '')) continue
+        if (!/^\s*"(?:[^"\\]|\\.)+"\s*:\s*(?:"(?:[^"\\]|\\.)*"|true|false|null|-?\d+(?:\.\d+)?),$/.test(first)) continue
+        break
+      }
+      case 'duplicate-yaml-key':
+        if (first !== second || !/^ *[A-Za-z0-9_-]+: +[A-Za-z0-9_.-]+$/.test(first)) continue
+        break
+      case 'duplicate-env-key':
+        if (first !== second || !/^\s*(?:export\s+)?[A-Za-z_]\w*\s*=\s*[A-Za-z0-9_.-]+$/.test(first)) continue
+        break
+      default: continue
+    }
+    choices.push({ label: 'Remove line ' + row.first_line + ' and keep line ' + row.line,
+      detail: row.title + ' · identical adjacent values', row })
+  }
+  return choices
 }
 
 function safeFile(file) {
@@ -124,9 +158,10 @@ function setup(v, context, run = scan, preview = previewBuffer) {
       '\nShowing ' + visible.length + ' of ' + report.total_findings + ' findings. Click for Problems.'
   }
 
-  async function checkCurrent() {
+  async function checkCurrent(action) {
     if (!workspace.isTrusted) return
-    const doc = window.activeTextEditor?.document
+    const editor = window.activeTextEditor
+    const doc = editor?.document
     const root = doc?.uri.scheme === 'file' && workspace.getWorkspaceFolder(doc.uri)
     if (!root) return window.showInformationMessage('Open a file in a trusted local folder first.')
     const file = path.relative(root.uri.fsPath, doc.uri.fsPath).split(path.sep).join('/')
@@ -135,14 +170,50 @@ function setup(v, context, run = scan, preview = previewBuffer) {
     if (doc.offsetAt(doc.lineAt(doc.lineCount - 1).range.end) > 2 * 1024 * 1024) {
       return window.showWarningMessage('The file exceeds the 2 MiB preview limit.')
     }
+    const configured = workspace.getConfiguration('bluntcode', doc.uri).get('executable')
+    const text = doc.getText()
     let issues
     try {
-      issues = await preview(workspace.getConfiguration('bluntcode', doc.uri).get('executable'), file, doc.getText())
+      if (action === 'plan') {
+        if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(file)) return window.showInformationMessage('Open a GitHub Actions workflow at the project root first.')
+        const jobs = await preview(configured, file, text, true)
+        if (stale()) return
+        const pick = await window.showQuickPick(jobs.map(job => ({
+          label: 'Stage ' + job.stage + ' · ' + job.id, description: 'Line ' + job.line,
+          detail: job.needs.length ? 'Needs ' + job.needs.join(', ') : 'No prerequisites', job
+        })), { placeHolder: 'Dependency stages · select a job to open its definition', matchOnDetail: true })
+        if (!pick || stale()) return
+        const line = pick.job.line - 1
+        return window.showTextDocument(doc, { selection: new v.Range(line, 0, line, 0) })
+      }
+      issues = await preview(configured, file, text)
     } catch (error) {
       return window.showWarningMessage(error.message)
     }
     if (stale()) return
-    if (!issues.length) return window.showInformationMessage('No conflict or supported configuration issue detected in this buffer. Project checks were not run.')
+    if (action === 'clean') {
+      const choices = redundantLines(doc, issues)
+      if (!choices.length) return window.showInformationMessage('No identical adjacent entries eligible for cleanup.')
+      const pick = await window.showQuickPick(choices, { placeHolder: 'Select one duplicate to remove · Esc cancels' })
+      if (!pick || stale()) return
+      const range = doc.lineAt(pick.row.first_line - 1).rangeIncludingLineBreak
+      const updated = text.slice(0, doc.offsetAt(range.start)) + text.slice(doc.offsetAt(range.end))
+      let after
+      try { after = await preview(configured, file, updated) }
+      catch { return window.showWarningMessage('Could not verify the cleanup. No edit was made.') }
+      if (stale() || !workspace.isTrusted || window.activeTextEditor !== editor) return
+      // Fingerprints are line-independent. Removing one of several occurrences
+      // can renumber its peers, so compare rule counts rather than occurrence IDs.
+      const delta = new Map()
+      for (const item of issues) delta.set(item.rule, (delta.get(item.rule) || 0) + 1)
+      for (const item of after) delta.set(item.rule, (delta.get(item.rule) || 0) - 1)
+      delta.set(pick.row.rule, delta.get(pick.row.rule) - 1)
+      if ([...delta.values()].some(n => n !== 0)) return window.showWarningMessage('Cleanup changed other findings. No edit was made.')
+      const applied = await editor.edit(change => change.delete(range)).catch(() => false)
+      if (!applied) window.showWarningMessage('Could not apply cleanup. Check the current file again.')
+      return
+    }
+    if (!issues.length) return window.showInformationMessage('No conflict, workflow or supported configuration issue detected in this buffer. Project checks were not run.')
     const choices = issues.map(row => ({
       label: row.title, description: 'Line ' + row.line + (row.first_line ? ' · first on line ' + row.first_line : ''),
       detail: row.hint, row
@@ -296,7 +367,9 @@ function setup(v, context, run = scan, preview = previewBuffer) {
   }
   const command = (id, fn) => v.commands.registerCommand('bluntcode.' + id, fn)
   context.subscriptions.push({dispose: stop}, status, problems,
-    command('checkCurrent', checkCurrent),
+    command('checkCurrent', () => checkCurrent()),
+    command('cleanDuplicate', () => checkCurrent('clean')),
+    command('workflowPlan', () => checkCurrent('plan')),
     command('scan', () => select('scan')), command('start', () => select('start')),
     command('saved', () => select('saved')), command('pause', pause),
     command('history', () => select('history')), command('focus', focusFile),

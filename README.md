@@ -119,6 +119,10 @@ Run **Blunt Code: Scan Folder** for one check or **Blunt Code: Start Scanning on
 
 **Before saving**, run **Blunt Code: Check Current File Without Saving** to preview merge conflicts, duplicate configuration entries and JSON manifest errors. Choose a result to jump to the line. The preview stays local and does not create a scan record. For project-wide checks such as import capitalization and Go cleanup mistakes, run a Local scan.
 
+**Check GitHub Actions locally.** Open a workflow in a trusted project and run **Blunt Code: Show Workflow Job Order**. Pick a job to jump to its definition. **Check Current File Without Saving** catches missing dependencies, cycles and [other workflow mistakes](docs/analyzers.md#github-actions-workflows) without running the workflow.
+
+**Clean up duplicate settings.** Run **Blunt Code: Remove an Identical Config Entry**. Choose a proposed line removal or press Esc to cancel. Blunt Code rechecks the proposed text and leaves conflicting values alone.
+
 **Review without rescanning.** Run **Blunt Code: Open Last Scan Without Scanning** or `bluntcode findings diagnostics .`. Check the saved timestamp before relying on a location. **Find and Open Issue** searches by file, title, analyzer or rule. **Toggle New Findings Since This Scan** hides existing findings until you toggle it off. **Pause Scanning on Save** keeps markers visible.
 
 **Compare two saved scans.** Use **Choose a Saved Scan** to open an older result. Run **Toggle New Findings Since This Scan** and choose a newer scan from the same folder and profile. **Filter Findings by File** narrows Problems to one file. Use **Copy Selected Findings for Agent** to share only the references you pick.
@@ -255,7 +259,7 @@ Pinned versions come from [internal/tools/manifest.json](https://github.com/sank
 
 | Analyzer | Type / OS | Languages & inputs | Checks |
 |---|---|---|---|
-| **Source checks** | Built-in (Win, Linux) | Selected text files up to 2 MiB | Complete Git conflict blocks, duplicate JSON, JSONC, YAML and dotenv entries, invalid syntax and non-object roots in `package.json` and `composer.json` |
+| **Source checks** | Built-in (Win, Linux) | Selected text files up to 2 MiB | GitHub Actions workflow mistakes, complete Git conflict blocks, duplicate JSON, JSONC, YAML and dotenv entries, invalid syntax and non-object roots in `package.json` and `composer.json` |
 | **Secrets** | Built-in (Win, Linux) | 40+ file types incl. `.env`, Dockerfile, YAML | AWS, GitHub, Slack, JWT, Stripe, OpenAI, Anthropic, Azure credentials with entropy & placeholder filtering |
 | **Pentest Suite** | Built-in (Win, Linux) | All source files | Static OWASP Top 10 pattern pass (injection sinks, weak crypto, debug endpoints) |
 | **TODO** | Built-in (Win, Linux) | Code & config comments | `TODO`/`FIXME`/`HACK`/`XXX`/`BUG` debt with owner attribution |

@@ -2,6 +2,7 @@ package correctness
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 
 	"bluntcode/internal/analyzers"
@@ -10,7 +11,7 @@ import (
 
 // Walk the syntax tree, never dereferencing aliases or expanding merge keys.
 // Reuse across documents, list elements and nested mappings is legitimate.
-func duplicateYAMLKeys(path string, data []byte) []analyzers.Finding {
+func checkYAML(path string, data []byte) []analyzers.Finding {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var rows []analyzers.Finding
 	for {
@@ -19,8 +20,26 @@ func duplicateYAMLKeys(path string, data []byte) []analyzers.Finding {
 			if err == io.EOF {
 				return rows
 			}
+			if isWorkflow(path) {
+				// Parser messages can contain source. Retain only the line.
+				line := 1
+				_, _ = fmt.Sscanf(err.Error(), "yaml: line %d:", &line)
+				return []analyzers.Finding{{
+					AnalyzerID: ID, RuleID: "workflow-invalid-yaml", Severity: analyzers.SeverityHigh, Category: analyzers.CategoryCorrectness,
+					Title: "Invalid workflow YAML", Message: "The workflow cannot be parsed as YAML.",
+					Remediation:  "Check indentation, quotes and collection delimiters near this line.",
+					RelativePath: path, StartLine: max(1, line), EndLine: max(1, line), StartColumn: 1,
+				}}
+			}
 			// Templated YAML may not parse until the project renders it.
 			return nil
+		}
+		if isWorkflow(path) && len(doc.Content) > 0 {
+			workflowRows, _ := workflowChecks(path, doc.Content[0], false)
+			rows = append(rows, workflowRows...)
+			if len(rows) > maxPerFile {
+				return rows[:maxPerFile+1]
+			}
 		}
 		stack := []*yaml.Node{&doc}
 		for len(stack) > 0 {

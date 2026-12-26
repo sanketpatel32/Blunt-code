@@ -19,6 +19,13 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.68.0] - 2026-12-27
+
+### Added
+- Six offline [GitHub Actions checks](docs/analyzers.md#github-actions-workflows) flag invalid YAML, missing job references, dependency cycles, duplicate step IDs and two conflicting uses of `uses`.
+- **Show Workflow Job Order** groups jobs by dependency stage and jumps to their definitions. The CLI offers the same plan through `findings check-buffer --workflow-plan`.
+- **Remove an Identical Config Entry** offers a single undoable editor edit for matching adjacent scalar entries in JSON, JSONC, YAML and dotenv files. The extension checks the proposed result before applying the selected change.
+
 ## [0.67.0] - 2026-12-27
 
 ### Added

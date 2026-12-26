@@ -74,8 +74,10 @@ bluntcode scan <path> [options]
 
 ### Editor diagnostics
 
-Install Blunt Code 0.67 or newer and [download bluntcode.vsix](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). In VS Code or Cursor run **Extensions: Install from VSIX…** and select that file. Open a trusted local folder. For a portable CLI set `bluntcode.executable` in user settings to the full executable path.
+Install Blunt Code 0.68 or newer and [download bluntcode.vsix](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). In VS Code or Cursor run **Extensions: Install from VSIX…** and select that file. Open a trusted local folder. For a portable CLI set `bluntcode.executable` in user settings to the full executable path.
 
+- **Blunt Code: Show Workflow Job Order** groups jobs in the active GitHub Actions buffer by dependency stage. Search job IDs or prerequisites, then select a job to jump to its source. Open the repository root as the workspace folder.
+- **Blunt Code: Remove an Identical Config Entry** offers adjacent, identically spelled scalar entries in JSON, JSONC, YAML and dotenv. Choose one pair to remove the earlier line. The editor checks the proposed buffer first and cancels if the document changes, validation fails or the expected rule counts do not match. It does not call Save. Normal editor auto-save settings still apply. Use Undo to reverse the edit.
 - **Blunt Code: Check Current File Without Saving** previews the current file in a trusted local folder, including unsaved edits. Pick an issue to jump to its line. The preview runs only on request and leaves the Problems list and project history intact. Results expire if the editor text changes.
 - **Blunt Code: Choose a Saved Scan** lists successful full scans from the last 50 finished full scans, newest first. Search by date, profile or ID. Opening a result pauses automatic scanning. Cancelling leaves the current view unchanged. To compare saved scans, open the older one, pin it with **Toggle New Findings Since This Scan**, then open a newer one from the same folder and profile.
 - **Blunt Code: Filter Findings by File** lists files by matching count. Pick one to narrow Problems, search and copying. Choose **All files** to reset the filter. It stays active across scans of the same folder until you reset it or stop.
@@ -95,7 +97,15 @@ To preview a buffer from a terminal, pipe UTF-8 text to `bluntcode findings chec
 echo '{"port":3000,"port":4000}' | bluntcode findings check-buffer settings.json
 ```
 
-The path selects the dialect. The command reads stdin only, with a 2 MiB limit. It checks conflicts, JSON manifests and duplicate JSON, JSONC, YAML or dotenv entries. It never loads project history or runs external tools. A successful preview returns exit 0 even with findings, `state: "preview"` and an empty scan ID. Exit 2 indicates incorrect usage and exit 3 indicates an incomplete preview. This is a subset of Local checks. Run a project scan to verify a fix.
+To preview a [GitHub Actions workflow](analyzers.md#github-actions-workflows) in PowerShell, run the following from the repository root.
+
+```powershell
+Get-Content -Raw .github/workflows/ci.yml | bluntcode findings check-buffer .github/workflows/ci.yml --workflow-plan
+```
+
+In Bash, use `bluntcode findings check-buffer .github/workflows/ci.yml --workflow-plan < .github/workflows/ci.yml`. The JSON result has state `workflow_plan` and a `jobs` array. Each job includes `id`, `line`, `stage` and `needs`. Stage 1 has no dependencies. Later jobs follow their deepest prerequisite. The plan omits command text and environment values. It requires a single workflow with ordinary literal job IDs and dependencies. Exit 3 means no plan was produced. Omit `--workflow-plan` to see individual diagnostics.
+
+The path selects the dialect. The command reads stdin only, with a 2 MiB limit. In the default preview mode it checks GitHub Actions workflows, conflicts, JSON manifests and duplicate JSON, JSONC, YAML or dotenv entries. It never loads project history or runs external tools. A successful preview returns exit 0 even with findings, `state: "preview"` and an empty scan ID. Exit 2 indicates incorrect usage and exit 3 indicates an incomplete preview. This is a subset of Local checks. Run a project scan to verify a fix.
 
 Diagnostics from built-in source, structure and duplication checks may include a `hint`. Duplicate entries and blocks can also include `first_file` and `first_line`, which the editor links under the issue in Problems.
 

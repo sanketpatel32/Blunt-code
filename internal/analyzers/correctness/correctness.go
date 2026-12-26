@@ -20,7 +20,7 @@ import (
 
 const (
 	ID         = "correctness"
-	version    = "1.2.0"
+	version    = "1.3.0"
 	MaxBytes   = analyzers.MaxSourceBytes
 	maxPerFile = 500
 	maxPerScan = 10000
@@ -113,6 +113,14 @@ func Preview(path string, data []byte) []analyzers.Finding {
 // Match the same dialect as the original check.
 func CanVerify(path, rule string, data []byte) bool {
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	if strings.HasPrefix(rule, "workflow-") {
+		var doc yaml.Node
+		if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) != 1 {
+			return false
+		}
+		jobs := field(doc.Content[0], "jobs")
+		return jobs != nil && jobs.Kind == yaml.MappingNode && len(jobs.Content) > 0
+	}
 	switch rule {
 	case "duplicate-json-key":
 		return json.Valid(jsonInput(path, data))
@@ -202,7 +210,7 @@ func checkFile(path string, data []byte, untrusted bool) []analyzers.Finding {
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".yml", ".yaml":
-		return duplicateYAMLKeys(path, data)
+		return checkYAML(path, data)
 	case ".json", ".jsonc":
 	default:
 		return nil

@@ -67,6 +67,21 @@ The editor and CLI can [preview source checks](CLI.md#editor-diagnostics) on uns
 
 The analyzer reports at most 500 findings per file and 10,000 per run. An unreadable or oversized input or a finding limit produces a coverage warning. Binary files are skipped. Findings include source positions, without copying key names or values into reports.
 
+## GitHub Actions workflows
+
+Source checks apply these rules to selected `.yml` and `.yaml` files directly inside `.github/workflows` relative to the project root. Use a Local scan or [preview an editor buffer](CLI.md#editor-diagnostics). No actions, commands or expressions run.
+
+| Rule | What to check |
+|---|---|
+| `workflow-invalid-yaml` | The file failed to parse. Check indentation, delimiters and quotes near the reported line. |
+| `workflow-unknown-job` | A literal `needs` entry has no matching job ID. Check for renames or display names. |
+| `workflow-dependency-cycle` | A job depends on itself directly or through a chain. Inspect the dependency at the reported line. |
+| `workflow-duplicate-step-id` | Two steps in one job share an ID. The finding links to the first step. |
+| `workflow-mixed-step` | A step specifies both `uses` and `run`. Split it into two steps. |
+| `workflow-mixed-job` | A job calls a reusable workflow with `uses` and also declares `steps`. Separate the jobs. |
+
+The syntax finding is high severity. The other five are medium. The checks inspect literal declarations and skip ambiguous references and aliases. The job planner uses dependency depth only. Conditions, matrix expansion, runner availability and execution times are outside its scope. Consult [GitHub’s workflow syntax reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) for the full format.
+
 ## Secrets coverage
 
 The built-in secrets detector examines up to 1 MiB of each source file. It keeps matches found in that prefix. Unreadable files, additional content beyond the limit, and more than 50 findings in a file or 5,000 in a run now produce an incomplete coverage warning. A file of exactly 1 MiB is within the limit. Check coverage before relying on a clean result.

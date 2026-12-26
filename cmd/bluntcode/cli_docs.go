@@ -216,6 +216,7 @@ func printFindingsDoc(w io.Writer) {
 	fmt.Fprintln(w, "  bluntcode findings search \"hardcoded secret\" --severity high+")
 	fmt.Fprintln(w, "  bluntcode findings list . --format csv --output issues.csv")
 	fmt.Fprintln(w, "  bluntcode findings check-buffer config.json  # read UTF-8 from stdin, no history")
+	fmt.Fprintln(w, "  bluntcode findings check-buffer .github/workflows/ci.yml --workflow-plan  # job order from stdin")
 	fmt.Fprintln(w, "  bluntcode findings diagnostics . --severity medium+ --limit 10  # saved scan, no analyzers run")
 	fmt.Fprintln(w, "  bluntcode findings preview <scan-id> <finding-id> --lines 8")
 }
