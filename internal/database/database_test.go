@@ -513,6 +513,10 @@ func TestFixedFindingsAppliesCoverageRuleAndSeverityOrder(t *testing.T) {
 	if err != nil || covered.Total != 2 || len(covered.Items) != 2 {
 		t.Fatalf("files inside the selected set still count as fixed: %#v (%v)", covered, err)
 	}
+	capped, err = db.FixedFindings(ctx, current, 1, []string{"src/gone-high.py", "src/gone-low.py"})
+	if err != nil || capped.Total != 2 || len(capped.Items) != 1 || capped.Items[0].RuleID != "GONE-HIGH" {
+		t.Fatalf("coverage-aware limit must preserve total and severity order: %#v (%v)", capped, err)
+	}
 	deselected, err := db.FixedFindings(ctx, current, 0, []string{"src/stay.py"})
 	if err != nil || deselected.Total != 0 || len(deselected.Items) != 0 {
 		t.Fatalf("files outside the selected set are unknown, not fixed: %#v (%v)", deselected, err)
@@ -1158,7 +1162,7 @@ func TestLargeVolumeFindingsCSVExport(t *testing.T) {
 
 // TestLargeVolumeFixedFindings guards the fixed-findings panel when an entire
 // 20k-finding scan was resolved: COUNT plus the capped 200-row page must stay
-// responsive with the NOT EXISTS + analyzer-coverage subqueries in play.
+// responsive with the fingerprint and analyzer-coverage subqueries in play.
 func TestLargeVolumeFixedFindings(t *testing.T) {
 	if testing.Short() {
 		t.Skip("large-volume seed skipped in -short mode")

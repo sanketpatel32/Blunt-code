@@ -566,69 +566,47 @@ func (d *DB) FixedFindings(ctx context.Context, scan core.Scan, limit int, selec
 		return FixedFindingsResult{}, err
 	}
 	result := FixedFindingsResult{ComparisonAvailable: true, PreviousScanID: previousID, Items: []analyzers.Finding{}}
-	// The fingerprint predicate mirrors the comparison status in
-	// buildFindingQuery pointed the other way: previous findings whose
-	// fingerprint no longer exists in the current scan are gone. The analyzer
-	// subquery is the SQL form of SuccessfulAnalyzerIDs for the coverage rule,
-	// and a suppressed fingerprint never reports as fixed — it was dismissed,
-	// not resolved. The NOT IN form materializes the workspace's suppression
-	// set once instead of probing per row (measured: the correlated EXISTS
-	// probe added ~60% to a 20k-row panel). The file-coverage half of the rule
-	// cannot be expressed against the snapshot JSON without duplicating the
-	// path normalizer in SQL, so every SQL-matched row is loaded (no LIMIT)
-	// and filtered in Go; the panel is on-demand and the returned window stays
-	// capped at limit.
-	where := `findings.scan_id=? AND NOT EXISTS (SELECT 1 FROM findings AS current_scan WHERE current_scan.scan_id=? AND current_scan.fingerprint=findings.fingerprint) AND findings.analyzer_id IN (SELECT analyzer_id FROM analyzer_runs WHERE scan_id=? AND state='succeeded') AND findings.fingerprint NOT IN (SELECT fingerprint FROM suppressed_findings WHERE workspace_id=?)`
+	// Both fingerprint columns are NOT NULL. Materialize the current and
+	// suppressed sets once per query instead of probing for every prior row.
+	where := `findings.scan_id=?
+		AND findings.fingerprint NOT IN (SELECT fingerprint FROM findings WHERE scan_id=?)
+		AND findings.analyzer_id IN (SELECT analyzer_id FROM analyzer_runs WHERE scan_id=? AND state='succeeded')
+		AND findings.fingerprint NOT IN (SELECT fingerprint FROM suppressed_findings WHERE workspace_id=?)`
 	args := []any{previousID, scan.ID, scan.ID, scan.WorkspaceID}
+	query := `SELECT ` + findingColumns + `,'fixed' FROM findings WHERE ` + where +
+		` ORDER BY ` + severityRankExpr + ` DESC, findings.relative_path, findings.start_line, findings.analyzer_id, findings.rule_id`
 	if evaluatedFiles == nil {
-		var total int
-		if err := d.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM findings WHERE `+where, args...).Scan(&total); err != nil {
+		if err := d.SQL.QueryRowContext(ctx, "SELECT COUNT(*) FROM findings WHERE "+where, args...).Scan(&result.Total); err != nil {
 			return FixedFindingsResult{}, err
 		}
-		result.Total = total
-		rows, err := d.SQL.QueryContext(ctx, `SELECT `+findingColumns+`,'fixed' FROM findings WHERE `+where+` ORDER BY `+severityRankExpr+` DESC, findings.relative_path ASC, findings.start_line ASC, findings.analyzer_id ASC, findings.rule_id ASC LIMIT ?`, append(args, limit)...)
-		if err != nil {
-			return FixedFindingsResult{}, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			f, err := scanFindingRow(rows)
-			if err != nil {
-				return FixedFindingsResult{}, err
-			}
-			result.Items = append(result.Items, f)
-		}
-		if err := rows.Err(); err != nil {
-			return FixedFindingsResult{}, err
-		}
-		return result, nil
+		query += " LIMIT ?"
+		args = append(args, limit)
 	}
-	rows, err := d.SQL.QueryContext(ctx, `SELECT `+findingColumns+`,'fixed' FROM findings WHERE `+where+` ORDER BY `+severityRankExpr+` DESC, findings.relative_path ASC, findings.start_line ASC, findings.analyzer_id ASC, findings.rule_id ASC`, args...)
+	rows, err := d.SQL.QueryContext(ctx, query, args...)
 	if err != nil {
 		return FixedFindingsResult{}, err
 	}
 	defer rows.Close()
-	var matched []analyzers.Finding
 	for rows.Next() {
 		f, err := scanFindingRow(rows)
 		if err != nil {
 			return FixedFindingsResult{}, err
 		}
-		// Project-level (path-less) findings follow their analyzer: a
-		// successful run re-evaluated the whole project, so they can be fixed.
-		if evaluatedFiles != nil && f.RelativePath != "" && !evaluatedFiles[core.NormalizePath(f.RelativePath)] {
-			continue
+		// With file coverage, count every eligible row after path normalization
+		// but only retain the requested window. Project-level findings count too.
+		if evaluatedFiles != nil {
+			if f.RelativePath != "" && !evaluatedFiles[core.NormalizePath(f.RelativePath)] {
+				continue
+			}
+			result.Total++
 		}
-		matched = append(matched, f)
+		if len(result.Items) < limit {
+			result.Items = append(result.Items, f)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return FixedFindingsResult{}, err
 	}
-	result.Total = len(matched)
-	if len(matched) > limit {
-		matched = matched[:limit]
-	}
-	result.Items = matched
 	return result, nil
 }
 
