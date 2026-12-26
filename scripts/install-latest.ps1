@@ -186,7 +186,7 @@ $archiveName = "BluntCode-$Version-windows-amd64.zip"
 $download = "https://github.com/$repository/releases/download"
 # The installer is the trust root. Never obtain the verifier hash from the download.
 $verifierTag = 'v0.56.0'
-$verifierHash = '593B614B1538E7823ED06ADDA002295E309E79E75EDF8FA909385934C8D3A4F5'
+$verifierHash = '2DCF9787CC1BD159F3BF7D4F1C5104DF77B8AB37DADF1D2D8001A12B3206436F'
 
 # --- Upgrade awareness -------------------------------------------------------
 $executable = Join-Path $install 'bluntcode.exe'
