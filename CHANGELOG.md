@@ -19,6 +19,15 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.59.0] - 2026-12-26
+
+### Added
+- Local coding agents can use `bluntcode mcp --workspace <directory>` to scan a project, pick an available quality issue and verify an edit against a fresh scan.
+- Shared 30-minute claims prevent duplicate work across agents. An agent can release unfinished work without dismissing the finding.
+
+### Changed
+- The CLI reference and agent guides include MCP setup, tool inputs and verification limits.
+
 ## [0.58.0] - 2026-12-26
 
 ### Added

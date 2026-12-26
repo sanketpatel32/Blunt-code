@@ -497,6 +497,9 @@ func finishRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 			if !terminalScanState(scan.State) {
 				continue
 			}
+			if cfg.idOnly {
+				return scanRunResult{scanID: scan.ID, timedOut: timedOut}, true
+			}
 			code, handled := reportRemoteScan(ctx, client, cfg, work, scan, timedOut, stdout, stderr)
 			return scanRunResult{code: code, timedOut: timedOut}, handled
 		}

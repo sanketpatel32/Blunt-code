@@ -60,6 +60,8 @@ func main() {
 		case "prune":
 			runPrune(os.Args[2:])
 			return
+		case "mcp":
+			os.Exit(runMCP(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 		case "agent":
 			os.Exit(runAgent(os.Args[2:], os.Stdout, os.Stderr))
 			return
@@ -735,6 +737,7 @@ func printHelp(w io.Writer) {
 	fmt.Fprintln(w, "  bluntcode auth <login|status|logout> [arguments]")
 	fmt.Fprintln(w, "  bluntcode pr list [path] [--mine|--review] | bluntcode pr scan <number|url> [path]")
 	fmt.Fprintln(w, "  bluntcode cli [command]   built-in reference manual and guides")
+	fmt.Fprintln(w, "  "+mcpUsage+"   local agent issue queue over stdio")
 	fmt.Fprintln(w, "  "+agentUsage+"   agent helper (docs + scan with --json --quiet)")
 	fmt.Fprintln(w, "  "+llmUsage)
 	fmt.Fprintln(w)

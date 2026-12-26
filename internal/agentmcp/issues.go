@@ -1,0 +1,369 @@
+// Package agentmcp exposes a single repository's quality findings over MCP.
+package agentmcp
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"bluntcode/internal/analyzers/correctness"
+	"bluntcode/internal/core"
+	"bluntcode/internal/database"
+	"bluntcode/internal/redact"
+	"bluntcode/internal/workspace"
+)
+
+type object = map[string]any
+
+type Server struct {
+	db             *database.DB
+	work           core.Workspace
+	profile, owner string
+	runScan        func(context.Context) string
+	held           *claim
+}
+
+func New(db *database.DB, work core.Workspace, profile string, scan func(context.Context) string) *Server {
+	return &Server{db: db, work: work, profile: profile, owner: database.NewID(), runScan: scan}
+}
+
+type issue struct {
+	Fingerprint string `json:"fingerprint"`
+	Analyzer    string `json:"analyzer"`
+	Rule        string `json:"rule"`
+	Severity    string `json:"severity"`
+	File        string `json:"file"`
+	Line        int    `json:"line"`
+	Column      int    `json:"column"`
+	Message     string `json:"message"`
+	Hint        string `json:"hint,omitempty"`
+}
+
+type claim struct {
+	issue
+	scanID, digest, hash, version string
+	expires                       int64
+}
+
+const lease = 30 * time.Minute
+
+var (
+	errStorage = errors.New("cannot access the local issue queue")
+	errLost    = errors.New("claim missing or expired, claim the issue again")
+)
+
+func (s *Server) call(ctx context.Context, name string, args arguments) (object, error) {
+	root, err := workspace.NormalizeRoot(s.work.RootPath)
+	if err != nil || workspace.CanonicalKey(root) != workspace.CanonicalKey(s.work.RootPath) {
+		return nil, errors.New("project directory changed, restart the server")
+	}
+	work, err := s.db.Workspace(ctx, s.work.ID)
+	if err != nil || work.RootPath != s.work.RootPath {
+		return nil, errors.New("workspace changed, restart the server")
+	}
+	switch name {
+	case "scan":
+		scan, err := s.fresh(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return s.page(ctx, scan.ID, args)
+	case "list_issues":
+		id, err := s.latest(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return s.page(ctx, id, args)
+	case "claim_issue":
+		return s.pick(ctx, args.Fingerprint)
+	case "verify_fix", "release_issue":
+		if s.held == nil || s.held.Fingerprint != args.Fingerprint {
+			return nil, errLost
+		}
+		if name == "verify_fix" {
+			return s.verify(ctx)
+		}
+		if err := s.release(ctx); err != nil {
+			return nil, err
+		}
+		return object{"status": "released", "fingerprint": args.Fingerprint}, nil
+	}
+	return nil, errors.New("unknown tool")
+}
+
+func (s *Server) latest(ctx context.Context) (string, error) {
+	var id string
+	err := s.db.SQL.QueryRowContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND profile=? AND kind='full'
+ AND state IN ('completed','completed_with_warnings') ORDER BY started_at DESC,rowid DESC LIMIT 1`, s.work.ID, s.profile).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errors.New("no completed scan for this profile, call scan first")
+	}
+	if err != nil {
+		return "", errStorage
+	}
+	return id, nil
+}
+
+func (s *Server) fresh(ctx context.Context) (core.Scan, error) {
+	id := s.runScan(ctx)
+	scan, err := s.db.Scan(ctx, id)
+	if err != nil || scan.WorkspaceID != s.work.ID || scan.Profile != s.profile || scan.Kind != "full" || (scan.State != "completed" && scan.State != "completed_with_warnings") {
+		return core.Scan{}, errors.New("could not complete a new scan, check the app for a running scan or analyzer errors and retry")
+	}
+	return scan, nil
+}
+
+// The queue groups repeated occurrences by fingerprint. Only quality tools
+// are eligible. Do not pass through raw logs, snippets, notes or metadata.
+func (s *Server) available(ctx context.Context, id string, args arguments) ([]issue, error) {
+	rows, err := s.db.SQL.QueryContext(ctx, `SELECT f.fingerprint,f.analyzer_id,f.rule_id,f.severity,f.relative_path,
+ coalesce(min(f.start_line),0),coalesce(f.start_column,0),substr(f.message,1,512),substr(coalesce(f.remediation,''),1,512)
+ FROM findings f WHERE f.scan_id=? AND f.relative_path<>'' AND f.rule_id<>''
+ AND ((?='local' AND f.analyzer_id='correctness') OR (?='quick' AND f.analyzer_id IN ('ruff','biome')))
+ AND (?='' OR f.fingerprint=?) AND (?='' OR f.severity=?)
+ AND NOT EXISTS (SELECT 1 FROM suppressed_findings WHERE workspace_id=? AND fingerprint=f.fingerprint)
+ AND NOT EXISTS (SELECT 1 FROM agent_claims WHERE workspace_id=? AND fingerprint=f.fingerprint AND expires_at>?)
+ GROUP BY f.fingerprint
+ ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
+ f.relative_path,min(f.start_line),f.fingerprint LIMIT ? OFFSET ?`, id, s.profile, s.profile, args.Fingerprint, args.Fingerprint, args.Severity, args.Severity, s.work.ID, s.work.ID, time.Now().Unix(), args.Limit+1, args.Offset)
+	if err != nil {
+		return nil, errStorage
+	}
+	defer rows.Close()
+	issues := []issue{}
+	for rows.Next() {
+		var item issue
+		if err := rows.Scan(&item.Fingerprint, &item.Analyzer, &item.Rule, &item.Severity, &item.File, &item.Line, &item.Column, &item.Message, &item.Hint); err != nil {
+			return nil, errStorage
+		}
+		if !filepath.IsLocal(item.File) || strings.ContainsAny(item.File, "\r\n\x00") {
+			continue
+		}
+		item.Message = redact.Credentials(item.Message)
+		item.Hint = redact.Credentials(item.Hint)
+		issues = append(issues, item)
+	}
+	if rows.Err() != nil {
+		return nil, errStorage
+	}
+	return issues, nil
+}
+
+func (s *Server) page(ctx context.Context, id string, args arguments) (object, error) {
+	var state string
+	if err := s.db.SQL.QueryRowContext(ctx, "SELECT state FROM scans WHERE id=?", id).Scan(&state); err != nil {
+		return nil, errStorage
+	}
+	items, err := s.available(ctx, id, args)
+	if err != nil {
+		return nil, err
+	}
+	result := object{"scan_id": id, "profile": s.profile, "state": state, "issues": items[:min(len(items), args.Limit)]}
+	if len(items) > args.Limit {
+		result["next_offset"] = args.Offset + args.Limit
+	}
+	return result, nil
+}
+
+func (s *Server) pick(ctx context.Context, fp string) (object, error) {
+	if s.held != nil && s.held.expires > time.Now().Unix() {
+		if fp != "" && fp != s.held.Fingerprint {
+			return nil, errors.New("verify or release the current issue first")
+		}
+		if err := s.renew(ctx); err != nil {
+			return nil, err
+		}
+		return s.receipt(), nil
+	}
+	id, err := s.latest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scan, err := s.db.Scan(ctx, id)
+	if err != nil || scan.Snapshot == nil || scan.Snapshot.DriftDetected {
+		return nil, errors.New("scan snapshot unavailable or stale, run scan first")
+	}
+	if _, err := s.db.SQL.ExecContext(ctx, "DELETE FROM agent_claims WHERE workspace_id=? AND expires_at<=?", s.work.ID, time.Now().Unix()); err != nil {
+		return nil, errStorage
+	}
+	// Race winners are excluded on the next read. Never overwrite a live lease.
+	for range 5 {
+		items, err := s.available(ctx, id, arguments{Fingerprint: fp, Limit: 1})
+		if err != nil {
+			return nil, err
+		}
+		if len(items) == 0 {
+			return nil, errors.New("no matching available issue, refresh with scan")
+		}
+		item := items[0]
+		if path, err := workspace.ValidateRelativePath(s.work.RootPath, item.File); err != nil || path == "" {
+			return nil, errors.New("file unavailable, run scan again")
+		}
+		c := &claim{issue: item, scanID: id, digest: scan.Snapshot.ConfigDigest, version: scan.Snapshot.AnalyzerVersions[item.Analyzer], expires: time.Now().Add(lease).Unix()}
+		c.hash, err = s.fileHash(ctx, id, item.File)
+		if err != nil {
+			return nil, errStorage
+		}
+		result, err := s.db.SQL.ExecContext(ctx, `INSERT INTO agent_claims(workspace_id,fingerprint,owner,expires_at)
+  VALUES(?,?,?,?) ON CONFLICT(workspace_id,fingerprint) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at
+  WHERE agent_claims.expires_at<=?`, s.work.ID, item.Fingerprint, s.owner, c.expires, time.Now().Unix())
+		if err != nil {
+			return nil, errStorage
+		}
+		if count, _ := result.RowsAffected(); count == 1 {
+			s.held = c
+			return s.receipt(), nil
+		}
+	}
+	return nil, errors.New("queue changed, retry claim_issue")
+}
+
+func (s *Server) receipt() object {
+	return object{"scan_id": s.held.scanID, "issue": s.held.issue, "expires_at": time.Unix(s.held.expires, 0).UTC()}
+}
+
+func (s *Server) renew(ctx context.Context) error {
+	expiry := time.Now().Add(lease).Unix()
+	result, err := s.db.SQL.ExecContext(ctx, "UPDATE agent_claims SET expires_at=? WHERE workspace_id=? AND fingerprint=? AND owner=? AND expires_at>?", expiry, s.work.ID, s.held.Fingerprint, s.owner, time.Now().Unix())
+	if err != nil {
+		return errStorage
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		s.held = nil
+		return errLost
+	}
+	s.held.expires = expiry
+	return nil
+}
+
+func (s *Server) release(ctx context.Context) error {
+	if s.held == nil {
+		return nil
+	}
+	result, err := s.db.SQL.ExecContext(ctx, "DELETE FROM agent_claims WHERE workspace_id=? AND fingerprint=? AND owner=?", s.work.ID, s.held.Fingerprint, s.owner)
+	if err != nil {
+		return errStorage
+	}
+	s.held = nil
+	if count, _ := result.RowsAffected(); count != 1 {
+		return errLost
+	}
+	return nil
+}
+
+func (s *Server) fileHash(ctx context.Context, id, file string) (string, error) {
+	var hash string
+	err := s.db.SQL.QueryRowContext(ctx, "SELECT content_hash FROM scan_file_hashes WHERE scan_id=? AND relative_path=?", id, core.NormalizePath(file)).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return hash, err
+}
+
+func (s *Server) verify(ctx context.Context) (object, error) {
+	if err := s.renew(ctx); err != nil {
+		return nil, err
+	}
+	c := s.held
+	scan, err := s.fresh(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.renew(ctx); err != nil {
+		return nil, err
+	}
+	result := object{"scan_id": scan.ID, "fingerprint": c.Fingerprint, "status": "unverified"}
+	snapshot := scan.Snapshot
+	if scan.ID == c.scanID || scan.State != "completed" || snapshot == nil || snapshot.DriftDetected || snapshot.Incremental != nil || c.digest == "" || snapshot.ConfigDigest != c.digest || snapshot.AnalyzerVersions[c.Analyzer] != c.version ||
+		!slices.ContainsFunc(snapshot.SelectedFiles, func(f string) bool { return core.NormalizePath(f) == core.NormalizePath(c.File) }) {
+		result["reason"] = "need a new, complete scan with the same configuration and file selected"
+		return result, nil
+	}
+	runs, err := s.db.SuccessfulAnalyzerIDs(ctx, scan.ID)
+	if err != nil {
+		return nil, errStorage
+	}
+	if !runs[c.Analyzer] {
+		result["reason"] = "original analyzer did not succeed"
+		return result, nil
+	}
+	// Query raw findings, including dismissed ones. A changed diagnostic
+	// message can change a fingerprint while the same rule is still failing.
+	var present bool
+	err = s.db.SQL.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM findings WHERE scan_id=? AND
+ (fingerprint=? OR (analyzer_id=? AND rule_id=? AND relative_path=?)))`, scan.ID, c.Fingerprint, c.Analyzer, c.Rule, c.File).Scan(&present)
+	if err != nil {
+		return nil, errStorage
+	}
+	if present {
+		result["status"] = "still_present"
+		return result, nil
+	}
+	var parseError bool
+	err = s.db.SQL.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM findings WHERE scan_id=? AND analyzer_id=? AND relative_path=?
+ AND (rule_id IN ('invalid-manifest','manifest-not-object','invalid-syntax','E999') OR rule_id LIKE 'parse%'))`, scan.ID, c.Analyzer, c.File).Scan(&parseError)
+	if err != nil {
+		return nil, errStorage
+	}
+	if parseError {
+		result["reason"] = "fix the file's syntax or manifest structure before verifying"
+		return result, nil
+	}
+	hash, err := s.fileHash(ctx, scan.ID, c.File)
+	if err != nil {
+		return nil, errStorage
+	}
+	if hash == "" || c.hash == "" || hash == c.hash || !s.confirmContent(hash) {
+		result["reason"] = "cannot confirm a changed, scanned source file without ignore directives"
+		return result, nil
+	}
+	if err := s.release(ctx); err != nil {
+		return nil, err
+	}
+	result["status"] = "verified"
+	return result, nil
+}
+
+// Check only the claimed file. Never return file bytes to the client.
+func (s *Server) confirmContent(hash string) bool {
+	dir, err := os.OpenRoot(s.work.RootPath)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	name := filepath.FromSlash(s.held.File)
+	info, err := dir.Stat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > correctness.MaxBytes {
+		return false
+	}
+	f, err := dir.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, correctness.MaxBytes+1))
+	if err != nil || len(data) > correctness.MaxBytes || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || fmt.Sprintf("%x", sha256.Sum256(data)) != hash {
+		return false
+	}
+	lower := strings.ToLower(string(data))
+	switch s.held.Analyzer {
+	case correctness.ID:
+		return !strings.Contains(lower, "bluntcode:ignore")
+	case "ruff":
+		return !strings.Contains(lower, "noqa")
+	case "biome":
+		return !strings.Contains(lower, "biome-ignore")
+	default:
+		return false
+	}
+}

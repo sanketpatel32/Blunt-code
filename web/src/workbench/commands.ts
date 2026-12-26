@@ -522,11 +522,16 @@ export const COMMANDS: CLICommand[] = [
   },
   {
     id: 'agent',
-    name: 'bluntcode agent / llm',
-    synopsis: 'bluntcode <agent|llm> [options]',
+    name: 'bluntcode agent / llm / mcp',
+    synopsis: 'bluntcode <agent|llm|mcp> [options]',
     description:
       'Commands optimized for AI coding assistants (Claude, Gemini, Cursor, Antigravity) with zero-browser JSON outputs.',
     subcommands: [
+      {
+        name: 'mcp',
+        desc: 'Let a local coding agent claim issues and verify edits with a fresh scan over stdio.',
+        syntax: 'bluntcode mcp --workspace <directory> [--profile local|quick]',
+      },
       { name: 'agent docs', desc: 'Print llm.txt developer guidance to stdout', syntax: 'bluntcode agent docs' },
       {
         name: 'agent scan',
@@ -542,6 +547,7 @@ export const COMMANDS: CLICommand[] = [
     examples: [
       { title: 'Print agent instructions (llm.txt)', cmd: 'bluntcode agent docs' },
       { title: 'Agent scan with machine-readable defaults', cmd: 'bluntcode agent scan .' },
+      { title: 'Start an MCP server for this folder', cmd: 'bluntcode mcp --workspace .' },
       { title: 'Print agent guide (llm.txt)', cmd: 'bluntcode llm' },
     ],
   },

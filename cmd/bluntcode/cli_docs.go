@@ -44,6 +44,8 @@ func runCLIDocs(args []string, stdout, stderr io.Writer) int {
 		printAuthDoc(stdout)
 	case "pr":
 		printPRDoc(stdout)
+	case "mcp":
+		printMCPDoc(stdout)
 	case "agent", "llm":
 		printAgentDoc(stdout)
 	default:
@@ -93,7 +95,7 @@ func printAllCLIDocs(w io.Writer) {
 	fmt.Fprintln(w, "  9. Stats, Trends & Risk       `stats`, `trends`, `risk`")
 	fmt.Fprintln(w, "  10. Diagnostics, Clean & Update `doctor`, `config`, `clean`, `update`")
 	fmt.Fprintln(w, "  11. Forge Auth & Pull Requests `auth login|status|logout`, `pr list|scan`")
-	fmt.Fprintln(w, "  12. AI Agents & Scripts       `agent docs`, `agent scan`, `llm`")
+	fmt.Fprintln(w, "  12. AI Agents & Scripts       `mcp`, `agent docs`, `agent scan`, `llm`")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Run `bluntcode cli <command>` for detailed command manual and recipes.")
 	fmt.Fprintln(w, "For the web documentation, navigate to http://127.0.0.1:<port>/cli")

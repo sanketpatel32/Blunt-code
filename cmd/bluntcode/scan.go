@@ -68,6 +68,8 @@ type scanConfig struct {
 	path       string
 	profile    string
 	profileSet bool
+	// idOnly leaves report queries and verification to the MCP caller.
+	idOnly bool
 	// target is the live endpoint the pentest profile's DAST probe requests
 	// (--target); empty keeps the scan static-only.
 	target string
@@ -633,7 +635,7 @@ type scanRunResult struct {
 	// exitNow means a second Ctrl+C arrived: return 130 immediately, without
 	// printing a summary.
 	exitNow bool
-	// scanID is set for a finished PR scan, so a summary comment can follow.
+	// scanID identifies the completed scan for PR comments and MCP verification.
 	scanID string
 }
 
@@ -702,6 +704,9 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 		// the caller's release) still run, cancelling analyzers and closing
 		// the database cleanly on the way out.
 		return scanRunResult{code: 130, exitNow: true, timedOut: timedOut}
+	}
+	if cfg.idOnly {
+		return scanRunResult{scanID: scan.ID, timedOut: timedOut}
 	}
 	summary, err := buildScanSummary(ctx, app.db, work, scan.ID, outcome.timedOut)
 	if err != nil {

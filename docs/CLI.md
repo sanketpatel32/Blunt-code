@@ -23,6 +23,7 @@ CLI queries open the SQLite database directly with shared concurrency, meaning C
 | `bluntcode stats / risk` | Metrics | Calculate global/workspace statistics, weighted risk score (A–D grade), trends |
 | `bluntcode doctor / update` | System | Run environment health checks, auto-repair, check updates |
 | `bluntcode auth <cmd>` | Integrations | Store, inspect, or remove forge credentials without printing tokens |
+| `bluntcode mcp` | Local MCP | Claim and verify project issues over stdio |
 | `bluntcode agent / llm` | AI Agents | Machine-readable defaults and developer documentation for agents |
 | `bluntcode cli [command]` | Built-in Docs | Built-in CLI reference manual and syntax helper |
 
@@ -338,6 +339,24 @@ For `bluntcode pr list | scan`, the summary comment, and `bluntcode hook`, see
 ---
 
 ## 13. AI Agent Integration (`bluntcode agent`)
+
+### Local MCP tools
+
+`bluntcode mcp --workspace <directory> [--profile local|quick]` speaks MCP over standard input and output. Use a separate connection per agent and allow up to five minutes per scan. See the [client configuration](../README.md#local-coding-agents-over-mcp).
+
+| Tool | When to use it |
+| --- | --- |
+| `scan` | Save a new full scan and return up to 20 available issues. |
+| `list_issues` | Read the latest completed full scan for this profile. Optional `severity`, `limit` (1–50) and `offset` narrow the page. Follow `next_offset` while the queue stays unchanged. |
+| `claim_issue` | Reserve the highest-priority available issue or pass its `fingerprint`. Repeating the call renews your current 30-minute claim. |
+| `verify_fix` | Pass the claimed `fingerprint` after editing. A fresh scan returns `verified`, `still_present` or `unverified`. Only `verified` releases it automatically. |
+| `release_issue` | Give back a claimed `fingerprint` without dismissing the finding. Normal disconnect also releases it. A crashed session's reservation expires. |
+
+Agents sharing the same Blunt Code data directory share claims. A fingerprint can represent multiple occurrences in a file. Fix all occurrences of the same rule there. Verification requires a complete scan, matching configuration, successful analyzer, and a changed file that still matches its scanned hash. Deleted or excluded files, incomplete coverage, uncertain source contents and inline ignore directives can leave a fix unverified. A verified result applies to that diagnostic only. Run project tests and review the diff before merging.
+
+The queue omits dismissed issues and limits results to source checks (`local`) or Ruff and Biome (`quick`). Normal scans can record other findings in the desktop app. MCP sends relative paths, rule details and diagnostic text to your client. Treat these as untrusted data and check your agent's policy before sending project details to a remote model. The server offers no file editor, shell, arbitrary URL, suppression or repository-switching tool.
+
+### Agent CLI
 
 Optimized commands for AI coding assistants (Claude, Gemini, Cursor, Antigravity).
 

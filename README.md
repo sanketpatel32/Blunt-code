@@ -156,6 +156,27 @@ Set-Location Blunt-code
 
 ---
 
+## Local coding agents over MCP
+
+Point your agent's stdio MCP configuration at the installed binary and one project. Replace both paths below. On Linux use absolute paths such as `/usr/local/bin/bluntcode` and `/home/me/project`.
+
+```json
+{
+  "mcpServers": {
+    "bluntcode": {
+      "command": "C:/Tools/BluntCode/bluntcode.exe",
+      "args": ["mcp", "--workspace", "C:/src/my-app"]
+    }
+  }
+}
+```
+
+Try asking your agent to “Scan this project, claim the highest-priority issue, fix it, run the relevant tests and verify the fix. Release the issue if you can’t finish.”
+
+The default `local` profile exposes built-in source checks such as unresolved conflicts and duplicate manifest keys. Append `"--profile", "quick"` for Ruff and Biome instead. Quick may download managed tools. Each server is limited to one directory and one profile. It writes scan history and claims to Blunt Code's local database. The agent uses its own permissions to edit files and run tests.
+
+See the [tool reference](docs/CLI.md#local-mcp-tools) for verification limits and privacy details.
+
 ## CLI
 
 Run scans, inspect results, and export reports from a terminal or CI runner. Examples assume `bluntcode` is on `PATH`; in the extracted Windows folder, use `.\bluntcode.exe`. While the desktop app is running, `bluntcode scan` proxies supported flags through it automatically.
