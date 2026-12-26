@@ -1,3 +1,5 @@
+import { clearSavedFilters } from './filters';
+import { Comparison } from './Comparison';
 import { useTask } from './useTask';
 import { useState, type ReactNode } from 'react';
 import { FolderOpen, Plus, Globe } from 'lucide-react';
@@ -187,6 +189,7 @@ export function Panels(ctx: Context) {
               onClick={() =>
                 run(async () => {
                   await api.deleteWorkspace(w.id);
+                  clearSavedFilters(w.id);
                   choose('');
                 })
               }
@@ -198,7 +201,8 @@ export function Panels(ctx: Context) {
         'project',
       );
     if (panel === 'patterns') return sheet('File patterns', <Patterns id={w.id} close={close} />, 'project');
-    if (panel === 'comparison' && scan) return sheet('Compare checks', <Comparison scan={scan} />, 'history');
+    if ((panel === 'comparison' || panel === 'fixed') && scan)
+      return sheet('Compare checks', <Comparison scan={scan} fixed={panel === 'fixed'} />, 'history');
     if (panel === 'history')
       return sheet(
         'History',
@@ -374,57 +378,6 @@ function Pulls({ id, view }: { id: string; view: (s: string) => void }) {
             #{p.number} {p.title}
           </Row>
         ))
-      )}
-    </>
-  );
-}
-
-function Comparison({ scan }: { scan: Scan }) {
-  const list = useLoad((signal) => api.scans(scan.workspace_id, { signal }), [scan.workspace_id]);
-  const [base, choose] = useState('');
-  const diff = useLoad(async () => (base ? api.compareScans(scan.id, base) : null), [scan.id, base]);
-  const earlier = list.data?.filter(
-    (s) =>
-      s.state.startsWith('completed') &&
-      s.id !== scan.id &&
-      s.started_at &&
-      scan.started_at &&
-      Date.parse(s.started_at) < Date.parse(scan.started_at),
-  );
-  if (!earlier) return <Pending resource={list} />;
-  if (!earlier.length) return <p>No earlier completed checks.</p>;
-  if (!base)
-    return (
-      <>
-        {earlier.map((s) => (
-          <Row key={s.id} value={s.profile} onClick={() => choose(s.id)}>
-            {date(s.started_at)}
-          </Row>
-        ))}
-      </>
-    );
-  const result = diff.data;
-  return (
-    <>
-      <button className="text" onClick={() => choose('')}>
-        Change comparison
-      </button>
-      {!result ? (
-        <Pending resource={diff} />
-      ) : !result.available ? (
-        <p>{result.reason || 'These checks can’t be compared.'}</p>
-      ) : (
-        <>
-          <p>
-            {date(earlier.find((s) => s.id === base)?.started_at)} → {date(scan.started_at)}
-          </p>
-          <Row value={result.summary?.new}>New</Row>
-          <Row value={result.summary?.persistent}>Still present</Row>
-          <Row value={result.summary?.fixed}>Fixed</Row>
-          {!!result.not_evaluated?.length && (
-            <p>{result.not_evaluated.length} tools didn’t finish. Their results are excluded.</p>
-          )}
-        </>
       )}
     </>
   );

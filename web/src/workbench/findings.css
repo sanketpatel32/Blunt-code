@@ -1187,3 +1187,24 @@ dialog:has(> .sheet-content > .undo) > .tray h1 {
     display: none;
   }
 }
+
+.undo > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.undo button {
+  flex: none;
+}
+@media (max-width: 420px) {
+  .undo:has(button + button) > span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+  }
+  .undo button {
+    padding-inline: 5px;
+  }
+}

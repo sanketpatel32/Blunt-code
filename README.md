@@ -135,6 +135,8 @@ Set-Location Blunt-code
 | **Private by design** | Loopback-only server (`127.0.0.1`), per-launch bearer auth, zero telemetry (bundled analyzers' telemetry off too), opt-in update check, local SQLite at `%LOCALAPPDATA%\BluntCode\bluntcode.db` |
 | **14 analyzers, 5 profiles** | Built-in source checks, secrets, static pentest, TODO/FIXME, and license scanners, plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, SonarQube, and live DAST probing |
 | **Diff & PR review** | Merge-base `--diff BASE` scans, `pre-commit`/`pre-push` git hooks, GitHub & Bitbucket PR inbox with isolated git fetches, opt-in auto-poll, and preview-before-post summary comments |
+| **Scan comparison** | Inspect new, persistent and fixed findings by file and line. Search the entire comparison and copy matching locations. |
+| **Review filters** | Narrow issues by tool, category, rule, file path, priority and status. Save named filters locally per project. Undo or redo up to 50 decisions on a page. |
 | **Project library** | Pin projects, filter by latest result, search paths and switch between light and dark themes |
 | **Triage & exports** | Grouped issues, keyboard review queue, source preview, suppressions, and atomic Markdown, HTML, SARIF, CSV, JSON, and JSONL exports |
 | **Optional AI remediation** | Deterministic offline guidance by default; opt-in loopback OpenAI-compatible or BYOK cloud HTTPS endpoints with private-key redaction and SHA-256 preview-and-confirm before sending |
@@ -253,7 +255,7 @@ Pinned versions come from [internal/tools/manifest.json](internal/tools/manifest
 
 | Analyzer | Type / OS | Languages & inputs | Checks |
 |---|---|---|---|
-| **Source checks** | Built-in (Win, Linux) | Selected text files up to 2 MiB | Complete Git conflict blocks, duplicate keys in valid JSON objects, invalid `package.json` and `composer.json` syntax |
+| **Source checks** | Built-in (Win, Linux) | Selected text files up to 2 MiB | Complete Git conflict blocks, duplicate keys in JSON objects or YAML mappings, invalid syntax and non-object roots in `package.json` and `composer.json` |
 | **Secrets** | Built-in (Win, Linux) | 40+ file types incl. `.env`, Dockerfile, YAML | AWS, GitHub, Slack, JWT, Stripe, OpenAI, Anthropic, Azure credentials with entropy & placeholder filtering |
 | **Pentest Suite** | Built-in (Win, Linux) | All source files | Static OWASP Top 10 pattern pass (injection sinks, weak crypto, debug endpoints) |
 | **TODO** | Built-in (Win, Linux) | Code & config comments | `TODO`/`FIXME`/`HACK`/`XXX`/`BUG` debt with owner attribution |

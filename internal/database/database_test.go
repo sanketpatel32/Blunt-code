@@ -1533,6 +1533,35 @@ func TestWorkspaceTrustRepoAnalyzerConfigRoundTripsAndDefaultsOff(t *testing.T) 
 	}
 }
 
+func TestHistoricalComparisonNeverUsesFutureScan(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := db.CreateWorkspace(ctx, core.Workspace{Name: "History", RootPath: "C:/history"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, stamp := range []string{"2026-01-01T00:00:00Z", "2026-01-01T00:00:00.1Z", "2026-01-01T00:00:00.1Z", "2026-01-01T00:00:01Z"} {
+		_, err := db.SQL.ExecContext(ctx, `INSERT INTO scans(id,workspace_id,state,profile,started_at,finished_at)
+			VALUES(?,?,'completed','local',?,?)`, fmt.Sprint(i), w.ID, stamp, stamp)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.PreviousCompletedScanID(ctx, w.ID, "0"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("oldest scan has a comparison: %v", err)
+	}
+	for i := 1; i <= 3; i++ {
+		got, err := db.PreviousCompletedScanID(ctx, w.ID, fmt.Sprint(i))
+		if err != nil || got != fmt.Sprint(i-1) {
+			t.Errorf("scan %d compared to %q: %v", i, got, err)
+		}
+	}
+}
+
 func TestLocalCheckComparisonUsesSameCoverage(t *testing.T) {
 	ctx := t.Context()
 	db, err := Open(ctx, filepath.Join(t.TempDir(), "history.db"))

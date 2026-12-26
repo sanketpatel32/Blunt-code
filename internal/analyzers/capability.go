@@ -201,7 +201,7 @@ var capabilityTable = map[string]Capability{
 		ID: "correctness", DisplayName: "Source checks", Category: "correctness",
 		Execution: ExecutionInProcess, Profiles: []string{ProfileLocal, ProfileStandard, ProfileDeep, ProfilePentest},
 		InputKinds: []InputKind{InputSource}, Network: NetworkNone, TimeoutClass: TimeoutFast,
-		Description: "Finds unresolved merge conflicts, duplicate JSON keys and invalid JSON manifests.",
+		Description: "Finds unresolved merge conflicts, duplicate JSON or YAML keys and invalid JSON manifests.",
 	},
 	"todo": {
 		ID: "todo", DisplayName: "TODO Comment Tracker", Category: "maintainability",

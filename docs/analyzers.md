@@ -8,7 +8,11 @@ not use a shell, does not modify user code, and records normalized results.
 
 ## Built-in source checks
 
-Local, Standard, Deep and Security scans run the correctness analyzer on selected text files up to 2 MiB. The analyzer reads files without running project code. It reports complete Git conflict blocks, repeated keys within the same JSON object and invalid JSON syntax in package.json and composer.json. Each object has its own key scope. Escaped spellings of the same key count as duplicates. Nonstandard JSON dialects with comments or trailing commas are outside the duplicate check.
+Local, Standard, Deep and Security scans run the correctness analyzer on selected text files up to 2 MiB. The analyzer reads files without running project code. It reports complete Git conflict blocks, repeated keys within the same JSON object or YAML mapping, and invalid JSON syntax or non-object roots in package.json and composer.json.
+
+YAML checks compare string keys within one mapping. Separate documents, nested mappings and list elements can reuse keys. The checker does not expand aliases or merge keys and skips YAML it cannot parse, including unrendered templates.
+
+Each JSON object has its own key scope. Escaped spellings of the same key count as duplicates. Nonstandard JSON dialects with comments or trailing commas are outside the duplicate check.
 
 The analyzer reports at most 500 findings per file and 10,000 per run. An unreadable or oversized input or a finding limit produces a coverage warning. Binary files are skipped. Findings include source positions, without copying key names or values into reports.
 

@@ -37,10 +37,17 @@ function read(key: string) {
     return new Map<string, Decision>();
   }
 }
+type Edit = {
+  before: [string, Decision | undefined][];
+  value: Decision;
+  message: string;
+};
+
 export function useDecisions(scanId: string) {
   const key = 'blunt.review.' + scanId;
   const [marks, set] = useState(() => read(key));
-  const [last, remember] = useState<{ before: Map<string, Decision>; id: string; message: string }>();
+  const [past, setPast] = useState<Edit[]>([]);
+  const [future, setFuture] = useState<Edit[]>([]);
   useEffect(() => {
     try {
       sessionStorage.setItem(key, JSON.stringify([...marks]));
@@ -52,19 +59,29 @@ export function useDecisions(scanId: string) {
     if (!rows.length) return;
     const next = new Map(marks);
     rows.forEach((row) => next.set(row.id, value));
-    remember({
-      before: marks,
-      id: rows[0].id,
+    const edit: Edit = {
+      before: rows.map((row) => [row.id, marks.get(row.id)]),
+      value,
       message: rows.length === 1 ? labels[value] : rows.length + ' marked · ' + labels[value],
-    });
+    };
+    setPast([...past.slice(-49), edit]);
+    setFuture([]);
     set(next);
     return next;
   }
-  function undo() {
-    if (!last) return;
-    set(last.before);
-    remember(undefined);
-    return last.id;
+  function travel(redo: boolean) {
+    const edit = (redo ? future : past).at(-1);
+    if (!edit) return;
+    const next = new Map(marks);
+    for (const [id, old] of edit.before) {
+      if (redo) next.set(id, edit.value);
+      else if (old) next.set(id, old);
+      else next.delete(id);
+    }
+    set(next);
+    setPast(redo ? [...past, edit] : past.slice(0, -1));
+    setFuture(redo ? future.slice(0, -1) : [...future, edit]);
+    return { id: edit.before[0][0], next };
   }
-  return { marks, mark, last, undo, remember };
+  return { marks, mark, last: past.at(-1), canRedo: future.length > 0, travel };
 }

@@ -9,6 +9,7 @@ import {
   SkipForward,
   ArrowUpRight,
   RotateCcw,
+  RotateCw,
 } from 'lucide-react';
 import type { Finding, FindingPage, Scan } from '../types';
 import { findingLocation, findingFixSuggestion, analyzerName } from '../lib/format';
@@ -61,7 +62,7 @@ export function Queue({
 }: Props) {
   const groups = issueGroups(list.items ?? []);
   const rows = split ? (list.items ?? []) : groups.flatMap((group) => group.items);
-  const { marks, mark, last, undo, remember } = useDecisions(scan.id);
+  const { marks, mark, last, canRedo, travel } = useDecisions(scan.id);
   const reviewed = rows.filter((row) => marks.has(row.id)).length;
   const [index, select] = useState(() =>
     initialDetail === 'last'
@@ -121,17 +122,30 @@ export function Queue({
   function decide(value: Decision, others: Finding[] = []) {
     if (!issue || finished) return;
     const next = mark([issue, ...others], value);
-    const pending = [...rows.slice(index + 1), ...rows.slice(0, index)].find((f) => !next?.has(f.id));
+    if (next) advance(index, next);
+  }
+  function advance(from: number, next: Map<string, Decision>) {
+    const pending = [...rows.slice(from + 1), ...rows.slice(0, from)].find((f) => !next.has(f.id));
     if (pending) change(rows.indexOf(pending));
     else {
       finish(true);
       setInspect(true);
     }
   }
-  function revert() {
-    const id = undo();
-    if (id) change(rows.findIndex((f) => f.id === id));
+  function revisit(redo: boolean) {
+    const edit = travel(redo);
+    if (!edit) return;
+    const position = rows.findIndex(f => f.id === edit.id);
+    if (redo) advance(position, edit.next);
+    else change(position);
   }
+  useHotkeys(
+    [
+      { hotkey: 'Control+Z', callback: (e) => { if (!e.repeat) revisit(false); } },
+      { hotkey: 'Control+Shift+Z', callback: (e) => { if (!e.repeat) revisit(true); } },
+    ],
+    { ignoreInputs: true, enabled: !blocked && !bulk && inspect && (!!last || canRedo), ignoreDefaultPrevented: true },
+  );
   function act(fn: () => void) {
     return (e: KeyboardEvent) => {
       if (
@@ -181,18 +195,19 @@ export function Queue({
 
   function close() {
     setInspect(false);
-    if (!split) remember(undefined);
     requestAnimationFrame(() => document.querySelectorAll<HTMLButtonElement>('.item')[index]?.focus());
   }
   const summary = finished ? (many ? 'Page reviewed' : 'Review complete') : 'Review issue';
   const position = 'Row ' + ((page - 1) * 50 + index + 1) + ' of ' + list.total;
-  const undoButton = last && (
+  const undoButton = (last || canRedo) && (
     <div className="undo">
-      <span role="status">{last.message}</span>
-      <button onClick={revert}>
-        <RotateCcw />
-        Undo
-      </button>
+      <span role="status">{last?.message ?? 'Decision undone'}</span>
+      {last && <button onClick={() => revisit(false)} aria-keyshortcuts="Control+z" title="Undo (Ctrl+Z)">
+        <RotateCcw />Undo
+      </button>}
+      {canRedo && <button onClick={() => revisit(true)} aria-keyshortcuts="Control+Shift+z" title="Redo (Ctrl+Shift+Z)">
+        <RotateCw />Redo
+      </button>}
     </div>
   );
   return (

@@ -1,3 +1,5 @@
+import { IssueFilters } from './IssueFilters';
+import { fields, priorities } from './filters';
 import { Queue } from './Queue';
 import { sensitive, priority, issueTitle as title } from './decisions';
 import { useTask } from './useTask';
@@ -27,7 +29,6 @@ import { date, findingFixSuggestion, findingLocation, analyzerName } from '../li
 import type { Finding, FindingGroup, Scan } from '../types';
 import { Blank, Pending, Row, Sheet, type Open } from './ui';
 
-const priorities = ['critical', 'high', 'medium', 'low', 'info'] as const;
 const when = (s: Scan) => {
   const files = s.snapshot?.selected_file_count;
   const tools = s.analyzer_runs?.filter((a) => a.status === 'succeeded').length;
@@ -96,7 +97,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
   const status = params.get('status') || 'new,persistent';
   const filters = Object.fromEntries(
     [...params].filter(
-      ([k, v]) => !!v && ['q', 'severity', 'path', 'rule', 'analyzer', 'category', 'diff_class'].includes(k),
+      ([k, v]) => !!v && fields.includes(k),
     ),
   );
   const filtered = Object.keys(filters).length > 0 || status !== 'new,persistent';
@@ -247,9 +248,14 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
             {filtered
               ? total.toLocaleString() +
                 (total === 1 ? ' match · ' : ' matches · ') +
-                Object.values(scope)
-                  .concat(status === 'new,persistent' ? [] : [status])
-                  .map((label) => priority(label.replaceAll('_', ' ')))
+                Object.entries(scope)
+                  .map(([key, value]) => {
+                    if (key === 'missing_rule') return 'No rule ID';
+                    if (key === 'analyzer') return analyzerName(value);
+                    if (key === 'path' || key === 'rule' || key === 'q') return value;
+                    return priority(value.replaceAll('_', ' '));
+                  })
+                  .concat(status === 'new,persistent' ? [] : [priority(status)])
                   .join(' · ')
               : 'Introduced in these changes'}
           </div>
@@ -499,8 +505,13 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
               ) : null,
             )}
           {!diff && !!report.comparison?.fixed_count && (
-            <button className="text" onClick={() => open('comparison')}>
+            <button className="text" onClick={() => open('fixed')}>
               {report.comparison.fixed_count} fixed
+            </button>
+          )}
+          {!diff && (!!report.comparison?.new_count || !!report.comparison?.persistent_count) && (
+            <button className="text" onClick={() => open('comparison')}>
+              Compare checks <ChevronRight />
             </button>
           )}
         </div>
@@ -586,60 +597,8 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
       </Tabs.Content>
       {dialog === 'filter' && (
         <Sheet title="Filter issues" close={close}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              reset(new URLSearchParams(new FormData(e.currentTarget) as unknown as Record<string, string>));
-            }}
-          >
-            <input
-              type="search"
-              aria-label="Search issues"
-              name="q"
-              placeholder="Search message, file or rule"
-              defaultValue={params.get('q') ?? ''}
-            />
-            <label className="row">
-              Priority
-              <select name="severity" defaultValue={params.get('severity') ?? ''}>
-                <option value="">All</option>
-                {priorities.map((p) => (
-                  <option value={p} key={p}>
-                    {priority(p)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {diff && (
-              <label className="row">
-                Change
-                <select name="diff_class" defaultValue={params.get('diff_class') ?? ''}>
-                  <option value="">Introduced</option>
-                  <option value="related">Related</option>
-                  <option value="existing">Existing</option>
-                  <option value="fixed">Fixed</option>
-                  <option value="not_evaluated">Not evaluated</option>
-                </select>
-              </label>
-            )}
-            {!diff && (
-              <label className="row">
-                Status
-                <select name="status" defaultValue={status}>
-                  <option value="new,persistent">Active</option>
-                  <option value="new">New</option>
-                  <option value="persistent">Still present</option>
-                  <option value="suppressed">Dismissed</option>
-                </select>
-              </label>
-            )}
-            <div className="actions">
-              <button type="button" className="text" onClick={() => reset()}>
-                Clear
-              </button>
-              <button className="small check">Apply</button>
-            </div>
-          </form>
+          <IssueFilters workspace={scan.workspace_id} diff={diff} params={params}
+            facets={report.facets ?? totals.data.facets} selected={selected} category={expanded} apply={reset} />
         </Sheet>
       )}
       {warnings}

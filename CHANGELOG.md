@@ -19,6 +19,21 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.57.0] - 2026-12-26
+
+### Added
+- Offline source checks now find duplicate YAML string keys and package.json or composer.json manifests with a list or scalar at the root.
+- Compare checks by file, line and tool. Search across pages, inspect fixed issues from the previous check, and copy matching locations without source code or analyzer messages.
+- Save named filters for each project. Combine file path, tool, category and rule with priority and status. Pull request filters stay separate.
+- Undo and redo up to 50 review decisions on the current page with the buttons or Ctrl+Z and Ctrl+Shift+Z. A bulk action counts as one step.
+
+### Changed
+- Report comparisons identify tools excluded from fix counts and warn when scan profiles differ.
+
+### Fixed
+- Historical results use the preceding completed scan, so opening an older report no longer compares it against a later run.
+- Refining a category or rule in the filter dialog keeps the existing selection.
+
 ## [0.56.0] - 2026-12-26
 
 ### Added

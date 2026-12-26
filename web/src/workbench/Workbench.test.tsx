@@ -479,3 +479,91 @@ it('reviews across rules, preserves progress and never retrieves hidden evidence
   await click('.item:nth-child(2)');
   expect(host.querySelector('.inspector')?.textContent).toContain('data.json:3');
 });
+
+async function typeIn(selector: string, value: string) {
+  const input = host.querySelector<HTMLInputElement>(selector)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('undoes and redoes several decisions, then drops the redo branch on a new choice', async () => {
+  await queue();
+  await click('.item');
+  await press('r');
+  await press('s');
+  expect(host.querySelector('.done')).toBeTruthy();
+  await click('[aria-keyshortcuts="Control+z"]');
+  await click('[aria-keyshortcuts="Control+z"]');
+  expect(host.querySelector('.row-state')).toBeNull();
+  await click('[aria-keyshortcuts="Control+Shift+z"]');
+  expect(host.querySelector('.row-state.fix')).toBeTruthy();
+  await press('n');
+  expect(host.querySelector('[aria-keyshortcuts="Control+Shift+z"]')).toBeNull();
+  expect(host.querySelector('.done')?.textContent).toContain('1 cleared');
+});
+
+it('keeps the rule scope when refining results, and saves and deletes a project filter', async () => {
+  localStorage.removeItem('blunt.filters.shop.full');
+  const item = { ...issue, rule_id: 'demo-rule' };
+  vi.mocked(api.findings).mockResolvedValue({
+    items: [item], total: 1, limit: 50, offset: 0, has_more: false,
+    groups: [{ ...item, count: 1 }],
+  });
+  await review({ ...scan, total_findings: 1 });
+  await click('.rule-row');
+  await click('.list-heading .tools button:last-child');
+  const input = (n: string) => host.querySelector<HTMLInputElement>('[name="' + n + '"]')!.value;
+  expect(input('analyzer')).toBe('secrets');
+  expect(input('rule')).toBe('demo-rule');
+  expect(input('category')).toBe('security');
+  await typeIn('[name="path"]', 'src/');
+  await click('.save-filter summary');
+  await typeIn('[aria-label="Filter name"]', 'Source');
+  await click('.save-filter button');
+  expect(localStorage.getItem('blunt.filters.shop.full')).not.toContain('private example');
+  expect(localStorage.getItem('blunt.filters.shop.changes')).toBeNull();
+  await click('.issue-filters .actions .text');
+  await click('.list-heading .tools button:last-child');
+  await click('.saved-filters button:first-child');
+  expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({
+    path: 'src/', category: 'security', severity: 'high', rule: 'demo-rule', analyzer: 'secrets',
+  });
+  await click('.list-heading .tools button:last-child');
+  await click('[aria-label="Remove filter Source"]');
+  expect(localStorage.getItem('blunt.filters.shop.full')).toBeNull();
+});
+
+it('opens the previous fixes, filters all pages and never copies secret message text', async () => {
+  const copy = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
+  const current = { ...scan, started_at: '2026-01-02T12:00:00Z' };
+  vi.mocked(api.scan).mockResolvedValue(current);
+  vi.mocked(api.reportSummary).mockResolvedValue({ scan: current, comparison: { fixed_count: 31 } });
+  vi.spyOn(api, 'scans').mockResolvedValue([
+    current, { ...scan, id: 'prior', started_at: '2026-01-01T12:00:00Z' },
+    { ...scan, id: 'later', started_at: '2026-01-03T12:00:00Z' },
+  ]);
+  const fixed = Array.from({ length: 31 }, (_, i) => ({ ...issue, id: String(i), relative_path: 'config' + i + '.py' }));
+  vi.spyOn(api, 'compareScans').mockResolvedValue({
+    available: true, previous_scan_id: 'prior', fixed, new: null, persistent: null, not_evaluated: ['ruff'],
+  });
+  await act(async () => root.render(<Workbench />));
+  await click('.project-name');
+  await click('.result-actions button');
+  expect(api.compareScans).toHaveBeenCalledWith(scan.id, '');
+  expect(host.querySelector('option[value="later"]')).toBeNull();
+  expect(host.querySelectorAll('.change-line')).toHaveLength(25);
+  expect(host.querySelector('dialog')?.textContent).toContain('Excluded from fixes');
+  await click('.changes .actions button:last-child');
+  expect(host.querySelectorAll('.change-line')).toHaveLength(6);
+  await typeIn('[aria-label="Search comparison"]', 'config0.py');
+  expect(host.querySelectorAll('.change-line')).toHaveLength(1);
+  expect(host.querySelector('dialog')?.textContent).not.toContain('private example');
+  await click('.changes .pair button');
+  expect(copy).toHaveBeenCalledWith('- [High] Possible secret — config0.py:4');
+  await click('.change-groups button:first-child');
+  expect(host.querySelectorAll('.change-line')).toHaveLength(0);
+  expect(api.findingPreview).not.toHaveBeenCalled();
+});

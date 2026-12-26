@@ -1043,9 +1043,18 @@ func (d *DB) ReportPath(ctx context.Context, scanID string) (string, error) {
 
 func (d *DB) PreviousCompletedScanID(ctx context.Context, workspaceID, currentScanID string) (string, error) {
 	var id string
-	err := d.SQL.QueryRowContext(ctx, `SELECT id FROM scans WHERE workspace_id=? AND id<>?
-        AND (profile='local')=COALESCE((SELECT profile='local' FROM scans WHERE id=?),0)
-        AND kind='full' AND state IN ('completed','completed_with_warnings') ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT 1`, workspaceID, currentScanID, currentScanID).Scan(&id)
+	// Opening an older report must not compare it with a future scan. Strip
+	// the UTC suffix so a whole second sorts before its fractional timestamps.
+	// A missing anchor still means "latest" for callers preparing a new scan.
+	err := d.SQL.QueryRowContext(ctx, `SELECT prior.id FROM scans prior
+        LEFT JOIN scans anchor ON anchor.id=? AND anchor.workspace_id=prior.workspace_id
+        WHERE prior.workspace_id=? AND prior.kind='full'
+          AND prior.state IN ('completed','completed_with_warnings')
+          AND (prior.profile='local')=COALESCE(anchor.profile='local',0)
+          AND (anchor.id IS NULL OR (rtrim(COALESCE(prior.finished_at,prior.started_at),'Z'),prior.rowid) <
+                                    (rtrim(COALESCE(anchor.finished_at,anchor.started_at),'Z'),anchor.rowid))
+        ORDER BY rtrim(COALESCE(prior.finished_at,prior.started_at),'Z') DESC, prior.rowid DESC LIMIT 1`,
+		currentScanID, workspaceID).Scan(&id)
 	return id, err
 }
 

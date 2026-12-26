@@ -28,6 +28,7 @@ export type Panel =
   | 'dismissed'
   | 'setup'
   | 'advanced'
+  | 'fixed'
   | 'comparison';
 export type Open = (p: Panel | null) => void;
 
@@ -132,12 +133,12 @@ export function Toggle({
     </label>
   );
 }
-export function CopyText({ value, label = 'Copy' }: { value: string; label?: string }) {
+export function CopyText({ value, label = 'Copy' }: { value: string | (() => string); label?: string }) {
   const [note, set] = useState('');
   return (
     <button
       className="text"
-      onClick={async () => set((await copyToClipboard(value)) ? 'Copied' : 'Select and copy manually')}
+      onClick={async () => set((await copyToClipboard(typeof value === 'string' ? value : value())) ? 'Copied' : 'Select and copy manually')}
     >
       <Copy />
       <span aria-live="polite">{note || label}</span>

@@ -486,3 +486,115 @@ dialog .switcher {
     flex: 1 1 160px;
   }
 }
+
+.change-groups,
+.filter-grid {
+  display: grid;
+  gap: 10px;
+}
+.filter-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-block: 16px;
+}
+.filter-grid label,
+.filter-grid select,
+.filter-grid input,
+.save-filter input {
+  min-width: 0;
+}
+.save-filter {
+  border-block: 1px solid var(--line);
+  padding: 12px 0;
+}
+.save-filter summary {
+  color: var(--blue);
+}
+.save-filter .inline {
+  gap: 10px;
+}
+.saved-filters,
+.saved-filters > div {
+  display: flex;
+  align-items: center;
+}
+.saved-filters {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.saved-filters > div {
+  background: var(--selection);
+  color: var(--blue);
+  border-radius: 9px;
+  max-width: 100%;
+}
+.saved-filters button:first-child {
+  min-width: 0;
+  text-align: left;
+}
+.saved-filters button:last-child {
+  padding: 0 7px;
+  flex: none;
+}
+.saved-filters svg {
+  width: 15px;
+}
+.change-groups {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 16px 0;
+}
+.change-groups button {
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  color: var(--secondary);
+  text-align: left;
+  font-size: 13px;
+}
+.change-groups button[aria-pressed='true'] {
+  background: var(--selection);
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.change-groups strong {
+  font-size: 21px;
+  font-variant-numeric: tabular-nums;
+}
+.changes .pair {
+  margin: 10px 0;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.change-line {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 10px;
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+.change-line .rule-priority {
+  align-self: start;
+}
+.change-path {
+  margin-block: 4px;
+  font: 13px/1.45 var(--mono);
+  color: var(--secondary);
+}
+@media (max-width: 480px) {
+  .filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .change-groups {
+    gap: 5px;
+  }
+  .change-groups button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  .change-line {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}

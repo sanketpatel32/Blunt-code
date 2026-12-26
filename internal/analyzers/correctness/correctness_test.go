@@ -36,6 +36,47 @@ func TestJSONScopes(t *testing.T) {
 	}
 }
 
+func TestYAMLMappingScopes(t *testing.T) {
+	input := []byte("jobs:\n  - sample: hidden\n    'sample': second\n  - sample: yes\n---\nsample: value\n")
+	rows := checkFile("ci.YML", input, false)
+	if len(rows) != 1 || rows[0].RuleID != "duplicate-yaml-key" || rows[0].StartLine != 3 ||
+		rows[0].StartColumn != 5 || rows[0].Metadata["first_line"] != 2 {
+		t.Fatalf("wrong duplicate location: %+v", rows)
+	}
+	if strings.Contains(rows[0].Message, "sample") || strings.Contains(rows[0].Message, "hidden") {
+		t.Fatal("reported a key or value")
+	}
+	for _, src := range []string{
+		"defaults: &d {color: blue}\nuser: {<<: *d, color: red}",
+		"first: &a [*a]\nnext: *a",
+		"first: {key: x}\nsecond: {key: y}",
+		"one: 1\n---\none: 2",
+		"1: number\n'1': string",
+		"{{ if .Values.x }}\nkey: x\nkey: y",
+	} {
+		if got := checkFile("app.yaml", []byte(src), false); len(got) > 0 {
+			t.Errorf("false positive for %q", src)
+		}
+	}
+	if len(checkFile("x.yaml", []byte(strings.Repeat("key: a\n", maxPerFile+4)), false)) != maxPerFile+1 {
+		t.Fatal("should bound findings and signal incomplete coverage")
+	}
+}
+
+func TestManifestShape(t *testing.T) {
+	for _, name := range []string{"package.json", "composer.json"} {
+		for _, body := range []string{"[]", "null", "false", "\"value\"", "1"} {
+			got := checkFile(name, []byte("\r\n  "+body), false)
+			if len(got) != 1 || got[0].RuleID != "manifest-not-object" || got[0].StartLine != 2 {
+				t.Errorf("missed %s root in %s", body, name)
+			}
+		}
+	}
+	if len(checkFile("data.json", []byte("[]"), false)) != 0 || len(checkFile("package.json", []byte(" {}"), false)) != 0 {
+		t.Error("unexpected manifest shape finding")
+	}
+}
+
 func TestConflictNeedsCompleteBlock(t *testing.T) {
 	const block = "<<<<<<< HEAD\r\nours\r\n||||||| base\r\nold\r\n=======\r\ntheirs\r\n>>>>>>> branch\r\n"
 	rows := checkFile("app.go", []byte(block+block), false)

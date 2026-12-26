@@ -19,7 +19,7 @@ import (
 
 const (
 	ID         = "correctness"
-	version    = "1.0.0"
+	version    = "1.1.0"
 	MaxBytes   = 2 << 20
 	maxPerFile = 500
 	maxPerScan = 10000
@@ -162,8 +162,15 @@ func checkFile(path string, data []byte, untrusted bool) []analyzers.Finding {
 			prev = raw
 		}
 	}
-	if len(rows) > 0 || !strings.EqualFold(filepath.Ext(path), ".json") || !utf8.Valid(data) {
+	if len(rows) > 0 || !utf8.Valid(data) {
 		return rows
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".yml", ".yaml":
+		return duplicateYAMLKeys(path, data)
+	case ".json":
+	default:
+		return nil
 	}
 	// Some projects intentionally store JSON with comments in .json files.
 	// Only diagnose malformed syntax in manifests that require strict JSON.
@@ -190,6 +197,21 @@ func checkFile(path string, data []byte, untrusted bool) []analyzers.Finding {
 			}
 		}
 		return rows
+	}
+	switch filepath.Base(path) {
+	case "package.json", "composer.json":
+		body := bytes.TrimLeft(data, " \t\r\n")
+		if body[0] != '{' {
+			line := 1 + bytes.Count(data[:len(data)-len(body)], []byte{'\n'})
+			return []analyzers.Finding{{
+				AnalyzerID: ID, RuleID: "manifest-not-object",
+				Severity: analyzers.SeverityHigh, Category: analyzers.CategoryCorrectness,
+				Title:        "Manifest must be a JSON object",
+				Message:      "This file contains valid JSON, but the package manager expects an object at the top level.",
+				Remediation:  "Use a top-level object with named fields instead of a list or a single value.",
+				RelativePath: path, StartLine: line, EndLine: line,
+			}}
+		}
 	}
 	return duplicateKeys(path, data)
 }
