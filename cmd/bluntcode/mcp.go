@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"bluntcode/internal/agentmcp"
@@ -21,11 +22,12 @@ import (
 	"bluntcode/internal/workspace"
 )
 
-const mcpUsage = "usage: bluntcode mcp --workspace <directory> [--profile local|quick]"
+const mcpUsage = "usage: bluntcode mcp --workspace <directory> [--profile local|quick|standard|deep]"
 
 func printMCPDoc(w io.Writer) {
 	fmt.Fprintln(w, mcpUsage)
-	fmt.Fprintln(w, "Serve MCP over stdin/stdout for one repository. Local uses built-in source checks. Quick uses Ruff and Biome and may install managed tools.")
+	fmt.Fprintln(w, "Serve MCP over stdin/stdout for one repository. Local works offline. Other profiles can download tools or use external services.")
+	fmt.Fprintln(w, "Read all unsuppressed occurrences with list_findings. Only issues marked claimable support automatic verification.")
 	fmt.Fprintln(w, "Use scan, list_issues and claim_issue. Edit with your own tools, then verify_fix or release_issue. Claims expire after 30 minutes.")
 }
 
@@ -33,7 +35,7 @@ func runMCP(args []string, in io.Reader, out, stderr io.Writer) int {
 	flags := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	path := flags.String("workspace", "", "repository root")
-	profile := flags.String("profile", "local", "local or quick")
+	profile := flags.String("profile", "local", "local, quick, standard or deep")
 	flags.Usage = func() { printMCPDoc(stderr) }
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -42,7 +44,7 @@ func runMCP(args []string, in io.Reader, out, stderr io.Writer) int {
 		return 2
 	}
 	root, err := workspace.NormalizeRoot(*path)
-	if err != nil || filepath.Dir(root) == root || flags.NArg() != 0 || (*profile != "local" && *profile != "quick") {
+	if err != nil || filepath.Dir(root) == root || flags.NArg() != 0 || !slices.Contains([]string{"local", "quick", "standard", "deep"}, *profile) {
 		fmt.Fprintln(stderr, "Choose an existing project directory and a supported profile.")
 		printMCPDoc(stderr)
 		return 2

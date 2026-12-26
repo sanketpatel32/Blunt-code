@@ -48,8 +48,8 @@ For review only, stop before editing. When a fix is authorized, inspect the actu
 
 ## Shared work through MCP
 
-Confirm the server is configured for the requested project. It runs over stdio with `bluntcode mcp --workspace <absolute-directory> --profile local`. Call `scan` for fresh results. While the queue stays unchanged, pass each returned `next_offset` as the `offset` to `list_issues`.
+Confirm the server is configured for the requested project. It runs over stdio with `bluntcode mcp --workspace <absolute-directory> --profile local`. Call `scan` for fresh results. Check `state`, `analyzers` and `total_findings`.
 
-An empty queue means no available issues for those checks. It omits claimed and dismissed issues and covers only `correctness` in `local` or Ruff and Biome in `quick`. For all unsuppressed findings, use the CLI with the returned `scan_id` and the same data directory.
+Use `list_findings` for all unsuppressed occurrences, including claimed ones. Use `list_issues` for the grouped queue without active claims. Pass the returned `scan_id`, optional `analyzer` and `severity`, and each `next_offset` as `offset` until exhausted. The total is unfiltered. If the server predates `list_findings`, use the CLI with the same ID and data directory.
 
-For authorized edits, use `claim_issue` by fingerprint, edit and test with your own tools, then call `verify_fix` with the same fingerprint on the same connection. Only `verified` confirms the diagnostic. Use `release_issue` if you stop before verification. CLI scans alone reserve nothing.
+For authorized edits to a `claimable` issue, use `claim_issue` by fingerprint, edit and test with your own tools, then call `verify_fix` with the same fingerprint on the same connection. Only `verified` confirms the diagnostic. Use `release_issue` if you stop before verification. For review-only diagnostics, consult the local report and use the CLI verification workflow when a fix is authorized. CLI scans alone reserve nothing.

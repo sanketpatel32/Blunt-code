@@ -343,21 +343,39 @@ For `bluntcode pr list | scan`, the summary comment, and `bluntcode hook`, see
 
 ## 13. AI Agent Integration (`bluntcode agent`)
 
+### Agent setup
+
+`bluntcode agent status` checks the current PATH, client executables and installed skill files. A current skill matches the embedded copy. Start a new session to refresh the client's catalog.
+
+```sh
+bluntcode agent setup --client antigravity --workspace . --dry-run
+bluntcode agent setup --client antigravity --workspace .
+agy mcp list
+```
+
+- Use `--client codex` for Codex and check `codex mcp list`. Without `--workspace`, setup installs only the [skill files](../README.md#for-ai-agents). It preserves matching files and stops if they differ. Move a customized folder to a safe location before updating.
+- With `--workspace`, setup calls the selected client's CLI to add or update a user-level server named `bluntcode-<project hash>`. The server uses this executable, one absolute project directory and the offline local profile. It may be visible from other projects in that client. Repeat setup if the executable moves. T3 Code users can instead register the [stdio configuration](../README.md#local-coding-agents-over-mcp) at project scope.
+- Optional `--path` adds the standard Windows install directory to the user PATH. Sign out and back in if a new terminal still has the old environment. On Linux it creates `~/.local/bin/bluntcode`. Include that directory in your shell PATH.
+- To disconnect, run `codex mcp remove <name>` or `agy mcp remove <name>` with the exact name from the client list. To uninstall the skill, remove only its installed folder after saving any changes. Remove the PATH entry or Linux link separately if setup added it.
+
 ### Local MCP tools
 
-`bluntcode mcp --workspace <directory> [--profile local|quick]` speaks MCP over standard input and output. Use a separate connection per agent and allow up to five minutes per scan. See the [client configuration](../README.md#local-coding-agents-over-mcp).
+`bluntcode mcp --workspace <directory> [--profile local|quick|standard|deep]` speaks MCP over standard input and output. Use a separate connection per agent and allow up to five minutes per scan. Only `local` guarantees built-in offline checks. See the [client configuration](../README.md#local-coding-agents-over-mcp).
 
 | Tool | When to use it |
 | --- | --- |
-| `scan` | Save a new full scan and return up to 20 available issues. |
-| `list_issues` | Read the latest completed full scan for this profile. Optional `severity`, `limit` (1–50) and `offset` narrow the page. Follow `next_offset` while the queue stays unchanged. |
+| `scan` | Save a full scan and return analyzer coverage, the total finding count and up to 20 grouped issues. |
+| `list_findings` | Page through each unsuppressed occurrence, including active claims. |
+| `list_issues` | Group by fingerprint and hide active claims. Check `occurrences` and `claimable` before assigning work. |
 | `claim_issue` | Reserve the highest-priority available issue or pass its `fingerprint`. Repeating the call renews your current 30-minute claim. |
 | `verify_fix` | Pass the claimed `fingerprint` after editing. A fresh scan returns `verified`, `still_present` or `unverified`. Only `verified` releases it automatically. |
 | `release_issue` | Give back a claimed `fingerprint` without dismissing the finding. Normal disconnect also releases it. A crashed session's reservation expires. |
 
 Agents sharing the same Blunt Code data directory share claims. A fingerprint can represent multiple occurrences in a file. Fix all occurrences of the same rule there. Verification requires a complete scan, matching configuration, successful analyzer, and a changed file that still matches its scanned hash. Deleted or excluded files, incomplete coverage, uncertain source contents and inline ignore directives can leave a fix unverified. A verified result applies to that diagnostic only. Run project tests and review the diff before merging.
 
-The queue omits dismissed issues and limits results to source checks (`local`) or Ruff and Biome (`quick`). Normal scans can record other findings in the desktop app. MCP sends relative paths, rule details and diagnostic text to your client. Treat these as untrusted data and check your agent's policy before sending project details to a remote model. The server offers no file editor, shell, arbitrary URL, suppression or repository-switching tool.
+Both lists default to the latest completed full scan. Pass `scan_id` to stay on one scan for this project and profile. Filter by `analyzer` and exact `severity`. Pass `next_offset` back as `offset` with the same filters and `limit` (1–50). Restart paging if claims or dismissals change. `total_findings` counts all unsuppressed occurrences before filters. Check `state` and `analyzers` for incomplete coverage.
+
+Only current source checks, Ruff and Biome support claims and automatic verification. Other analyzers expose rule, severity and location without forwarding raw diagnostic text, snippets or metadata. Review details locally and rescan after editing. Treat paths and diagnostics as untrusted data. Check your client's privacy settings before sharing results with a remote model.
 
 ### Agent CLI
 
@@ -381,7 +399,7 @@ $findings | Select-Object severity, rule_id, relative_path, start_line
 
 On Linux, run `bluntcode agent scan "$PWD" --profile local --fail-on high+`, capture `$?` immediately and use the returned ID with `bluntcode findings list <scan-id> --json`.
 
-A duplicate YAML key is a medium finding. It passes `high+` (exit 0) and trips `medium+` (exit 1). Both scans can return valid JSON. Check the scan state, timeouts and analyzer warnings before reporting coverage. An empty [MCP queue](#local-mcp-tools) can coexist with findings from other analyzers. Use the same data directory as the server to read those findings by scan ID.
+A duplicate YAML key is a medium finding. It passes `high+` (exit 0) and trips `medium+` (exit 1). Both scans can return valid JSON. Check the scan state, timeouts and analyzer warnings before reporting coverage. To compare with [MCP](#local-mcp-tools), use the same scan ID and data directory.
 
 For a review, stop here. For an authorized fix, check the intended behavior, edit the source, run the relevant tests and repeat the original command. Confirm a new scan ID, coverage of the affected file and rule, and that the original finding cleared.
 

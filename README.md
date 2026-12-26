@@ -143,9 +143,17 @@ Set-Location Blunt-code
 
 Use the [Blunt Code skill](https://github.com/sanketpatel32/Blunt-code/tree/main/skills/bluntcode) to run checks from a terminal and verify fixes. It works without MCP. Use [MCP](#local-coding-agents-over-mcp) when several agents need to reserve different issues.
 
-1. [Install Blunt Code](#install) and run `bluntcode --version` in your agent's terminal. See [CLI setup](#cli) if the command isn't on your PATH.
-2. [Download the skill ZIP](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode-skill.zip) and extract it once. If you have the source checkout, use its `skills/bluntcode` folder instead.
-3. Copy the whole `bluntcode` folder into your client's skills directory. Start a fresh session in the project you want to check.
+[Install Blunt Code](#install) and open a terminal in your project. See [CLI setup](#cli) if the command isn't on your PATH. Choose `codex` or `antigravity` and preview the changes first.
+
+```sh
+bluntcode agent status
+bluntcode agent setup --client codex --dry-run
+bluntcode agent setup --client codex
+```
+
+Setup installs the embedded skill offline. Add `--workspace .` to register a local MCP server for this project in the client's user settings. Add `--path` to put the standard Windows installation on your user PATH or create a Linux link in `~/.local/bin`. See [setup and removal](docs/CLI.md#agent-setup) for details.
+
+For manual installation, [download the skill ZIP](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode-skill.zip) and extract the whole `bluntcode` folder to the location below. Start a fresh agent session after either installation method.
 
 | Client | Installed skill file |
 |---|---|
@@ -175,9 +183,9 @@ Point your agent's stdio MCP configuration at the installed binary and one proje
 
 Try asking your agent to “Scan this project, claim the highest-priority issue, fix it, run the relevant tests and verify the fix. Release the issue if you can’t finish.”
 
-The default `local` profile exposes built-in source checks such as unresolved conflicts and duplicate manifest keys. Append `"--profile", "quick"` for Ruff and Biome instead. Quick may download managed tools. Each server is limited to one directory and one profile. It writes scan history and claims to Blunt Code's local database. The agent uses its own permissions to edit files and run tests.
+The default `local` profile runs source, secrets and static security checks offline. Append `"--profile", "quick"` for Ruff and Biome, or choose `standard` or `deep` for broader checks. These profiles may download tools or contact external services. Each server is limited to one directory and one profile. The agent uses its own permissions to edit files and run tests.
 
-An empty queue means no issues are available to claim. The scan can still contain other findings. Use `bluntcode findings list <scan-id> --json` with the ID returned by MCP to review all unsuppressed findings. See the [tool reference](docs/CLI.md#local-mcp-tools) for verification limits and privacy details.
+Use `list_findings` for every unsuppressed occurrence, including work another agent has claimed. Use `list_issues` for the grouped queue. Only issues marked `claimable` support automatic verification. See the [tool reference](docs/CLI.md#local-mcp-tools) for filters, coverage and privacy.
 
 ## CLI
 
@@ -191,7 +199,7 @@ bluntcode agent scan . --profile local
 
 For a portable copy, use `.\bluntcode.exe` from its folder. While the app is open, `bluntcode scan` forwards supported options to the running instance.
 
-For future Windows sessions, add the installed folder to your user PATH and restart your terminal or agent. The installer leaves skill installation and MCP configuration to you.
+For future Windows sessions, use [agent setup](#for-ai-agents) with `--path` or add the installed folder to your user PATH manually.
 
 | Task | Command |
 |---|---|

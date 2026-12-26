@@ -47,6 +47,8 @@ type issue struct {
 	Column      int    `json:"column"`
 	Message     string `json:"message"`
 	Hint        string `json:"hint,omitempty"`
+	Occurrences int    `json:"occurrences"`
+	Claimable   bool   `json:"claimable"`
 }
 
 type claim struct {
@@ -78,7 +80,10 @@ func (s *Server) call(ctx context.Context, name string, args arguments) (object,
 			return nil, err
 		}
 		return s.page(ctx, scan.ID, args)
-	case "list_issues":
+	case "list_issues", "list_findings":
+		if args.ScanID != "" {
+			return s.page(ctx, args.ScanID, args)
+		}
 		id, err := s.latest(ctx)
 		if err != nil {
 			return nil, err
@@ -123,19 +128,20 @@ func (s *Server) fresh(ctx context.Context) (core.Scan, error) {
 	return scan, nil
 }
 
-// The queue groups repeated occurrences by fingerprint. Only quality tools
-// are eligible. Do not pass through raw logs, snippets, notes or metadata.
+// The report keeps each occurrence. The queue groups fingerprints and hides
+// active claims. Only analyzers with verification support can be claimed.
 func (s *Server) available(ctx context.Context, id string, args arguments) ([]issue, error) {
-	rows, err := s.db.SQL.QueryContext(ctx, `SELECT f.fingerprint,f.analyzer_id,f.rule_id,f.severity,f.relative_path,
- coalesce(min(f.start_line),0),coalesce(f.start_column,0),substr(f.message,1,512),substr(coalesce(f.remediation,''),1,512)
- FROM findings f WHERE f.scan_id=? AND f.relative_path<>'' AND f.rule_id<>''
- AND ((?='local' AND f.analyzer_id='correctness') OR (?='quick' AND f.analyzer_id IN ('ruff','biome')))
+	rows, err := s.db.SQL.QueryContext(ctx, `SELECT f.fingerprint,f.analyzer_id,coalesce(f.rule_id,''),f.severity,coalesce(f.relative_path,''),
+ coalesce(min(f.start_line),0),coalesce(f.start_column,0),substr(f.message,1,512),substr(coalesce(f.remediation,''),1,512),
+ count(*), (f.analyzer_id IN ('correctness','ruff','biome') AND coalesce(f.relative_path,'')<>'' AND coalesce(f.rule_id,'')<>'' AND c.fingerprint IS NULL) AS claimable
+ FROM findings f LEFT JOIN agent_claims c ON c.workspace_id=? AND c.fingerprint=f.fingerprint AND c.expires_at>?
+ WHERE f.scan_id=? AND (? OR c.fingerprint IS NULL) AND (?='' OR f.analyzer_id=?)
  AND (?='' OR f.fingerprint=?) AND (?='' OR f.severity=?)
  AND NOT EXISTS (SELECT 1 FROM suppressed_findings WHERE workspace_id=? AND fingerprint=f.fingerprint)
- AND NOT EXISTS (SELECT 1 FROM agent_claims WHERE workspace_id=? AND fingerprint=f.fingerprint AND expires_at>?)
- GROUP BY f.fingerprint
+ GROUP BY CASE WHEN ? THEN f.id ELSE f.fingerprint END
+ HAVING (NOT ? OR claimable)
  ORDER BY CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END,
- f.relative_path,min(f.start_line),f.fingerprint LIMIT ? OFFSET ?`, id, s.profile, s.profile, args.Fingerprint, args.Fingerprint, args.Severity, args.Severity, s.work.ID, s.work.ID, time.Now().Unix(), args.Limit+1, args.Offset)
+ f.relative_path,min(f.start_line),f.fingerprint,f.id LIMIT ? OFFSET ?`, s.work.ID, time.Now().Unix(), id, args.Occurrences, args.Analyzer, args.Analyzer, args.Fingerprint, args.Fingerprint, args.Severity, args.Severity, s.work.ID, args.Occurrences, args.ClaimableOnly, args.Limit+1, args.Offset)
 	if err != nil {
 		return nil, errStorage
 	}
@@ -143,14 +149,27 @@ func (s *Server) available(ctx context.Context, id string, args arguments) ([]is
 	issues := []issue{}
 	for rows.Next() {
 		var item issue
-		if err := rows.Scan(&item.Fingerprint, &item.Analyzer, &item.Rule, &item.Severity, &item.File, &item.Line, &item.Column, &item.Message, &item.Hint); err != nil {
+		if err := rows.Scan(&item.Fingerprint, &item.Analyzer, &item.Rule, &item.Severity, &item.File, &item.Line, &item.Column, &item.Message, &item.Hint, &item.Occurrences, &item.Claimable); err != nil {
 			return nil, errStorage
 		}
-		if !filepath.IsLocal(item.File) || strings.ContainsAny(item.File, "\r\n\x00") {
-			continue
+		if !filepath.IsLocal(item.File) || strings.ContainsAny(item.File, "\r\n\x00") || redact.Credentials(item.File) != item.File {
+			item.File = ""
+			item.Claimable = false
 		}
-		item.Message = redact.Credentials(item.Message)
-		item.Hint = redact.Credentials(item.Hint)
+		if rule := redact.Credentials(item.Rule); rule != item.Rule {
+			item.Rule = rule
+			item.Claimable = false
+		}
+		// Additional analyzers can quote source, matched credentials or logs.
+		// Expose only the rule and location for these diagnostics.
+		switch item.Analyzer {
+		case correctness.ID, "ruff", "biome":
+			item.Message = redact.Credentials(item.Message)
+			item.Hint = redact.Credentials(item.Hint)
+		default:
+			item.Message = "Review this rule in the local report."
+			item.Hint = ""
+		}
 		issues = append(issues, item)
 	}
 	if rows.Err() != nil {
@@ -161,14 +180,43 @@ func (s *Server) available(ctx context.Context, id string, args arguments) ([]is
 
 func (s *Server) page(ctx context.Context, id string, args arguments) (object, error) {
 	var state string
-	if err := s.db.SQL.QueryRowContext(ctx, "SELECT state FROM scans WHERE id=?", id).Scan(&state); err != nil {
+	var total int
+	if err := s.db.SQL.QueryRowContext(ctx, `SELECT state,(SELECT count(*) FROM findings f WHERE f.scan_id=scans.id AND NOT EXISTS
+ (SELECT 1 FROM suppressed_findings WHERE workspace_id=scans.workspace_id AND fingerprint=f.fingerprint))
+ FROM scans WHERE id=? AND workspace_id=? AND profile=? AND kind='full' AND state IN ('completed','completed_with_warnings')`, id, s.work.ID, s.profile).Scan(&state, &total); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errors.New("no completed scan with that ID in this workspace and profile")
+		}
 		return nil, errStorage
+	}
+	runs, err := s.db.AnalyzerRuns(ctx, id)
+	if err != nil {
+		return nil, errStorage
+	}
+	coverage := make([]object, 0, len(runs))
+	for _, run := range runs {
+		coverage = append(coverage, object{"id": run.AnalyzerID, "state": run.State, "warning_count": run.WarningCount})
 	}
 	items, err := s.available(ctx, id, args)
 	if err != nil {
 		return nil, err
 	}
-	result := object{"scan_id": id, "profile": s.profile, "state": state, "issues": items[:min(len(items), args.Limit)]}
+	if args.ScanID != "" {
+		latest, err := s.latest(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if latest != id {
+			for i := range items {
+				items[i].Claimable = false
+			}
+		}
+	}
+	key := "issues"
+	if args.Occurrences {
+		key = "findings"
+	}
+	result := object{"scan_id": id, "profile": s.profile, "state": state, "total_findings": total, "analyzers": coverage, key: items[:min(len(items), args.Limit)]}
 	if len(items) > args.Limit {
 		result["next_offset"] = args.Offset + args.Limit
 	}
@@ -198,11 +246,11 @@ func (s *Server) pick(ctx context.Context, fp string) (object, error) {
 	}
 	// Race winners are excluded on the next read. Never overwrite a live lease.
 	for range 5 {
-		items, err := s.available(ctx, id, arguments{Fingerprint: fp, Limit: 1})
+		items, err := s.available(ctx, id, arguments{Fingerprint: fp, Limit: 1, ClaimableOnly: true})
 		if err != nil {
 			return nil, err
 		}
-		if len(items) == 0 {
+		if len(items) == 0 || !items[0].Claimable {
 			return nil, errors.New("no matching available issue, refresh with scan")
 		}
 		item := items[0]

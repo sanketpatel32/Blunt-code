@@ -15,7 +15,7 @@ var llmText string
 // is served from the static embed FS. Both mirror the
 // repo-root canon — agentdocs_test.go fails when any copy drifts.
 
-const agentUsage = "usage: bluntcode agent [--help] | bluntcode agent docs | bluntcode agent scan <path> [scan flags]"
+const agentUsage = "usage: bluntcode agent status | setup | docs | scan <path> [scan flags]"
 
 const llmUsage = "usage: bluntcode llm | bluntcode llms  (cat llm.txt to stdout)"
 
@@ -26,6 +26,8 @@ func printAgentHelp(w io.Writer) {
 	fmt.Fprintln(w, llmUsage)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Commands:")
+	fmt.Fprintln(w, "  bluntcode agent status       check CLI and skill discovery for both clients")
+	fmt.Fprintln(w, "  "+setupUsage)
 	fmt.Fprintln(w, "  bluntcode agent              show this help")
 	fmt.Fprintln(w, "  bluntcode agent docs         print llm.txt (agent guide) to stdout")
 	fmt.Fprintln(w, "  bluntcode agent scan <path> [flags]  run scan with agent-friendly defaults (--json --quiet)")
@@ -50,6 +52,8 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "setup", "status":
+		return runAgentSetup(args, stdout, stderr)
 	case "docs", "doc", "llm", "llms":
 		if len(args) != 1 {
 			fmt.Fprintf(stderr, "bluntcode agent docs: takes no extra args\n")

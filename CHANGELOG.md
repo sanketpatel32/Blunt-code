@@ -19,13 +19,15 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
-## [0.60.1] - 2026-12-26
+## [0.61.0] - 2026-12-26
 
 ### Added
-- Download the optional [Blunt Code skill](https://github.com/sanketpatel32/Blunt-code/releases/download/v0.60.1/bluntcode-skill.zip) for terminal scans and targeted fixes. The [setup guide](README.md#for-ai-agents) covers Codex and Antigravity CLI.
+- Install the embedded skill with `bluntcode agent setup` for Codex or Antigravity CLI. Preview changes, optionally register a project MCP server and configure the CLI, then check discovery with `bluntcode agent status`. A [manual ZIP](https://github.com/sanketpatel32/Blunt-code/releases/download/v0.61.0/bluntcode-skill.zip) is also available.
+- MCP now reports coverage and findings across all analyzers in the selected profile. `list_findings` pages through individual occurrences and supports scan ID, analyzer and severity filters.
 
 ### Changed
 - The CLI help and agent guides show how to read findings by scan ID, interpret severity thresholds and use MCP to share work.
+- MCP supports standard and deep scans by explicit server configuration. The grouped queue marks which issues support automatic verification.
 
 ### Fixed
 - The short agent guide no longer lists SonarQube as a current analyzer.

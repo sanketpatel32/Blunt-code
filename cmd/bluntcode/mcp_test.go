@@ -41,7 +41,7 @@ func TestMCPConcurrentFreshStart(t *testing.T) {
 }
 
 func TestMCPRequiresProject(t *testing.T) {
-	for _, args := range [][]string{nil, {"--workspace", t.TempDir(), "--profile", "deep"}, {"--workspace", filepath.VolumeName(t.TempDir()) + string(filepath.Separator)}, {"--workspace", t.TempDir(), "extra"}} {
+	for _, args := range [][]string{nil, {"--workspace", t.TempDir(), "--profile", "invalid"}, {"--workspace", filepath.VolumeName(t.TempDir()) + string(filepath.Separator)}, {"--workspace", t.TempDir(), "extra"}} {
 		var out bytes.Buffer
 		if code := runMCP(args, strings.NewReader(""), &out, io.Discard); code != 2 || out.Len() != 0 {
 			t.Fatalf("invalid args %v: code %d, stdout %s", args, code, out.String())
@@ -101,7 +101,7 @@ func connectMCP(t *testing.T, root string) func(string, mcpObject, bool) mcpObje
 	if err := enc.Encode(mcpObject{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(rpc("tools/list", nil)["tools"].([]any)) != 5 {
+	if len(rpc("tools/list", nil)["tools"].([]any)) != 6 {
 		t.Fatal("tools/list")
 	}
 	return func(name string, args mcpObject, wantErr bool) mcpObject {
@@ -134,6 +134,7 @@ func TestMCPClaimAndVerify(t *testing.T) {
 		t.Fatalf("scan: %v", first)
 	}
 	isolated := connectMCP(t, t.TempDir())
+	isolated("list_findings", mcpObject{"scan_id": first["scan_id"]}, true)
 	isolated("claim_issue", nil, true)
 	issue := a("claim_issue", nil, false)["issue"].(mcpObject)
 	if issue["file"] != "package.json" || issue["rule"] != "duplicate-json-key" {
@@ -146,6 +147,10 @@ func TestMCPClaimAndVerify(t *testing.T) {
 	b("verify_fix", fp, true)
 	if len(b("list_issues", nil, false)["issues"].([]any)) != 0 {
 		t.Fatal("another agent saw a claimed issue")
+	}
+	report := b("list_findings", mcpObject{"scan_id": first["scan_id"]}, false)
+	if report["total_findings"] != float64(1) || report["findings"].([]any)[0].(mcpObject)["claimable"] != false {
+		t.Fatal("claimed findings should remain visible in the report")
 	}
 	a("release_issue", fp, false)
 	b("claim_issue", fp, false)
@@ -206,6 +211,9 @@ func TestMCPIgnoreIsNotAFix(t *testing.T) {
 	if _, err := db.AddSuppression(ctx, work[0].ID, issue["fingerprint"].(string), "dismiss"); err != nil {
 		t.Fatal(err)
 	}
+	if a("list_findings", nil, false)["total_findings"] != float64(0) {
+		t.Fatal("dismissed finding visible")
+	}
 	if r := a("verify_fix", fp, false); r["status"] != "still_present" {
 		t.Fatal(r)
 	}
@@ -216,5 +224,60 @@ func TestMCPIgnoreIsNotAFix(t *testing.T) {
 	write("package main\nvar x=1\n")
 	if r := a("verify_fix", fp, false); r["status"] != "verified" {
 		t.Fatal(r)
+	}
+}
+
+func TestMCPCompleteReport(t *testing.T) {
+	paths := isolateDataDir(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "example.json"), []byte(`{"a":1,"a":2}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call := connectMCP(t, root)
+	id := call("scan", nil, false)["scan_id"]
+	db, err := database.Open(t.Context(), paths.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Simulate external diagnostics, repeated occurrences and a project-level
+	// finding without starting a managed tool or using real credentials.
+	for i, name := range []string{"secrets", "secrets", "license-scan"} {
+		_, err := db.SQL.Exec(`INSERT INTO findings(id,scan_id,analyzer_run_id,analyzer_id,rule_id,fingerprint,severity,category,message,relative_path,start_line,remediation)
+   SELECT ?,scan_id,analyzer_run_id,?,'example',?,'high','test','private example data',?,?,'private example data' FROM findings WHERE scan_id=? LIMIT 1`,
+			database.NewID(), name, strings.Repeat([]string{"a", "a", "b"}[i], 64), []string{"example.json", "example.json", ""}[i], i+1, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := call("list_issues", nil, false)
+	if len(q["issues"].([]any)) != 3 || q["total_findings"] != float64(4) || len(q["analyzers"].([]any)) == 0 {
+		t.Fatal(q)
+	}
+	args := mcpObject{"analyzer": "secrets", "severity": "high", "scan_id": id, "limit": 1}
+	for i := 1; i <= 2; i++ {
+		r := call("list_findings", args, false)
+		rows := r["findings"].([]any)
+		if len(rows) != 1 {
+			t.Fatal(r)
+		}
+		item := rows[0].(mcpObject)
+		data, _ := json.Marshal(item)
+		if bytes.Contains(data, []byte("private example")) || item["line"] != float64(i) || item["claimable"] != false {
+			t.Fatal(item)
+		}
+		if i == 1 {
+			args["offset"] = r["next_offset"]
+		} else if r["next_offset"] != nil {
+			t.Fatal(r)
+		}
+	}
+	call("claim_issue", mcpObject{"fingerprint": strings.Repeat("a", 64)}, true)
+	if call("claim_issue", nil, false)["issue"].(mcpObject)["analyzer"] != "correctness" {
+		t.Fatal("unexpected claim")
+	}
+	call("scan", nil, false)
+	if call("list_findings", mcpObject{"scan_id": id}, false)["total_findings"] != float64(4) {
+		t.Fatal("pinned scan changed")
 	}
 }
