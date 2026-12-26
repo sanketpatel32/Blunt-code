@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Notice } from '../lib/notice';
-import { buttonVariants } from '../components/ui/button';
+import { buttonVariants } from '../components/ui/buttonVariants';
 import { FilesPage as Files } from './FilesPage';
 import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
 

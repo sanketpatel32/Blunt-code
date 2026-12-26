@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rootProblemDescription, rootProblemLabel } from './RootMissingBadge';
+import { rootProblemDescription, rootProblemLabel } from '../lib/workspacePaths';
 
 describe('root problem copy', () => {
   it('names each problem the server reports', () => {

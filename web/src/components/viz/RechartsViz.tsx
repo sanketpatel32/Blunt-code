@@ -7,7 +7,7 @@
 import { Area, AreaChart, Bar, BarChart, Cell, Pie, PieChart, PolarAngleAxis, RadialBar, RadialBarChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from 'recharts';
 import { useReducedMotion } from 'motion/react';
 import type { Severity } from '../../types';
-import { SEVERITY_COLOR, SEVERITY_ORDER } from '../../lib/chartData';
+import { SEVERITY_COLOR, SEVERITY_ORDER, trendTickFormatter } from '../../lib/chartData';
 
 const tooltipStyle = {
   contentStyle: { background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: 10, boxShadow: 'var(--shadow-card)', fontSize: 12, padding: '6px 10px', color: 'var(--color-ink)' },
@@ -18,32 +18,10 @@ const tooltipStyle = {
 
 export type TrendDatum = { label: string; total: number; critical?: number; high?: number; medium?: number; low?: number; info?: number; grade?: string; score?: number };
 
-const shortDate = (value: string, withTime = false) => {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return withTime
-    ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-    : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-};
-
-/** Same-day scans need their time in the tick; otherwise every label repeats
- *  the date and the axis reads as one duplicated value. */
-export function trendTickFormatter(labels: string[]): (value: string) => string {
-  const days = new Map<string, number>();
-  for (const label of labels) {
-    const d = new Date(label);
-    if (!Number.isNaN(d.getTime())) days.set(d.toDateString(), (days.get(d.toDateString()) ?? 0) + 1);
-  }
-  return (value) => {
-    const d = new Date(value);
-    const sameDay = !Number.isNaN(d.getTime()) && (days.get(d.toDateString()) ?? 0) > 1;
-    return shortDate(value, sameDay);
-  };
-}
-
 /** Stacked severity area over completed scans, oldest → newest. */
 export function TrendArea({ data, height = 180, stacked = true }: { data: TrendDatum[]; height?: number; stacked?: boolean }) {
   const reduced = useReducedMotion();
+  const formatTick = trendTickFormatter(data.map(d => d.label));
   const bands = SEVERITY_ORDER.filter((sev) => data.some((d) => (d[sev] ?? 0) > 0));
   const label = `Findings over ${data.length} completed scans: ${data.map((d) => d.total).join(', ')}`;
   return (
@@ -57,9 +35,9 @@ export function TrendArea({ data, height = 180, stacked = true }: { data: TrendD
             </linearGradient>
           </defs>
           <CartesianGrid vertical={false} stroke="var(--color-rule-faint)" />
-          <XAxis dataKey="label" tickFormatter={trendTickFormatter(data.map((d) => d.label))} tick={{ fontSize: 11, fill: 'var(--color-ink-faint)' }} axisLine={false} tickLine={false} minTickGap={24} />
+          <XAxis dataKey="label" tickFormatter={formatTick} tick={{ fontSize: 11, fill: 'var(--color-ink-faint)' }} axisLine={false} tickLine={false} minTickGap={24} />
           <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: 'var(--color-ink-faint)' }} axisLine={false} tickLine={false} width={48} />
-          <Tooltip {...tooltipStyle} labelFormatter={(v) => trendTickFormatter(data.map((d) => d.label))(String(v))} />
+          <Tooltip {...tooltipStyle} labelFormatter={(v) => formatTick(String(v))} />
           {stacked && bands.length > 0
             ? bands.map((sev) => (
                 <Area key={sev} type="monotone" dataKey={sev} name={sev} stackId="s" stroke={SEVERITY_COLOR[sev]} fill={SEVERITY_COLOR[sev]} fillOpacity={0.35} strokeWidth={1.5} isAnimationActive={!reduced} animationDuration={700} />

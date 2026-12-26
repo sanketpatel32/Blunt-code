@@ -1045,14 +1045,16 @@ func (d *DB) PreviousCompletedScanID(ctx context.Context, workspaceID, currentSc
 	var id string
 	// Opening an older report must not compare it with a future scan. Strip
 	// the UTC suffix so a whole second sorts before its fractional timestamps.
-	// A missing anchor still means "latest" for callers preparing a new scan.
+	// At the same timestamp, recovery marks interruptions after the last
+	// completed scan, even when the interrupted job started first. Otherwise
+	// the insertion order breaks ties. A missing anchor still means "latest".
 	err := d.SQL.QueryRowContext(ctx, `SELECT prior.id FROM scans prior
         LEFT JOIN scans anchor ON anchor.id=? AND anchor.workspace_id=prior.workspace_id
         WHERE prior.workspace_id=? AND prior.kind='full'
           AND prior.state IN ('completed','completed_with_warnings')
           AND (prior.profile='local')=COALESCE(anchor.profile='local',0)
-          AND (anchor.id IS NULL OR (rtrim(COALESCE(prior.finished_at,prior.started_at),'Z'),prior.rowid) <
-                                    (rtrim(COALESCE(anchor.finished_at,anchor.started_at),'Z'),anchor.rowid))
+          AND (anchor.id IS NULL OR (rtrim(COALESCE(prior.finished_at,prior.started_at),'Z'),0,prior.rowid) <
+                                    (rtrim(COALESCE(anchor.finished_at,anchor.started_at),'Z'),anchor.state='interrupted',anchor.rowid))
         ORDER BY rtrim(COALESCE(prior.finished_at,prior.started_at),'Z') DESC, prior.rowid DESC LIMIT 1`,
 		currentScanID, workspaceID).Scan(&id)
 	return id, err

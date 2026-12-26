@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { trendTickFormatter } from './RechartsViz';
+import { trendTickFormatter } from '../../lib/chartData';
 
 describe('trendTickFormatter', () => {
   it('uses the time of day when multiple scans share one calendar date', () => {

@@ -350,6 +350,8 @@ export interface FindingPage {
 
 /** Query for GET /scans/{id}/findings. `severity`/`status` accept comma lists, `analyzer`/`rule` match exactly (rule case-insensitively), `path` is a substring match and `path_prefix` anchors at the start, `page`/`page_size` (1..200) page the results (never mixed with legacy `limit`/`offset`), and `sort`/`order` pick the ordering (`sort` also accepts a `-` prefix for descending). */
 export type FindingsQuery = Record<string, string> & {
+  /** Groups omit individual rows. Rows omit the first page's aggregate queries. */
+  view?: 'groups' | 'rows';
   severity?: string;
   status?: string;
   analyzer?: string;

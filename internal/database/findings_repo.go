@@ -139,7 +139,7 @@ const suppressedNotInExpr = `findings.fingerprint NOT IN (SELECT fingerprint FRO
 // rows can be suppressed, and only through the fingerprint of their matched
 // base row. Introduced and Related rows are never suppressed.
 const diffSuppressedStatusExpr = `EXISTS (SELECT 1 FROM suppressed_findings suppressed WHERE suppressed.workspace_id=? AND suppressed.fingerprint=findings.matched_base_fingerprint AND findings.diff_class='existing')`
-const diffSuppressedNotInExpr = `NOT (findings.diff_class='existing' AND findings.matched_base_fingerprint IN (SELECT fingerprint FROM suppressed_findings WHERE workspace_id=?))`
+const diffSuppressedNotInExpr = `NOT (` + diffSuppressedStatusExpr + `)`
 
 func suppressionStatusExpr(scan core.Scan) string {
 	if scan.Kind == core.ScanKindDiff {
@@ -202,6 +202,14 @@ func (d *DB) buildFindingQuery(ctx context.Context, scan core.Scan, filter Findi
 		previousID = ""
 	} else if err != nil {
 		return findingQuery{}, err
+	}
+
+	// New and persistent together mean every unsuppressed row. Avoid a
+	// previous-scan lookup for every candidate in counts, facets and sorting.
+	// Keep the status expression in SELECT to label the actual page of rows.
+	if hasStatus(statuses, "new") && hasStatus(statuses, "persistent") {
+		filter.ExcludeSuppressed = !hasStatus(statuses, "suppressed")
+		statuses = nil
 	}
 
 	// statusExpr is deliberately repeated in the SELECT/WHERE/ORDER clauses so
@@ -314,7 +322,7 @@ func resolveSeverities(filter FindingFilter) []string {
 	return nil
 }
 
-// hasStatus reports whether the resolved status list selects suppressed rows.
+// hasStatus checks membership in a validated status list.
 func hasStatus(statuses []string, status string) bool {
 	for _, candidate := range statuses {
 		if candidate == status {

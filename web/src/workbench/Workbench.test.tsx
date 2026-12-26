@@ -390,7 +390,7 @@ it('groups all 236 locations before paging and restores the category on return',
     '215',
   ]);
   expect(host.querySelector('.pages')).toBeNull();
-  expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({ group_by: 'rule', page_size: '1' });
+  expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({ view: 'groups' });
   await click('.rule-row:last-child');
   expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({
     rule: 'b',
@@ -466,7 +466,7 @@ it('reviews across rules, preserves progress and never retrieves hidden evidence
   expect(host.querySelector('.warning')?.textContent).toContain('Some checks');
   expect(host.querySelector('.split .protected-line')).toBeTruthy();
   expect(api.findingPreview).not.toHaveBeenCalled();
-  expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({ sort: 'severity', page_size: '50' });
+  expect(vi.mocked(api.findings).mock.lastCall?.[1]).toMatchObject({ view: 'rows', sort: 'severity', page_size: '50' });
   await press('s');
   expect(host.querySelector('.review-head')?.textContent).toContain('Reviewed 1 of 2');
   expect(host.querySelector('.pages')?.textContent).toContain('Row 2 of 2');

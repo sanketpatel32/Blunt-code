@@ -1,7 +1,8 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CommandPalette, filterCommands, type Command } from './CommandPalette';
+import { CommandPalette } from './CommandPalette';
+import { filterCommands, type Command } from '../lib/commandSearch';
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;

@@ -27,7 +27,7 @@ import type { LucideIcon } from 'lucide-react';
 import { NotificationsCenter } from './NotificationsCenter';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from './ui/dropdown-menu';
 import { LOCALES, useT } from '../lib/i18n';
-import { workspaceSections } from './WorkspaceContext';
+import { workspaceSections } from './workspaceSections';
 import { FEATURES } from '../lib/features';
 
 type NavItem = { route: Route; label: string; icon: LucideIcon; hint: string };
@@ -192,5 +192,3 @@ function MoreDots() {
     </svg>
   );
 }
-
-

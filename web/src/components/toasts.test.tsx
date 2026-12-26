@@ -1,7 +1,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ToastStack, useToasts } from './toasts';
+import { ToastStack } from './toasts';
+import { useToasts } from '../hooks/useToasts';
 import type { Notice } from '../lib/notice';
 
 declare global {

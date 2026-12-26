@@ -1,7 +1,8 @@
 import { act, StrictMode, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AddWorkspaceDialog, folderPathProblem, normalizeFolderPath, ConfirmationDialog, FindingPreviewDialog, SuppressFindingDialog, SUPPRESSION_REASON_MAX } from './dialogs';
+import { AddWorkspaceDialog, ConfirmationDialog, FindingPreviewDialog, SuppressFindingDialog, SUPPRESSION_REASON_MAX } from './dialogs';
+import { folderPathProblem, normalizeFolderPath } from '../lib/workspacePaths';
 import type { Finding } from '../types';
 import type { Notice } from '../lib/notice';
 import { isShownModal } from '../testDialogPolyfill';

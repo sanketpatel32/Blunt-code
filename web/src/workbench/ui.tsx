@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Switch } from './Controls';
+import { Button } from './Controls';
 import { ArrowLeft, Check, ChevronRight, Copy, X, CircleCheck, FolderOpen } from 'lucide-react';
 import { copyToClipboard } from '../lib/clipboard';
 
@@ -129,7 +129,16 @@ export function Toggle({
   return (
     <label className="row">
       <span className="inline">{children}</span>
-      <Switch checked={value} disabled={disabled} onCheckedChange={change} />
+      <button
+        type="button"
+        role="switch"
+        data-slot="switch"
+        disabled={disabled}
+        aria-checked={value}
+        onClick={() => change(!value)}
+      >
+        <span data-slot="switch-thumb" />
+      </button>
     </label>
   );
 }

@@ -114,16 +114,15 @@ export function usePagedFindings(scanId: string, baseParams: FindingsQuery, page
   const queryKey = `${scanId}\n${pageSize}\n${JSON.stringify(baseParams)}`;
   useEffect(() => {
     const generation = ++generationRef.current;
-    for (const controller of controllersRef.current.values()) controller.abort();
-    controllersRef.current.clear();
+    const controllers = controllersRef.current;
     requestedPagesRef.current = new Set();
     loadedPagesRef.current = new Set();
     totalRef.current = 0;
     setState(emptyRowsState());
     void loadPage(1, generation, true);
     return () => {
-      for (const controller of controllersRef.current.values()) controller.abort();
-      controllersRef.current.clear();
+      for (const controller of controllers.values()) controller.abort();
+      controllers.clear();
     };
   }, [queryKey, loadPage]);
 

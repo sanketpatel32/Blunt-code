@@ -137,37 +137,11 @@ func (s *Server) reportSummaryModel(ctx context.Context, scan core.Scan, work co
 	if err != nil {
 		return nil, err
 	}
-	suppressed, err := s.db.SuppressedFingerprints(ctx, work.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	comparison := scans.Comparison{}
+	var comparison comparisonEntry
 	if scan.Kind != core.ScanKindDiff {
-		// Compare needs fingerprint/analyzer/path identity only. Loading every
-		// full row here would recreate exactly the multi-megabyte report payload
-		// this contract exists to avoid.
-		current, currentErr := s.db.FindingIdentities(ctx, scan.ID)
-		if currentErr != nil {
-			return nil, currentErr
-		}
-		current = scans.FilterSuppressedForScan(current, suppressed, scan.Kind)
-		var selectedPaths []string
-		if scan.Snapshot != nil {
-			selectedPaths = scan.Snapshot.SelectedFiles
-		}
-		if previousID, previousErr := s.db.PreviousCompletedScanID(ctx, scan.WorkspaceID, scan.ID); previousErr == nil {
-			previous, previousFindingsErr := s.db.FindingIdentities(ctx, previousID)
-			if previousFindingsErr != nil {
-				return nil, previousFindingsErr
-			}
-			succeeded, succeededErr := s.db.SuccessfulAnalyzerIDs(ctx, scan.ID)
-			if succeededErr != nil {
-				return nil, succeededErr
-			}
-			comparison = scans.Compare(current, scans.FilterSuppressed(previous, suppressed), scans.NewComparisonCoverage(succeeded, selectedPaths))
-		} else if !errors.Is(previousErr, sql.ErrNoRows) {
-			return nil, previousErr
+		comparison, err = s.scanComparison(ctx, scan)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -187,16 +161,16 @@ func (s *Server) reportSummaryModel(ctx context.Context, scan core.Scan, work co
 	if err != nil {
 		return nil, err
 	}
-	warnings, _ := reports.AnalysisWarnings(runs, comparison.NotEvaluatedAnalyzerIDs, scan.Snapshot != nil && scan.Snapshot.DriftDetected)
+	warnings, _ := reports.AnalysisWarnings(runs, comparison.notEvaluated, scan.Snapshot != nil && scan.Snapshot.DriftDetected)
 	return map[string]any{
 		"scan":      scan,
 		"workspace": work,
 		"metrics":   metrics,
 		"warnings":  warnings,
 		"comparison": map[string]int{
-			"new_count":        len(comparison.New),
-			"fixed_count":      len(comparison.Fixed),
-			"persistent_count": len(comparison.Persistent),
+			"new_count":        comparison.newCount,
+			"fixed_count":      comparison.fixedCount,
+			"persistent_count": comparison.persistentCount,
 		},
 		"severity_counts": map[string]int{
 			"critical": scan.CriticalCount,

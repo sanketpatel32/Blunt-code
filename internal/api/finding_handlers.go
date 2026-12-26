@@ -112,6 +112,22 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "INVALID_FINDING_QUERY", err.Error())
 		return
 	}
+	view := r.URL.Query().Get("view")
+	if view == "groups" {
+		// The overview only needs the rule buckets. Their counts partition
+		// the entire filtered result, so no extra COUNT, sort or page is needed.
+		groups, err := s.db.FindingGroups(r.Context(), scan, filter)
+		if err != nil {
+			fail(w, 500, "DATABASE_ERROR", "Could not group findings.")
+			return
+		}
+		total := 0
+		for _, group := range groups {
+			total += group.Count
+		}
+		writeJSON(w, 200, map[string]any{"groups": groups, "total": total})
+		return
+	}
 	page, err := s.db.FindingsPage(r.Context(), scan, filter)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not load findings.")
@@ -125,7 +141,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		// The first page also carries per-status totals under the same
 		// non-status filters, so the status chips count suppressed findings
 		// (which the report payload leaves out) without extra requests.
-		if filter.Page <= 1 {
+		if filter.Page <= 1 && view != "rows" {
 			if r.URL.Query().Get("group_by") == "rule" {
 				groups, err := s.db.FindingGroups(r.Context(), scan, filter)
 				if err != nil {

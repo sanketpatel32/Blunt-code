@@ -33,7 +33,8 @@ import { href } from '../lib/router';
 import { navigateFromLink } from '../lib/navigation';
 import { GradeTile } from '../components/GradeTile';
 import { FEATURES } from '../lib/features';
-import { RootMissingBadge, rootProblemDescription, rootProblemLabel } from '../components/RootMissingBadge';
+import { RootMissingBadge } from '../components/RootMissingBadge';
+import { rootProblemDescription, rootProblemLabel } from '../lib/workspacePaths';
 
 const AnalyticsCharts = lazy(() => import('../components/AnalyticsCharts').then((m) => ({ default: m.AnalyticsCharts })));
 const DependencyGraph = lazy(() => import('../components/DependencyGraph').then((m) => ({ default: m.DependencyGraph })) );

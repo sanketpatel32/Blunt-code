@@ -1,7 +1,5 @@
 import { useState } from 'react';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import {
-  Check,
   ChevronRight,
   CircleCheck,
   CircleDashed,
@@ -105,12 +103,16 @@ export function Projects({
 }) {
   const [q, search] = useState(''),
     [order, sort] = useState('recent');
-  const orderLabel = orders[order as keyof typeof orders];
   const [scope, setScope] = useState('all');
-  const matches = items.filter((w) =>
-    (w.name + ' ' + w.root_path).toLowerCase().includes(q.toLowerCase().trim()),
-  );
-  const visible = matches.filter((w) => scope === 'all' || bucket(w) === scope);
+  const needle = q.trim().toLowerCase();
+  const counts = { all: 0, review: 0, incomplete: 0, other: 0 };
+  const visible = items.filter((w) => {
+    if (needle && !(w.name + ' ' + w.root_path).toLowerCase().includes(needle)) return false;
+    const status = bucket(w);
+    counts.all++;
+    counts[status]++;
+    return scope === 'all' || status === scope;
+  });
   const stamp = (w: Workspace) => w.latest_scan?.started_at || w.last_scan_at || '';
   visible.sort((a, b) =>
     order === 'name'
@@ -172,32 +174,20 @@ export function Projects({
               <button key={value} aria-pressed={scope === value} onClick={() => setScope(value)}>
                 {label}{' '}
                 <span>
-                  {value === 'all' ? matches.length : matches.filter((w) => bucket(w) === value).length}
+                  {counts[value as keyof typeof counts]}
                 </span>
               </button>
             ),
           )}
         </div>
-        <Menu.Root modal={false}>
-          <Menu.Trigger className="sort" aria-label={orderLabel + ', sort projects'} title="Sort projects">
-            <ArrowDownWideNarrow />
-            {orderLabel}
-          </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Content className="sort-menu" align="end" sideOffset={6} collisionPadding={10}>
-              <Menu.RadioGroup value={order} onValueChange={sort}>
-                {Object.entries(orders).map(([value, label]) => (
-                  <Menu.RadioItem key={value} value={value}>
-                    {label}
-                    <Menu.ItemIndicator>
-                      <Check />
-                    </Menu.ItemIndicator>
-                  </Menu.RadioItem>
-                ))}
-              </Menu.RadioGroup>
-            </Menu.Content>
-          </Menu.Portal>
-        </Menu.Root>
+        <label className="sort" title="Sort projects">
+          <ArrowDownWideNarrow aria-hidden />
+          <select aria-label="Sort projects" value={order} onChange={(event) => sort(event.target.value)}>
+            {Object.entries(orders).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
       </div>
       {visible.length ? (
         <div className={'library-list' + (trend ? ' with-trend' : '')}>

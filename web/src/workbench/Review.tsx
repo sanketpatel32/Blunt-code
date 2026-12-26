@@ -106,7 +106,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
   // Facets cover the entire active result, even when a single category spans many pages.
   const totals = useLoad(
     (signal) =>
-      api.findings(scan.id, { ...scope, status, page: '1', page_size: '1', group_by: 'rule' }, { signal }),
+      api.findings(scan.id, { ...scope, status, view: 'groups' }, { signal }),
     [scan.id, params],
   );
   const groups = totals.data?.groups;
@@ -124,6 +124,7 @@ function Results({ scan, open, query, missing, root, blocked }: ReviewProps) {
                 severity: selected.severity,
                 ...(selected.rule_id ? { rule: selected.rule_id } : { missing_rule: 'true' }),
               }),
+              view: 'rows',
               sort: 'severity',
               order: 'desc',
               status,

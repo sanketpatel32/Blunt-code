@@ -1,7 +1,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SuppressionsSection, suppressionsCsv } from './SuppressionsPanel';
+import { SuppressionsSection } from './SuppressionsPanel';
+import { suppressionsCsv } from '../lib/csv';
 import type { Notice } from '../lib/notice';
 
 declare global {

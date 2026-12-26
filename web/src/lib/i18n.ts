@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext } from 'react';
 
 export type Locale = 'en' | 'es' | 'fr' | 'de' | 'ja' | 'hi';
 export const LOCALES: { value: Locale; label: string; name: string }[] = [
@@ -10,7 +10,7 @@ export const LOCALES: { value: Locale; label: string; name: string }[] = [
   { value: 'hi', label: 'HI', name: 'हिन्दी' },
 ];
 
-const STORAGE_KEY = 'bluntcode.lang';
+export const STORAGE_KEY = 'bluntcode.lang';
 
 type Dict = Record<string, string>;
 
@@ -412,7 +412,7 @@ const hi: Dict = {
 
 export const dictionaries: Record<Locale, Dict> = { en, es, fr, de, ja, hi };
 
-function resolveLocale(raw: string | null): Locale {
+export function resolveLocale(raw: string | null): Locale {
   if (raw === 'es' || raw === 'fr' || raw === 'de' || raw === 'ja' || raw === 'hi' || raw === 'en') return raw;
   return 'en';
 }
@@ -423,43 +423,12 @@ type I18nContextValue = {
   t: (key: string) => string;
 };
 
-const I18nContext = createContext<I18nContextValue>({
+export const I18nContext = createContext<I18nContextValue>({
   locale: 'en',
   setLocale: () => {},
   t: (k) => en[k] ?? k,
 });
 
-export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    try {
-      return resolveLocale(window.localStorage.getItem(STORAGE_KEY));
-    } catch { return 'en'; }
-  });
-
-  const setLocale = useCallback((next: Locale) => {
-    setLocaleState(next);
-    try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* ignore */ }
-    document.documentElement.lang = next;
-  }, []);
-
-  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
-
-  const t = useCallback((key: string) => {
-    const d = dictionaries[locale];
-    if (d[key] !== undefined) return d[key];
-    if (en[key] !== undefined) return en[key];
-    return key;
-  }, [locale]);
-
-  const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
-
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
-}
-
 export function useT() {
-  return useContext(I18nContext);
-}
-
-export function useI18n() {
   return useContext(I18nContext);
 }

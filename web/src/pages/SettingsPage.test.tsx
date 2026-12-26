@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Notice } from '../lib/notice';
-import { I18nProvider } from '../lib/i18n';
+import { I18nProvider } from '../lib/I18nProvider';
 import { SettingsPage } from './SettingsPage';
 
 declare global {

@@ -313,3 +313,35 @@ func TestFindingsLegacyEnvelopeUnchanged(t *testing.T) {
 		t.Fatalf("legacy params must not add page metadata, got %d keys", len(rawLegacy))
 	}
 }
+
+func TestCompactFindingViewsMatchPagedResults(t *testing.T) {
+	s, scan := seedFindingsFilterAPI(t)
+	for _, filter := range []string{"status=new,persistent", "status=persistent,new&path=src", "status=suppressed", "status=persistent", "status=new", "status=suppressed,new,persistent", "status=new,persistent&rule=missing"} {
+		read := func(view string) map[string]json.RawMessage {
+			t.Helper()
+			url := "http://127.0.0.1/api/v1/scans/" + scan.ID + "/findings?page=1&page_size=2&" + filter + view
+			w := httptest.NewRecorder()
+			testHandler(s).ServeHTTP(w, httptest.NewRequest(http.MethodGet, url, nil))
+			body := map[string]json.RawMessage{}
+			if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+				t.Fatalf("%s: %d", url, w.Code)
+			}
+			return body
+		}
+		full, groups, rows := read("&group_by=rule"), read("&view=groups"), read("&view=rows")
+		if len(groups) != 2 || string(groups["groups"]) != string(full["groups"]) || string(groups["total"]) != string(full["total"]) {
+			t.Errorf("group mismatch for %s", filter)
+		}
+		for _, k := range []string{"items", "total", "page", "page_size", "has_next", "has_more", "limit", "offset", "next_offset"} {
+			if string(full[k]) != string(rows[k]) {
+				t.Errorf("%s differs for %s", k, filter)
+			}
+		}
+		if rows["status_counts"] != nil || rows["facets"] != nil || rows["groups"] != nil {
+			t.Fatal("rows must skip aggregates")
+		}
+		if filter == "status=new,persistent" && string(groups["total"]) != "8" {
+			t.Fatal("active view must exclude only the suppressed issue")
+		}
+	}
+}

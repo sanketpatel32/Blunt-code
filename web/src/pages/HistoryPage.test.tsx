@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import type { Route } from '../lib/router';
 import type { Finding, Scan } from '../types';
-import { HistoryPage, historyDateBands, HistoryTable, scanMatchesDateRange } from './HistoryPage';
+import { HistoryPage, HistoryTable } from './HistoryPage';
+import { historyDateBands, scanMatchesDateRange } from '../lib/historyDates';
 
 function compareFinding(id: string): Finding {
   return { id, analyzer_id: 'biome', severity: 'medium', category: 'maintainability', title: `Finding ${id}`, message: 'Something to fix.', relative_path: 'src/a.ts', start_line: 3 };

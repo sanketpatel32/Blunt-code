@@ -104,3 +104,26 @@ export function sparkSeries(scans: SparkScan[], pick: (scan: SparkScan) => numbe
   const values = scans.filter((scan) => !scan.state || scan.state === 'completed' || scan.state === 'completed_with_warnings').slice().reverse().map((scan) => pick(scan)).filter((value): value is number => typeof value === 'number');
   return values.length >= 2 ? values : null;
 }
+
+const shortDate = (value: string, withTime = false) => {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return withTime
+    ? d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
+
+/** Same-day scans need their time in the tick; otherwise every label repeats
+ *  the date and the axis reads as one duplicated value. */
+export function trendTickFormatter(labels: string[]): (value: string) => string {
+  const days = new Map<string, number>();
+  for (const label of labels) {
+    const d = new Date(label);
+    if (!Number.isNaN(d.getTime())) days.set(d.toDateString(), (days.get(d.toDateString()) ?? 0) + 1);
+  }
+  return (value) => {
+    const d = new Date(value);
+    const sameDay = !Number.isNaN(d.getTime()) && (days.get(d.toDateString()) ?? 0) > 1;
+    return shortDate(value, sameDay);
+  };
+}

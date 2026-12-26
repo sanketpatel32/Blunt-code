@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -9,6 +11,7 @@ import (
 
 	"bluntcode/internal/core"
 	"bluntcode/internal/discovery"
+	"bluntcode/internal/scans"
 )
 
 // languageCacheTTL bounds how long a never-scanned workspace's discovered
@@ -32,6 +35,7 @@ type workspaceCaches struct {
 	languages   map[string]languageEntry
 	warming     map[string]bool
 	comparisons map[string]comparisonEntry
+	revision    uint64
 	walk        chan struct{}
 }
 
@@ -42,9 +46,11 @@ type languageEntry struct {
 }
 
 type comparisonEntry struct {
-	workspaceID string
-	newCount    int
-	fixedCount  int
+	workspaceID     string
+	newCount        int
+	fixedCount      int
+	persistentCount int
+	notEvaluated    []string
 }
 
 func newWorkspaceCaches() *workspaceCaches {
@@ -95,23 +101,11 @@ func (c *workspaceCaches) languageMatches(needle string) []string {
 	return ids
 }
 
-func (c *workspaceCaches) comparison(scanID, previousID string) (comparisonEntry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry, ok := c.comparisons[scanID+"|"+previousID]
-	return entry, ok
-}
-
-func (c *workspaceCaches) storeComparison(scanID, previousID string, entry comparisonEntry) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.comparisons[scanID+"|"+previousID] = entry
-}
-
 // invalidate drops everything cached for one workspace.
 func (c *workspaceCaches) invalidate(workspaceID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.revision++
 	delete(c.languages, workspaceID)
 	for key, entry := range c.comparisons {
 		if entry.workspaceID == workspaceID {
@@ -166,25 +160,64 @@ func (s *Server) workspaceLanguages(ctx context.Context, work core.Workspace, wa
 	return nil
 }
 
-// cachedComparisonCounts serves scanComparisonCounts from the cache for
-// finished scans; running scans are always computed fresh.
-func (s *Server) cachedComparisonCounts(ctx context.Context, scan core.Scan) (int, int, error) {
-	if !terminalScanState(scan.State) {
-		return s.scanComparisonCounts(ctx, scan)
-	}
+// scanComparison shares compact results between the library, scan detail
+// and report. Never cache running scans or retain finding text in the cache.
+func (s *Server) scanComparison(ctx context.Context, scan core.Scan) (comparisonEntry, error) {
 	previousID, err := s.db.PreviousCompletedScanID(ctx, scan.WorkspaceID, scan.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return comparisonEntry{}, nil
+	}
 	if err != nil {
-		previousID = ""
+		return comparisonEntry{}, err
 	}
-	if entry, ok := s.cache.comparison(scan.ID, previousID); ok {
-		return entry.newCount, entry.fixedCount, nil
+	key := scan.ID + "|" + previousID
+	cacheable := terminalScanState(scan.State)
+	var revision uint64
+	if cacheable {
+		s.cache.mu.Lock()
+		entry, ok := s.cache.comparisons[key]
+		revision = s.cache.revision
+		s.cache.mu.Unlock()
+		if ok {
+			return entry, nil
+		}
 	}
-	newCount, fixedCount, err := s.scanComparisonCounts(ctx, scan)
+	findings, err := s.db.FindingIdentities(ctx, scan.ID)
 	if err != nil {
-		return 0, 0, err
+		return comparisonEntry{}, err
 	}
-	s.cache.storeComparison(scan.ID, previousID, comparisonEntry{workspaceID: scan.WorkspaceID, newCount: newCount, fixedCount: fixedCount})
-	return newCount, fixedCount, nil
+	suppressed, err := s.db.SuppressedFingerprints(ctx, scan.WorkspaceID)
+	if err != nil {
+		return comparisonEntry{}, err
+	}
+	findings = scans.FilterSuppressed(findings, suppressed)
+	previous, err := s.db.FindingIdentities(ctx, previousID)
+	if err != nil {
+		return comparisonEntry{}, err
+	}
+	succeeded, err := s.db.SuccessfulAnalyzerIDs(ctx, scan.ID)
+	if err != nil {
+		return comparisonEntry{}, err
+	}
+	var selectedPaths []string
+	if scan.Snapshot != nil {
+		selectedPaths = scan.Snapshot.SelectedFiles
+	}
+	comparison := scans.Compare(findings, scans.FilterSuppressed(previous, suppressed), scans.NewComparisonCoverage(succeeded, selectedPaths))
+	entry := comparisonEntry{
+		workspaceID: scan.WorkspaceID, newCount: len(comparison.New),
+		fixedCount: len(comparison.Fixed), persistentCount: len(comparison.Persistent),
+		notEvaluated: comparison.NotEvaluatedAnalyzerIDs,
+	}
+	if cacheable {
+		s.cache.mu.Lock()
+		// A suppression or deletion during the read must invalidate this result too.
+		if revision == s.cache.revision {
+			s.cache.comparisons[key] = entry
+		}
+		s.cache.mu.Unlock()
+	}
+	return entry, nil
 }
 
 // warmUnscannedLanguages starts background discovery for never-scanned

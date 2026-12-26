@@ -68,3 +68,36 @@ func TestWorkspaceListNeverWalksTheFolder(t *testing.T) {
 		t.Fatalf("single GET languages: %s", response.Body.String())
 	}
 }
+
+func TestComparisonCacheRespectsSuppressionAndRunningState(t *testing.T) {
+	s, scan := seedFindingsFilterAPI(t)
+	ctx := t.Context()
+	scan.State = "running"
+	if _, err := s.scanComparison(ctx, scan); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.cache.comparisons) != 0 {
+		t.Fatal("cached an unfinished comparison")
+	}
+	scan.State = "completed"
+	before, err := s.scanComparison(ctx, scan)
+	if err != nil || before.newCount != 7 || before.persistentCount != 1 {
+		t.Fatalf("unexpected comparison: %+v, %v", before, err)
+	}
+	rows, err := s.db.Findings(ctx, scan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.RuleID == "HIGH" {
+			if _, err := s.db.AddSuppression(ctx, scan.WorkspaceID, row.Fingerprint, "test"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	s.suppressionsChanged(ctx, scan.WorkspaceID)
+	after, err := s.scanComparison(ctx, scan)
+	if err != nil || after.newCount != 7 || after.persistentCount != 0 || after.fixedCount != 0 {
+		t.Fatalf("stale comparison after dismissal: %+v, %v", after, err)
+	}
+}

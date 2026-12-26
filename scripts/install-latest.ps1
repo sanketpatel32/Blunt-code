@@ -185,7 +185,7 @@ if ($Version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected a version
 $archiveName = "BluntCode-$Version-windows-amd64.zip"
 $download = "https://github.com/$repository/releases/download"
 # The installer is the trust root. Never obtain the verifier hash from the download.
-$verifierTag = 'v0.57.0'
+$verifierTag = 'v0.58.0'
 $verifierHash = '2DCF9787CC1BD159F3BF7D4F1C5104DF77B8AB37DADF1D2D8001A12B3206436F'
 
 # --- Upgrade awareness -------------------------------------------------------

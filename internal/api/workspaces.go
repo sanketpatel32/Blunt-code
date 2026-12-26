@@ -17,7 +17,6 @@ import (
 	"bluntcode/internal/database"
 	"bluntcode/internal/discovery"
 	"bluntcode/internal/reports"
-	"bluntcode/internal/scans"
 	"bluntcode/internal/workspace"
 )
 
@@ -270,12 +269,12 @@ func (s *Server) buildWorkspaceView(ctx context.Context, workspace core.Workspac
 				return nil, err
 			}
 		}
-		newCount, fixedCount, err := s.cachedComparisonCounts(ctx, *scan)
+		comparison, err := s.scanComparison(ctx, *scan)
 		if err != nil {
 			return nil, err
 		}
 		scan.Snapshot = nil
-		return &scanDetail{Scan: *scan, AnalyzerRuns: analyzerRuns(runs), NewCount: newCount, FixedCount: fixedCount}, nil
+		return &scanDetail{Scan: *scan, AnalyzerRuns: analyzerRuns(runs), NewCount: comparison.newCount, FixedCount: comparison.fixedCount}, nil
 	}
 	detail, err := attach(latest)
 	if err != nil {
@@ -306,45 +305,6 @@ func (s *Server) buildWorkspaceView(ctx context.Context, workspace core.Workspac
 		view.Languages = s.workspaceLanguages(ctx, workspace, pre == nil || !pre.list)
 	}
 	return view, nil
-}
-
-// scanComparisonCounts computes the new/fixed pair for one scan exactly the
-// way the report model does (server.go reportModel): suppressed fingerprints
-// are filtered from both sides, and scans.Compare's coverage rule counts a
-// previous finding as fixed only when its analyzer succeeded in the current
-// scan. Without a previous completed scan the pair is 0/0 — the same
-// "no comparison" outcome the report shows.
-func (s *Server) scanComparisonCounts(ctx context.Context, scan core.Scan) (int, int, error) {
-	findings, err := s.db.FindingIdentities(ctx, scan.ID)
-	if err != nil {
-		return 0, 0, err
-	}
-	suppressed, err := s.db.SuppressedFingerprints(ctx, scan.WorkspaceID)
-	if err != nil {
-		return 0, 0, err
-	}
-	findings = scans.FilterSuppressed(findings, suppressed)
-	previousID, err := s.db.PreviousCompletedScanID(ctx, scan.WorkspaceID, scan.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, nil
-	}
-	if err != nil {
-		return 0, 0, err
-	}
-	previous, err := s.db.FindingIdentities(ctx, previousID)
-	if err != nil {
-		return 0, 0, err
-	}
-	succeeded, err := s.db.SuccessfulAnalyzerIDs(ctx, scan.ID)
-	if err != nil {
-		return 0, 0, err
-	}
-	var selectedPaths []string
-	if scan.Snapshot != nil {
-		selectedPaths = scan.Snapshot.SelectedFiles
-	}
-	comparison := scans.Compare(findings, scans.FilterSuppressed(previous, suppressed), scans.NewComparisonCoverage(succeeded, selectedPaths))
-	return len(comparison.New), len(comparison.Fixed), nil
 }
 
 func languageNames(counts map[string]int) []string {

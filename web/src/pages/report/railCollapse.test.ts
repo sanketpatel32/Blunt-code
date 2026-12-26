@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RAIL_LEAD, leadingWithSelection } from './ReportView';
+import { RAIL_LEAD, leadingWithSelection } from './reportGroups';
 
 /**
  * The rails that collapse.

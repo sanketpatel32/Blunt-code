@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding } from '../types';
-import { isSecurityRelevant, mapFindingToOwasp } from './ComplianceMatrix';
+import { isSecurityRelevant, mapFindingToOwasp } from '../lib/securityCategories';
 
 const f = (over: Partial<Finding>): Finding => ({ id: 'x', analyzer_id: 'semgrep', rule_id: 'r', severity: 'medium', category: 'security', message: '', path: 'a.go', ...over } as Finding);
 

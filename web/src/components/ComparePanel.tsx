@@ -29,7 +29,7 @@ function nonEmpty(value?: string | null): string | undefined {
 /** Backend diff rows are analyzer findings: several analyzers emit `title: ""`.
  *  Nullish coalescing does not catch that, so rows rendered as blank text. Use
  *  the first meaningful human label, then the rule id, then the message. */
-export function compareFindingTitle(finding: Finding): string {
+function compareFindingTitle(finding: Finding): string {
   const title = nonEmpty(finding.title);
   if (title) return title;
   const rule = nonEmpty(finding.rule_id);

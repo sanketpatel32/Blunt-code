@@ -651,6 +651,11 @@ func TestMarkInterruptedScansRecoversEveryNonTerminalState(t *testing.T) {
 	// still resolve to the older completed scan, and interrupted scans must
 	// never be selected as a previous completed scan.
 	latest := stuckOrder(stuck)
+	// On Windows the clock may not advance between commit and crash recovery.
+	// Force that tie even on a fast clock. The interrupted scan started first.
+	if _, err := db.SQL.ExecContext(ctx, "UPDATE scans SET finished_at=(SELECT finished_at FROM scans WHERE id=?) WHERE id=?", completed.ID, latest); err != nil {
+		t.Fatal(err)
+	}
 	if previous, err := db.PreviousCompletedScanID(ctx, work.ID, latest); err != nil || previous != completed.ID {
 		t.Fatalf("previous completed scan = %q, %v; want %q", previous, err, completed.ID)
 	}

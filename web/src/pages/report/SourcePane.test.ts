@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editorUrl } from './SourcePane';
+import { editorUrl } from '../../lib/editorUrl';
 import type { Finding } from '../../types';
 
 const finding = {

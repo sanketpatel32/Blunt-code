@@ -50,25 +50,30 @@ type Comparison struct {
 // NotEvaluatedAnalyzerIDs so a partial scan cannot launder old findings as
 // fixed.
 func Compare(current, previous []analyzers.Finding, coverage ComparisonCoverage) Comparison {
-	old := map[string]analyzers.Finding{}
-	for _, finding := range previous {
-		old[finding.Fingerprint] = finding
+	// Index positions instead of copying the full finding into each map.
+	// Preserve last-match semantics and emit rows in input order.
+	positions := func(rows []analyzers.Finding) map[string]int {
+		index := make(map[string]int, len(rows))
+		for i := range rows {
+			index[rows[i].Fingerprint] = i
+		}
+		return index
 	}
-	now := map[string]analyzers.Finding{}
-	for _, finding := range current {
-		now[finding.Fingerprint] = finding
-	}
+	old, now := positions(previous), positions(current)
 	result := Comparison{}
 	notEvaluated := map[string]bool{}
-	for fingerprint, finding := range now {
-		if _, ok := old[fingerprint]; ok {
+	for i, finding := range current {
+		if now[finding.Fingerprint] != i {
+			continue
+		}
+		if _, ok := old[finding.Fingerprint]; ok {
 			result.Persistent = append(result.Persistent, finding)
 		} else {
 			result.New = append(result.New, finding)
 		}
 	}
-	for fingerprint, finding := range old {
-		if _, ok := now[fingerprint]; ok {
+	for i, finding := range previous {
+		if _, ok := now[finding.Fingerprint]; ok || old[finding.Fingerprint] != i {
 			continue
 		}
 		if coverage.Succeeded[finding.AnalyzerID] && coverage.evaluated(finding) {

@@ -19,6 +19,19 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.58.0] - 2026-12-26
+
+### Added
+- Run `npm run bench` in the web directory to time rule groups, the first review page and report summaries against 9,600 local findings.
+
+### Changed
+- The workbench requests only the data each view needs. Completed comparisons are reused across project cards, scan details and reports.
+- Project sorting and settings use native controls. The app no longer needs the Base UI package.
+
+### Fixed
+- Isolated non-component exports and simplified cancellation in data-loading hooks. The lint check now fails on any warning.
+- Kept the most recent completed scan as a comparison baseline when Windows records crash recovery at the same timestamp.
+
 ## [0.57.0] - 2026-12-26
 
 ### Added

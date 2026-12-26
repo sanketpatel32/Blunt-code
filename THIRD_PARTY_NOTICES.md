@@ -129,14 +129,14 @@ The Go standard library and runtime linked into the binary are BSD-3-Clause
 
 ### Web UI runtime packages (from `web/package-lock.json`)
 
-The web UI lockfile includes 102 runtime packages: the direct `dependencies` in
+The web UI lockfile includes 99 runtime packages: the direct `dependencies` in
 `web/package.json` and their transitive runtime dependencies. Dev-only tooling
 (Vite, Vitest, TypeScript, Tailwind, Playwright and others) is not shipped.
 Licenses, taken from the lockfile:
 
 | License (SPDX) | Packages |
 | :--- | :--- |
-| MIT | 85 packages, including `react`, `react-dom`, `@radix-ui/*`, `recharts`, `motion`, `clsx`, `tailwind-merge` |
+| MIT | 82 packages, including `react`, `react-dom`, `@radix-ui/*`, `recharts`, `motion`, `clsx`, `tailwind-merge` |
 | ISC | `lucide-react`, `d3-array`, `d3-color`, `d3-format`, `d3-interpolate`, `d3-path`, `d3-scale`, `d3-shape`, `d3-time`, `d3-time-format`, `d3-timer`, `internmap` |
 | Apache-2.0 | `class-variance-authority` |
 | BSD-3-Clause | `d3-ease` |

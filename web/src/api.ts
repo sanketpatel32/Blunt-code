@@ -70,11 +70,6 @@ function withCancellation<T>(shared: Promise<T>, signal?: AbortSignal): Promise<
   });
 }
 
-/** In-flight scan-detail reads keyed by scan id. ScanPage, its workspace
- *  context, and the report all ask for the same metadata during route startup;
- *  one backend response can satisfy every simultaneous consumer. */
-const scanReads = new Map<string, Promise<Scan | null>>();
-
 /** Exact-match in-flight GET dedupe for report data. React StrictMode's dev
  *  double-mount and sibling route components may request the same immutable
  *  scan document in the same tick; one network response should serve both. */
@@ -209,25 +204,17 @@ export const api = {
   },
   /** `targetUrl` (pentest profile only) is the running app the dast-probe analyzer requests; omitted keeps the scan static-only. */
   startScan: (id: string, profile?: string, targetUrl?: string, opts?: { jobs?: number; incremental?: boolean }) => request<Scan>(`/workspaces/${encodeURIComponent(id)}/scans`, { method: 'POST', body: JSON.stringify({ ...(profile ? { profile } : {}), ...(targetUrl ? { target_url: targetUrl } : {}), ...(opts?.jobs ? { jobs: opts.jobs } : {}), ...(opts?.incremental ? { incremental: true } : {}) }) }),
-  scan: (id: string, opts?: ReadOptions) => {
-    let shared = scanReads.get(id);
-    if (!shared) {
-      shared = (async () => {
-        // The underlying read intentionally has no per-caller signal: aborting
-        // one consumer must not cancel the response another consumer is awaiting.
-        const response = await request<Scan | { scan: Scan; analyzer_runs?: Scan['analyzer_runs'] } | null>(`/scans/${encodeURIComponent(id)}`);
-        return response && typeof response === 'object' && 'scan' in response ? { ...response.scan, analyzer_runs: response.analyzer_runs ?? [] } : response;
-      })().finally(() => scanReads.delete(id));
-      scanReads.set(id, shared);
-    }
-    return withCancellation(shared, opts?.signal);
-  },
+  scan: (id: string, opts?: ReadOptions) => dedupedRead(`scan:${id}`, async () => {
+    const response = await request<Scan | { scan: Scan; analyzer_runs?: Scan['analyzer_runs'] } | null>(`/scans/${encodeURIComponent(id)}`);
+    return response && 'scan' in response ? { ...response.scan, analyzer_runs: response.analyzer_runs ?? [] } : response;
+  }, opts?.signal),
   cancelScan: (id: string) => request<Scan>(`/scans/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   /** Filtered/sorted/paged findings for a scan; empty values are dropped from the query (see FindingsQuery for the param contract). */
-  findings: (id: string, params: FindingsQuery, opts?: ReadOptions) => {
+  findings: <const Q extends FindingsQuery>(id: string, params: Q, opts?: ReadOptions) => {
+    type Result = Q extends { view: 'groups' } ? Pick<FindingPage, 'total' | 'groups' | 'facets'> : FindingPage;
     const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
     const path = `/scans/${encodeURIComponent(id)}/findings?${query}`;
-    return dedupedRead(`findings:${path}`, () => request<FindingPage>(path), opts?.signal);
+    return dedupedRead(`findings:${path}`, () => request<Result>(path), opts?.signal);
   },
   findingPreview: (scanId: string, findingId: string, opts?: ReadOptions & { mask?: boolean }) =>
     request<SourcePreview>(`/scans/${encodeURIComponent(scanId)}/findings/${encodeURIComponent(findingId)}/preview${opts?.mask ? '?mask=true' : ''}`, { signal: opts?.signal }),

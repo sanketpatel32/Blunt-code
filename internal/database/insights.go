@@ -114,33 +114,22 @@ func (d *DB) FindingFacets(ctx context.Context, scan core.Scan, filter FindingFi
 	if err != nil {
 		return FindingFacets{}, err
 	}
-	args := query.args
-	facets := FindingFacets{Category: map[string]int{}, Analyzer: map[string]int{}}
-	for _, facet := range []struct {
-		column string
-		target map[string]int
-	}{{"findings.category", facets.Category}, {"findings.analyzer_id", facets.Analyzer}} {
-		column, target := facet.column, facet.target
-		rows, err := d.SQL.QueryContext(ctx, `SELECT `+column+`, COUNT(*) FROM findings WHERE `+query.whereSQL+` GROUP BY `+column, args...)
-		if err != nil {
-			return FindingFacets{}, err
-		}
-		for rows.Next() {
-			var key string
-			var n int
-			if err := rows.Scan(&key, &n); err != nil {
-				rows.Close()
-				return FindingFacets{}, err
-			}
-			target[key] += n
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return FindingFacets{}, err
-		}
-		rows.Close()
+	rows, err := d.SQL.QueryContext(ctx, `SELECT category, analyzer_id, COUNT(*) FROM findings WHERE `+query.whereSQL+` GROUP BY category, analyzer_id`, query.args...)
+	if err != nil {
+		return FindingFacets{}, err
 	}
-	return facets, nil
+	defer rows.Close()
+	facets := FindingFacets{Category: map[string]int{}, Analyzer: map[string]int{}}
+	for rows.Next() {
+		var category, analyzer string
+		var n int
+		if err := rows.Scan(&category, &analyzer, &n); err != nil {
+			return FindingFacets{}, err
+		}
+		facets.Category[category] += n
+		facets.Analyzer[analyzer] += n
+	}
+	return facets, rows.Err()
 }
 
 // FindingGroup describes a rule within one severity and category. Counts

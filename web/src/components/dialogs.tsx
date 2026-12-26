@@ -1,3 +1,4 @@
+import { normalizeFolderPath, folderPathProblem } from '../lib/workspacePaths';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type CreatedWorkspace } from '../api';
 import type { Finding, SourcePreview } from '../types';
@@ -78,22 +79,6 @@ export function ConfirmationDialog({ title, description, confirmLabel, busy, onC
 
 /** Upper bound on the optional suppression note; mirrors the backend's maxSuppressionReasonLength. */
 export const SUPPRESSION_REASON_MAX = 500;
-
-/** Client-side check for the one mistake the server cannot fix: a relative
- *  path means nothing to the app, which runs from its own folder. Absolute
- *  Windows (C:\\, \\\\server\\share), POSIX (/…) and home (~) paths pass. */
-export function normalizeFolderPath(value: string): string {
-  // Windows Explorer's "Copy as path" includes surrounding quotes; they are
-  // shell quoting, not part of the folder name.
-  return value.trim().replace(/^["']|["']$/g, '');
-}
-
-export function folderPathProblem(value: string): string {
-  const path = normalizeFolderPath(value);
-  if (/^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\') || path.startsWith('/') || path === '~' || /^~[\\/]/.test(path)) return '';
-  if (/^[A-Za-z]:$/.test(path)) return `Add a backslash to scan the whole drive (${path}\\), or pick a folder on it.`;
-  return 'Use the full folder path, for example C:\\Projects\\my-app, or use Browse to pick it.';
-}
 
 /**
  * "Suppress this finding" dialog: records a fingerprint dismissal for the workspace.

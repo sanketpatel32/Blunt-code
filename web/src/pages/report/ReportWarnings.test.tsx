@@ -1,7 +1,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { ReportWarnings, groupAnalyzerWarnings } from './ReportView';
+import { ReportWarnings } from './ReportView';
+import { groupAnalyzerWarnings } from './reportGroups';
 import { eventCopy } from '../../lib/scanEvents';
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean | undefined; }

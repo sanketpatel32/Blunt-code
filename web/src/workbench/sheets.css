@@ -140,7 +140,7 @@ dialog.wide {
   border-top: 1px solid var(--line);
   pointer-events: none;
 }
-label.row:has([role='switch']:not([data-disabled])) {
+label.row:has([role='switch']:not(:disabled)) {
   cursor: pointer;
   transition: background-color 120ms ease-out;
 }
@@ -210,10 +210,10 @@ label.row:has([role='switch']:not([data-disabled])) {
   min-height: 0;
   justify-content: start;
 }
-[data-slot='switch'][data-checked] {
+[data-slot='switch'][aria-checked='true'] {
   background: var(--accent);
 }
-[data-slot='switch'][data-disabled] {
+[data-slot='switch']:disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -227,7 +227,7 @@ label.row:has([role='switch']:not([data-disabled])) {
   transition: translate 0.15s ease-out;
   pointer-events: none;
 }
-[data-slot='switch'][data-checked] [data-slot='switch-thumb'] {
+[data-slot='switch'][aria-checked='true'] [data-slot='switch-thumb'] {
   translate: 14px 0;
 }
 .actions {

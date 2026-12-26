@@ -431,12 +431,12 @@ func (s *Server) getScan(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "DATABASE_ERROR", "Could not load analyzer progress.")
 		return
 	}
-	newCount, fixedCount, err := s.scanComparisonCounts(r.Context(), scan)
+	comparison, err := s.scanComparison(r.Context(), scan)
 	if err != nil {
 		fail(w, 500, "DATABASE_ERROR", "Could not load scan comparison.")
 		return
 	}
-	writeJSON(w, 200, scanDetail{Scan: scan, AnalyzerRuns: analyzerRuns(runs), NewCount: newCount, FixedCount: fixedCount})
+	writeJSON(w, 200, scanDetail{Scan: scan, AnalyzerRuns: analyzerRuns(runs), NewCount: comparison.newCount, FixedCount: comparison.fixedCount})
 }
 
 func analyzerRuns(runs []reports.Run) []map[string]any {
@@ -636,7 +636,7 @@ func (s *Server) fixedFindings(w http.ResponseWriter, r *http.Request) {
 		limit = value
 	}
 	// The fixed panel must agree with the verdict's fixed count (computed via
-	// scanComparisonCounts → scans.Compare), so the same file-coverage half of
+	// scanComparison → scans.Compare), so the same file-coverage half of
 	// the rule — only files this scan actually evaluated can report fixes —
 	// rides along here.
 	var selectedPaths []string

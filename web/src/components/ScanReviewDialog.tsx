@@ -7,7 +7,7 @@ import { Button } from './ui/button';
 
 /** Backend machine codes are for logs, not the decision dialog. Keep the
  *  guidance next to Retry so a 503 does not read like a user-caused failure. */
-export function scanReviewErrorText(error: string): string {
+function scanReviewErrorText(error: string): string {
   if (error.startsWith('SCAN_UNAVAILABLE:')) {
     return 'Scan service is unavailable right now. Try again in a moment, or restart Blunt Code if it does not recover.';
   }

@@ -1,16 +1,7 @@
+import type { Toast, ToastKind } from '../hooks/useToasts';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { Notice } from '../lib/notice';
 import { useReducedMotion } from '../hooks/useReducedMotion';
-
-export type ToastKind = 'error' | 'info' | 'success';
-
-export interface Toast {
-  id: number;
-  kind: ToastKind;
-  text: string;
-  action?: { label: string; onClick: () => void };
-}
 
 /** Auto-dismiss delay per kind; errors linger longest so the code can be read. */
 const AUTO_DISMISS_MS: Record<ToastKind, number> = { info: 5000, success: 4000, error: 12000 };
@@ -18,34 +9,12 @@ const AUTO_DISMISS_MS: Record<ToastKind, number> = { info: 5000, success: 4000, 
 /** Grace period for the exit transition before the toast leaves the DOM (matches --dur-slow). */
 const EXIT_MS = 360;
 
-/** Maximum simultaneously visible toasts; older toasts are dropped silently. */
-const MAX_TOASTS = 4;
-
 /** `message(error)` renders `CODE: Human text`; split ALL_CAPS codes for friendlier display. */
 const CODED_TEXT = /^([A-Z][A-Z0-9_]{2,}): (.+)$/;
 
 function splitCode(text: string): [code: string, message: string] | null {
   const match = CODED_TEXT.exec(text);
   return match ? [match[1], match[2]] : null;
-}
-
-export function useToasts() {
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const nextId = useRef(0);
-  const notify = useCallback((notice: Notice) => {
-    if (!notice) return;
-    setToasts((current) => {
-      const [newest, ...rest] = current;
-      // A repeat of the visible toast (several loads failing at once) restarts the
-      // existing toast instead of stacking identical copies.
-      if (newest && newest.kind === notice.kind && newest.text === notice.text) {
-        return [{ id: nextId.current++, kind: newest.kind, text: newest.text, action: notice.action ?? newest.action }, ...rest];
-      }
-      return [{ id: nextId.current++, kind: notice.kind, text: notice.text, action: notice.action }, ...current].slice(0, MAX_TOASTS);
-    });
-  }, []);
-  const dismiss = useCallback((id: number) => setToasts((current) => current.filter((toast) => toast.id !== id)), []);
-  return { toasts, notify, dismiss };
 }
 
 /**

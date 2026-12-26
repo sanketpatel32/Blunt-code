@@ -24,7 +24,6 @@ function previewErrorText(error: unknown): string {
 }
 
 import { editorUrl } from '../../lib/editorUrl';
-export { editorUrl } from '../../lib/editorUrl';
 
 /**
  * Finding detail for the analysis layout: what the problem is (title, rule,

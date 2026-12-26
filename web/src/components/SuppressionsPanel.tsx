@@ -1,3 +1,4 @@
+import { suppressionsCsv } from '../lib/csv';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { Suppression } from '../types';
@@ -20,17 +21,6 @@ function shortFingerprint(fingerprint: string) {
 /** Client-side match over the searchable text a row can carry; case-insensitive and prefix-friendly so a hex fragment finds its fingerprint. */
 function matchesSearch(suppression: Suppression, needle: string) {
   return `${suppression.reason ?? ''} ${suppression.fingerprint}`.toLowerCase().includes(needle);
-}
-
-/** Minimal RFC-4180 quoting: only fields containing a comma, quote, or newline need wrapping, and embedded quotes double up. */
-function csvField(value: string) {
-  return /[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
-}
-
-/** Whole-file CSV of the loaded suppressions. The \ufeff BOM keeps Excel and friends reading the UTF-8 hex/reasons correctly. */
-export function suppressionsCsv(rows: Suppression[]): string {
-  const lines = [['fingerprint', 'reason', 'created_at'], ...rows.map((row) => [row.fingerprint, row.reason ?? '', row.created_at])];
-  return `\ufeff${lines.map((line) => line.map(csvField).join(',')).join('\n')}`;
 }
 
 /**

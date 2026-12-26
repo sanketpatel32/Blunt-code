@@ -87,6 +87,17 @@ describe('useLoad', () => {
     expect(latest).toMatchObject({ data: 'second', loading: false });
   });
 
+  it('ignores an older same-key response even if it arrives last', async () => {
+    await render('a');
+    await render('a');
+    expect(pending).toHaveLength(1);
+    await act(async () => { void latest!.reload(); });
+    expect(pending[0].signal.aborted).toBe(true);
+    await settle(1, 'fresh');
+    await settle(0, 'late');
+    expect(latest).toMatchObject({ data: 'fresh', loading: false });
+  });
+
   it('drops an error from the previous key when deps change', async () => {
     await render('a');
     await act(async () => { pending[0].reject(new Error('boom')); });

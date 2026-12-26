@@ -1,50 +1,18 @@
-// Run against an isolated app with the embedded UI. No personal token or existing workspace needed.
+// Run the embedded UI against an isolated app.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import AxeBuilder from '@axe-core/playwright';
+import { withApp } from './isolated.mjs';
 
-const root = fileURLToPath(new URL('../../', import.meta.url));
-const temp = mkdtempSync(join(tmpdir(), 'blunt-smoke-'));
-const project = join(temp, 'sample-project');
-// Linux creates a "bluntcode" directory under XDG_DATA_HOME, just like the binary name.
-const data = join(temp, 'data');
-const exe = join(temp, process.platform === 'win32' ? 'bluntcode.exe' : 'bluntcode');
-let app, browser;
-
-async function start() {
-  execFileSync('go', ['build', '-o', exe, './cmd/bluntcode'], { cwd: root });
-  app = spawn(exe, ['--port', '0', '--no-browser'], {
-    cwd: temp,
-    env: { ...process.env, LOCALAPPDATA: data, XDG_DATA_HOME: data },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  const lines = createInterface({ input: app.stdout });
-  const timeout = setTimeout(() => app.kill(), 30000);
-  try {
-    for await (const line of lines) {
-      if (line.startsWith('Sign in: http://127.0.0.1:')) return new URL(line.slice(9));
-    }
-    throw Error('Isolated app did not start on loopback');
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-try {
-  mkdirSync(data);
-  mkdirSync(project);
+function prepare(project) {
   for (const file of ['alpha', 'beta', 'gamma']) {
     writeFileSync(join(project, file + '.json'), '{"count":1,"count":2}\n');
   }
-  const url = await start();
-  browser = await chromium.launch();
+}
+
+async function smoke(browser, url, project) {
   const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -164,9 +132,11 @@ try {
   await page.reload();
   await wait('.pins button');
   await audit('dark project library');
-  await click('Last checked, sort projects');
-  await page.getByRole('menuitemradio', { name: 'Name' }).click();
-  await button('Name, sort projects').waitFor();
+  const sort = page.getByRole('combobox', { name: 'Sort projects' });
+  await sort.selectOption('name');
+  assert.equal(await sort.inputValue(), 'name');
+  await resize(320);
+  await resize(1366);
   await click('Light mode');
   await audit('light project library');
   await key('Control+k');
@@ -178,18 +148,28 @@ try {
   for (const name of ['Manage tools', 'Settings', 'CLI reference']) {
     await click(name);
     await page.getByRole('dialog').waitFor();
+    if (name === 'Settings') {
+      const toggle = page.getByRole('switch', { name: 'Open window at startup' });
+      const before = await toggle.isChecked();
+      await toggle.press('Space');
+      await page.getByRole('switch', { name: 'Open window at startup', checked: !before }).waitFor();
+      await toggle.click();
+      await page.getByRole('switch', { name: 'Open window at startup', checked: before }).waitFor();
+      await audit('settings switches');
+    }
     await resize(320);
     await key('Escape');
     await resize(1366);
   }
   assert.deepEqual(errors, []);
   console.log('Workbench smoke passed');
-} finally {
-  await browser?.close();
-  if (app && app.exitCode === null && !app.signalCode) {
-    const closed = once(app, 'exit');
-    app.kill();
-    await closed;
-  }
-  rmSync(temp, { recursive: true, force: true, maxRetries: 4 });
 }
+
+await withApp(prepare, async (url, project) => {
+  const browser = await chromium.launch();
+  try {
+    await smoke(browser, url, project);
+  } finally {
+    await browser.close();
+  }
+});
