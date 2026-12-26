@@ -662,8 +662,8 @@ func reportRemoteScan(ctx context.Context, client *remoteClient, cfg scanConfig,
 	// The human summary stays off stdout only when a document occupied it —
 	// otherwise the stream is free for it (e.g. --format sarif --output).
 	switch {
-	case !documentFormats && cfg.json:
-		if err := writeScanJSON(stdout, summary); err != nil {
+	case !documentFormats && (cfg.json || cfg.format == scanFormatDiagnostics):
+		if err := writeMachineSummary(stdout, cfg.format, summary); err != nil {
 			fmt.Fprintf(stderr, "bluntcode scan: could not write summary: %v\n", err)
 			return 3, true
 		}

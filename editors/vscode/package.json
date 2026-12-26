@@ -1,0 +1,41 @@
+{
+  "name": "bluntcode",
+  "displayName": "Blunt Code",
+  "description": "Run offline Blunt Code scans on demand or on save and jump to findings in Problems.",
+  "publisher": "sanketpatel32",
+  "version": "0.64.0",
+  "license": "MIT",
+  "repository": {"type":"git","url":"https://github.com/sanketpatel32/Blunt-code.git"},
+  "engines": {"vscode": "^1.85.0"},
+  "categories": ["Linters"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {"supported": false},
+    "virtualWorkspaces": {"supported": false}
+  },
+  "contributes": {
+    "commands": [
+      {"command":"bluntcode.scan","title":"Scan Folder","category":"Blunt Code"},
+      {"command":"bluntcode.start","title":"Start Scanning on Save","category":"Blunt Code"},
+      {"command":"bluntcode.stop","title":"Stop Scanning and Clear Problems","category":"Blunt Code"},
+      {"command":"bluntcode.copy","title":"Copy Findings for Agent","category":"Blunt Code"}
+    ],
+    "configuration": {
+      "title": "Blunt Code",
+      "properties": {
+        "bluntcode.executable": {
+          "type":"string", "scope":"machine", "default":"",
+          "description":"Absolute path to the Blunt Code executable. Leave empty to use your installation or PATH."
+        },
+        "bluntcode.minimumSeverity": {
+          "type":"string", "enum":["info","low","medium","high","critical"], "default":"info",
+          "description":"Lowest severity to show in Problems and include in copied findings."
+        },
+        "bluntcode.saveDelay": {
+          "type":"integer", "default":750, "minimum":250, "maximum":10000,
+          "description":"Milliseconds to wait after the last save, create, rename or delete before rescanning."
+        }
+      }
+    }
+  }
+}

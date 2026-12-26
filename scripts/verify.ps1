@@ -85,6 +85,7 @@ Invoke-Gate 'go build' { & go build ./... }
 Invoke-Gate 'go test' { & go test ./... }
 
 if (-not $SkipWeb) {
+    Invoke-Gate 'editor: diagnostics' { & node --test editors/vscode/extension.test.js }
     Invoke-Gate 'web: lint' {
         Push-Location (Join-Path $root 'web')
         try { & npm run lint } finally { Pop-Location }

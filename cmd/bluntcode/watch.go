@@ -49,20 +49,25 @@ type watchSnapshot map[string]watchFileStat
 // buildWatchSnapshot walks root exactly as a scan would — discovery's walk
 // with its default excludes, the workspace's .bluntcodeignore, and the given
 // user exclude patterns — and fingerprints the selected files by size and
-// modification time. Files that vanish between the walk and the stat are
-// skipped; the next diff sees them as removed.
+// modification time. Also track dependency inputs omitted from source analysis.
 func buildWatchSnapshot(ctx context.Context, root string, userExcludes []string) (watchSnapshot, error) {
-	result, err := discovery.Discover(ctx, root, userExcludes)
+	snapshot := make(watchSnapshot)
+	result, err := discovery.DiscoverWithOptions(ctx, root, userExcludes, discovery.DiscoverOptions{
+		OnSelected: func(rel string, info os.FileInfo) {
+			snapshot[rel] = watchFileStat{Size: info.Size(), ModTime: info.ModTime()}
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
-	snapshot := make(watchSnapshot, len(result.Files))
-	for _, file := range result.Files {
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(file.RelativePath)))
-		if err != nil {
+	for _, rel := range result.DependencyInputs {
+		if _, seen := snapshot[rel]; seen {
 			continue
 		}
-		snapshot[file.RelativePath] = watchFileStat{Size: info.Size(), ModTime: info.ModTime()}
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+		if err == nil && info.Mode().IsRegular() {
+			snapshot[rel] = watchFileStat{Size: info.Size(), ModTime: info.ModTime()}
+		}
 	}
 	return snapshot, nil
 }

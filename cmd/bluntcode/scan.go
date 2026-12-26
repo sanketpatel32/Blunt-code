@@ -40,7 +40,7 @@ const (
 	scanStatePollInterval = 2 * time.Second
 )
 
-const scanUsage = "usage: bluntcode scan <path> [--profile local|quick|standard|deep|pentest] [--target <url>] [--format text|json|github|sarif|csv|jsonl|markdown] [--json] [--output <file>] [--timeout 30m] [--quiet] [--fail-on high+] [--max-findings N] [--baseline <scan-id-or-sarif>] [--save-baseline <file>] [--gate-analyzer <ids>] [--gate-category <categories>] [--jobs N] [--incremental] [--github-cap N] [--watch] [--watch-poll <interval>] [--watch-quiet <window>] [--diff <base-ref> [--head <ref>]]"
+const scanUsage = "usage: bluntcode scan <path> [--profile local|quick|standard|deep|pentest] [--target <url>] [--format text|json|github|sarif|csv|jsonl|markdown|diagnostics] [--json] [--output <file>] [--timeout 30m] [--quiet] [--fail-on high+] [--max-findings N] [--baseline <scan-id-or-sarif>] [--save-baseline <file>] [--gate-analyzer <ids>] [--gate-category <categories>] [--jobs N] [--incremental] [--github-cap N] [--watch] [--watch-poll <interval>] [--watch-quiet <window>] [--diff <base-ref> [--head <ref>]]"
 
 // The stdout report formats of `bluntcode scan`. text (the default) keeps the
 // historical human summary; json prints the full versioned JSON report
@@ -54,13 +54,14 @@ const scanUsage = "usage: bluntcode scan <path> [--profile local|quick|standard|
 // renders. The compact summary behind --json stays a separate, unchanged
 // output.
 const (
-	scanFormatText     = "text"
-	scanFormatJSON     = "json"
-	scanFormatGitHub   = "github"
-	scanFormatSARIF    = "sarif"
-	scanFormatCSV      = "csv"
-	scanFormatJSONL    = "jsonl"
-	scanFormatMarkdown = "markdown"
+	scanFormatDiagnostics = "diagnostics"
+	scanFormatText        = "text"
+	scanFormatJSON        = "json"
+	scanFormatGitHub      = "github"
+	scanFormatSARIF       = "sarif"
+	scanFormatCSV         = "csv"
+	scanFormatJSONL       = "jsonl"
+	scanFormatMarkdown    = "markdown"
 )
 
 // scanConfig is the validated command line of `bluntcode scan`.
@@ -161,7 +162,7 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 	flags.SetOutput(errOut)
 	profile := flags.String("profile", "standard", "scan profile: local, quick, standard, deep, or pentest")
 	target := flags.String("target", "", "pentest profile only: URL of the running app the DAST probe requests (security headers, CSP, CORS reflection, exposed sensitive paths); same host only, loopback only in offline mode")
-	format := flags.String("format", "", "stdout report format: text (human summary, the default), json (the full JSON report document), github (GitHub Actions annotations), sarif (the SARIF 2.1.0 code-scanning document), csv, jsonl, or markdown")
+	format := flags.String("format", "", "stdout report format: text (human summary, the default), json (the full JSON report document), github (GitHub Actions annotations), sarif (the SARIF 2.1.0 code-scanning document), csv, jsonl, markdown, or diagnostics (one compact JSON snapshot per scan on stdout)")
 	jsonOut := flags.Bool("json", false, "print a machine-readable JSON summary instead of human text")
 	timeout := flags.Duration("timeout", scanDefaultTimeout, "abort the scan when it exceeds this duration (for example 5m or 90s)")
 	quiet := flags.Bool("quiet", false, "suppress progress lines on stderr; the summary is still printed")
@@ -240,8 +241,11 @@ func parseScanFlags(args []string, errOut io.Writer) (scanConfig, error) {
 		return usageError("--target: " + targetErr.Error())
 	}
 	cfg.target = normalizedTarget
-	if cfg.format != "" && cfg.format != scanFormatText && cfg.format != scanFormatJSON && cfg.format != scanFormatGitHub && cfg.format != scanFormatSARIF && cfg.format != scanFormatCSV && cfg.format != scanFormatJSONL && cfg.format != scanFormatMarkdown {
-		return usageError("format must be text, json, github, sarif, csv, jsonl, or markdown")
+	if cfg.format != "" && cfg.format != scanFormatDiagnostics && cfg.format != scanFormatText && cfg.format != scanFormatJSON && cfg.format != scanFormatGitHub && cfg.format != scanFormatSARIF && cfg.format != scanFormatCSV && cfg.format != scanFormatJSONL && cfg.format != scanFormatMarkdown {
+		return usageError("format must be text, json, github, sarif, csv, jsonl, markdown, or diagnostics")
+	}
+	if cfg.json && cfg.format == scanFormatDiagnostics {
+		return usageError("--json cannot be combined with --format diagnostics")
 	}
 	if cfg.json && cfg.format == scanFormatJSON {
 		return usageError("--json cannot be combined with --format json: --json prints the compact summary, --format json the full report")
@@ -785,8 +789,8 @@ func runSingleScan(app *appCore, cfg scanConfig, work core.Workspace, baseline s
 	// pipelines. When --output held the document, stdout is free and the
 	// human summary still prints, matching the pre-flag UX.
 	switch {
-	case !documentFormats && cfg.json:
-		if err := writeScanJSON(stdout, summary); err != nil {
+	case !documentFormats && (cfg.json || cfg.format == scanFormatDiagnostics):
+		if err := writeMachineSummary(stdout, cfg.format, summary); err != nil {
 			fmt.Fprintf(stderr, "bluntcode scan: could not write summary: %v\n", err)
 			return scanRunResult{code: 3, timedOut: timedOut}
 		}
@@ -1390,6 +1394,13 @@ func formatScanTime(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
+}
+
+func writeMachineSummary(w io.Writer, format string, s scanSummary) error {
+	if format == scanFormatDiagnostics {
+		return writeDiagnostics(w, s)
+	}
+	return writeScanJSON(w, s)
 }
 
 func writeScanJSON(w io.Writer, s scanSummary) error {

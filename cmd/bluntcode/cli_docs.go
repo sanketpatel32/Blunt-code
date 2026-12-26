@@ -112,7 +112,7 @@ func printScanDoc(w io.Writer) {
 	fmt.Fprintln(w, "  `findings`, `report`, and `history` can show them afterwards.")
 	fmt.Fprintln(w, "  While the app is open it holds the scan engine, so the command runs")
 	fmt.Fprintln(w, "  through the running instance instead — same output and exit codes.")
-	fmt.Fprintln(w, "  (--watch, --incremental, --jobs, --baseline, and --format github still")
+	fmt.Fprintln(w, "  (--watch, --watch-poll, --watch-quiet and --baseline still")
 	fmt.Fprintln(w, "  need the app closed.)")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "SYNOPSIS:")
@@ -149,6 +149,7 @@ func printScanDoc(w io.Writer) {
 	fmt.Fprintln(w, "  --gate-analyzer <ids>          Scope the CI gate to these analyzers only (comma-separated, e.g. semgrep,secrets)")
 	fmt.Fprintln(w, "  --gate-category <categories>   Scope the CI gate to these categories only (e.g. security,correctness)")
 	fmt.Fprintln(w, "  --format text|json|sarif|...   Output document format (text, json, github, sarif, csv, jsonl, markdown)")
+	fmt.Fprintln(w, "  --format diagnostics           One JSON snapshot per scan on stdout, including in watch mode")
 	fmt.Fprintln(w, "  --json                         Print a machine-readable JSON summary instead of human text")
 	fmt.Fprintln(w, "  --output <file>                Write report to file instead of stdout")
 	fmt.Fprintln(w, "  --save-baseline <file>         Write the scan's SARIF document after a completed scan (same bytes as --format sarif)")
@@ -181,7 +182,7 @@ func printScanDoc(w io.Writer) {
 	fmt.Fprintln(w, "    bluntcode scan . --fail-on high+ --format github")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "  While coding (rescans ~1.5s after you stop editing):")
-	fmt.Fprintln(w, "    bluntcode scan . --profile quick --watch --incremental")
+	fmt.Fprintln(w, "    bluntcode scan . --profile local --watch --incremental --format diagnostics")
 }
 
 func printWorkspaceDoc(w io.Writer) {

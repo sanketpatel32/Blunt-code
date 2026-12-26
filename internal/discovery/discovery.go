@@ -194,6 +194,8 @@ const maxDependencyInputs = 500
 // Caller-supplied userExcludes still apply in either mode.
 type DiscoverOptions struct {
 	IgnoreRules []string
+	// OnSelected lets watch mode reuse the walk's metadata without a second stat.
+	OnSelected func(relativePath string, info fs.FileInfo)
 }
 
 func Discover(ctx context.Context, root string, userExcludes []string) (Result, error) {
@@ -295,6 +297,9 @@ func DiscoverWithOptions(ctx context.Context, root string, userExcludes []string
 		if skipGeneratedContent(path, info.Size()) {
 			skip(SkipGenerated)
 			return nil
+		}
+		if options.OnSelected != nil {
+			options.OnSelected(filepath.ToSlash(rel), info)
 		}
 		result.Languages[lang]++
 		result.Files = append(result.Files, core.FileEntry{RelativePath: filepath.ToSlash(rel), Language: lang, SizeBytes: info.Size(), Selected: true})

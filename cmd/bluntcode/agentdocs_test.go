@@ -95,16 +95,18 @@ func TestVersionSurfacesAgree(t *testing.T) {
 	if changelog := readAgentDoc(t, "CHANGELOG.md"); !strings.Contains(changelog, "## ["+build.Version+"]") {
 		t.Errorf("CHANGELOG.md has no ## [%s] section — promote [Unreleased] when bumping build.Version", build.Version)
 	}
-	b, err := os.ReadFile(filepath.Join(agentDocRepoRoot, "web", "package.json"))
-	if err != nil {
-		t.Fatalf("read web/package.json: %v", err)
-	}
-	var pkg map[string]any
-	if err := json.Unmarshal(b, &pkg); err != nil {
-		t.Fatalf("parse web/package.json: %v", err)
-	}
-	ver, _ := pkg["version"].(string)
-	if ver != build.Version {
-		t.Errorf("web/package.json version is %q, want %q", ver, build.Version)
+	for _, rel := range []string{"web/package.json", "editors/vscode/package.json"} {
+		b, err := os.ReadFile(filepath.Join(agentDocRepoRoot, rel))
+		if err != nil {
+			t.Fatalf("read web/package.json: %v", err)
+		}
+		var pkg map[string]any
+		if err := json.Unmarshal(b, &pkg); err != nil {
+			t.Fatalf("parse web/package.json: %v", err)
+		}
+		ver, _ := pkg["version"].(string)
+		if ver != build.Version {
+			t.Errorf("%s version is %q, want %q", rel, ver, build.Version)
+		}
 	}
 }

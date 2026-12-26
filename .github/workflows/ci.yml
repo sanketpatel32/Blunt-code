@@ -109,6 +109,7 @@ jobs:
           node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - run: node --test ../editors/vscode/extension.test.js
       - run: npm ci
       - run: npm audit --audit-level=high
       - run: npm run lint

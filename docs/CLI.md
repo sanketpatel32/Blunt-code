@@ -63,13 +63,31 @@ bluntcode scan <path> [options]
 - `--fail-on <severity+>`: Trips exit code 1 if findings remain at or above severity (e.g. `critical`, `high+`, `medium+`, `low+`).
 - `--max-findings N`: Trips exit code 1 if total non-suppressed findings exceed N.
 - `--baseline <id-or-sarif>`: Compares findings against a baseline scan ID or SARIF file; only trips gate on **new** findings.
-- `--format text|json|github|sarif|csv|jsonl|markdown`: Output document format (default: `text`).
+- `--format text|json|github|sarif|csv|jsonl|markdown|diagnostics`: Output document format (default: `text`).
 - `--output <file>`: Write document to destination file instead of stdout.
 - `--incremental`: Reuses previous scan findings for files whose content hashes have not changed.
-- `--jobs N`: Run up to N analyzers concurrently (default: `4`).
-- `--watch`: Watch directory and automatically trigger incremental rescan on file changes.
+- `--jobs N`: Run up to N analyzers concurrently (default: `3`).
+- `--watch`: Rescan on changes to selected files and discovered dependency inputs, including lockfiles. Close the desktop app before starting a terminal watcher. Use `--watch-poll 500ms --watch-quiet 750ms` for faster feedback on small projects. Defaults are 2s and 1.5s.
+- `--format diagnostics`: Write one JSON snapshot per scan to stdout. Incompatible with `--json` and `--output` (see [editor diagnostics](#editor-diagnostics)).
 - `--quiet`: Suppress analyzer progress lines on stderr.
 - `--json`: Print compact JSON summary block.
+
+### Editor diagnostics
+
+Install Blunt Code 0.64 or newer and [download bluntcode.vsix](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). In VS Code or Cursor run **Extensions: Install from VSIX…** and select that file. Open a trusted local folder. For a portable CLI set `bluntcode.executable` in user settings to the full executable path.
+
+- **Blunt Code: Scan Folder** runs one offline incremental scan. In multi-root workspaces pick one folder. Open Problems with Ctrl+Shift+M. The status bar shows visible and total findings. Hover for duration and, when available, new and fixed counts.
+- **Blunt Code: Start Scanning on Save** scans immediately and again after editor saves, creates, renames and deletes. It groups rapid changes. Set `bluntcode.saveDelay` in milliseconds (default 750) and `bluntcode.minimumSeverity` from `info` to `critical`. Filters affect the editor only.
+- **Blunt Code: Copy Findings for Agent** copies the last successful scan ID and visible paths, positions, severities, analyzer/rule IDs and fingerprints. Review names before sharing. No clipboard data is sent automatically.
+- **Blunt Code: Stop Scanning and Clear Problems** stops scheduling checks and clears markers. A running scan can finish in local history. Scanning on save lasts for this session. Unsaved edits are not scanned. If a scan fails, the status shows incomplete and previous markers remain until a successful scan or a stop.
+
+The extension runs a short CLI process per scan and can use a running desktop app. For changes outside the editor, run a terminal watcher separately with the app closed.
+
+```bash
+bluntcode scan . --profile local --incremental --watch --format diagnostics
+```
+
+Read stdout line by line. Keep stderr separate. Each snapshot has `scan_id`, `state`, `timed_out`, `profile`, `duration_ms`, `analyzers` (ID to state), `comparison`, `total_findings` and `diagnostics`. Replace prior markers on a completed scan, including when `diagnostics` is empty. Each row has a relative `file`, one-based `line` and `column` (default 1), `severity`, `analyzer`, `rule`, `title` and `fingerprint`. Raw messages and metadata are omitted. Findings without a usable file path still count toward the total and gates. Use `bluntcode findings list <scan-id> --json` for the full list. Check coverage before treating an empty list as clean. Ctrl+C stops the watcher.
 
 ### Examples
 ```bash

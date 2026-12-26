@@ -19,6 +19,18 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.64.0] - 2026-12-27
+
+### Added
+- The optional [VS Code and Cursor extension](docs/CLI.md#editor-diagnostics) shows findings in Problems. Scan on demand or on save, filter by severity, and copy finding references for an agent.
+- The diagnostics format prints one compact JSON snapshot per scan, including analyzer states, locations, fingerprints and comparison counts.
+
+### Changed
+- Watch mode reuses discovery metadata instead of querying every selected file twice.
+
+### Fixed
+- Watch mode notices dependency manifests and lockfiles even when excluded from source analysis.
+
 ## [0.63.0] - 2026-12-27
 
 ### Added

@@ -111,6 +111,16 @@ Set-Location Blunt-code
 
 ---
 
+## VS Code and Cursor
+
+[Download the Blunt Code extension](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). Choose **Extensions: Install from VSIX…** in the Command Palette, then open a trusted local project. The extension uses the installed Blunt Code CLI.
+
+Run **Blunt Code: Scan Folder** for one check or **Blunt Code: Start Scanning on Save** for continuous checks. Select a finding in **Problems** to jump to the line. **Copy Findings for Agent** puts the scan ID and visible finding references on your clipboard.
+
+For other editors, run `bluntcode scan . --profile local --incremental --watch --format diagnostics`. [Editor setup and output format](docs/CLI.md#editor-diagnostics)
+
+---
+
 ## Features
 
 | Area | What you get |
