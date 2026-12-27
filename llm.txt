@@ -1,11 +1,11 @@
 # Blunt Code — llm.txt for AI agents
 
 > Blunt Code checks local projects on Windows and Linux. Run `bluntcode agent scan . --profile local` for an offline JSON summary without opening a window.
-- **Version:** 0.68.0 (2026-12-27)
+- **Version:** 0.69.0 (2026-12-27)
 - **Repo:** https://github.com/sanketpatel32/Blunt-code
 - **Platform:** Windows 10/11 amd64 (desktop and CLI), Linux amd64 (CLI)
 - **License:** MIT (`LICENSE`), third-party notices (`THIRD_PARTY_NOTICES.md`)
-- **Latest release ZIP:** `BluntCode-0.68.0-windows-amd64.zip` + `.sha256` + `.sha256.sig`
+- **Latest release ZIP:** `BluntCode-0.69.0-windows-amd64.zip` + `.sha256` + `.sha256.sig`
 
 ## Agent skill and terminal scans
 
@@ -18,6 +18,8 @@ The optional [$bluntcode skill](https://github.com/sanketpatel32/Blunt-code/tree
 5. Edit only when authorized. Run project tests and repeat the same scan. Check that a fresh ID covers the affected file and rule and that the original issue cleared.
 
 ## Editor diagnostics
+
+For possible secrets in an unsaved file, pipe up to 1 MiB of UTF-8 to `bluntcode findings check-buffer <relative-path> --secrets`. The result contains locations and lines to mask, including ignored matches, without values or scan history. Never assume a snippet is safe to share based on this check alone.
 
 For a GitHub Actions file, pipe its text to `bluntcode findings check-buffer .github/workflows/ci.yml`. Add `--workflow-plan` to list job IDs, source lines, dependency stages and direct prerequisites without executing anything. Stages describe literal dependencies only. A plan is not a successful CI run.
 

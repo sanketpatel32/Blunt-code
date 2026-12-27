@@ -1,6 +1,6 @@
 # Blunt Code
 
-See local code quality findings in Problems while you work. Requires the [Blunt Code CLI](https://github.com/sanketpatel32/Blunt-code#install) 0.68 or newer on Windows or Linux. The extension uses no runtime npm packages.
+See local code quality findings in Problems while you work. Requires the [Blunt Code CLI](https://github.com/sanketpatel32/Blunt-code#install) 0.69 or newer on Windows or Linux. The extension uses no runtime npm packages.
 
 1. Open a trusted local folder. If the CLI is portable, set `bluntcode.executable` to its absolute path in user settings.
 2. Run **Blunt Code: Scan Folder** or **Blunt Code: Start Scanning on Save**. Choose one folder if the workspace has several.
@@ -8,6 +8,12 @@ See local code quality findings in Problems while you work. Requires the [Blunt 
 4. Use **Blunt Code: Stop Scanning and Clear Problems** to end the session. Scanning on save is off again after reloading the window.
 
 ## Before saving
+
+**Check Current File for Secrets** lists possible credentials without displaying their values. Pick one to jump to the line. The check includes unsaved changes and lines with ignore directives.
+
+**Copy Selection with Secrets Masked** is also available by right-clicking selected code. It checks the whole buffer, including private key blocks, and replaces selected parts of sensitive lines with `***` on the clipboard. If nothing needs masking, you can cancel or copy unchanged. Review the result before sharing because detection can miss secrets.
+
+Both commands run locally on up to 1 MiB of UTF-8 with at most 50 detector matches. They leave your file, Problems and scan history unchanged.
 
 **Show Workflow Job Order** reads a GitHub Actions file in the current editor. Search job IDs or dependencies and select a job to jump there. Jobs in the same stage have the same dependency depth. Conditions and runner schedules can still change when jobs run. Use **Check Current File Without Saving** for workflow diagnostics.
 

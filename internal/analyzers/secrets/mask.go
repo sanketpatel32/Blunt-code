@@ -5,6 +5,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"bluntcode/internal/analyzers"
+	"bluntcode/internal/redact"
 )
 
 var endPrivateKeyRe = regexp.MustCompile(`-{4,5} ?END [A-Z0-9 ._-]*(?:PRIVATE|SECRET) KEY(?: BLOCK)? ?-{4,5}`)
@@ -86,7 +89,10 @@ func Mask(text string) string {
 		return text
 	}
 	text = MaskPrivateKeyBlocks(text)
-	matches := detect([]byte(text))
+	return maskMatches(text, detect([]byte(text)))
+}
+
+func maskMatches(text string, matches []match) string {
 	if len(matches) == 0 {
 		return text
 	}
@@ -101,4 +107,49 @@ func Mask(text string) string {
 		out = strings.ReplaceAll(out, match.secret, "***")
 	}
 	return out
+}
+
+// MaxBufferBytes keeps previews within the same bounds as file scans.
+const MaxBufferBytes = maxScanBytes
+
+// BufferIssue intentionally omits source text, assignment names and value previews.
+type BufferIssue struct {
+	Line     int                `json:"line"`
+	Column   int                `json:"column"`
+	Rule     string             `json:"rule"`
+	Title    string             `json:"title"`
+	Severity analyzers.Severity `json:"severity"`
+}
+
+// CheckBuffer checks the whole editor buffer, even lines with inline ignores.
+// Return only line numbers for copying, so selecting part of a value or the
+// middle of an armored key cannot bypass the surrounding context.
+func CheckBuffer(data []byte) ([]BufferIssue, []int, bool) {
+	if len(data) > MaxBufferBytes {
+		return nil, nil, false
+	}
+	matches := detect(data)
+	if len(matches) > maxFindingsPerFile {
+		return nil, nil, false
+	}
+	issues := make([]BufferIssue, 0, len(matches))
+	for _, m := range matches {
+		line, column := position(data, m.start)
+		issues = append(issues, BufferIssue{line, column, m.rule, m.kind, severityFor(m.rule)})
+	}
+	original := string(data)
+	masked := redact.Credentials(maskMatches(MaskPrivateKeyBlocks(original), matches))
+	lines := []int{}
+	for n := 1; original != ""; n++ {
+		before, rest, more := strings.Cut(original, "\n")
+		after, remaining, hasNext := strings.Cut(masked, "\n")
+		if more != hasNext {
+			return nil, nil, false
+		}
+		if before != after {
+			lines = append(lines, n)
+		}
+		original, masked = rest, remaining
+	}
+	return issues, lines, true
 }

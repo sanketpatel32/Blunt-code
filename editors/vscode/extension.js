@@ -50,19 +50,24 @@ function scan(root, configured, done, mode = 'scan', jobs = 1) {
 }
 
 // Keep unsaved text off the command line, disk and project scan history.
-function previewBuffer(configured, file, text, plan = false) {
+function previewBuffer(configured, file, text, mode) {
   return new Promise((resolve, reject) => {
-    const fail = () => reject(Error(plan
-      ? 'Cannot plan this workflow. Check the current file for issues and use literal job dependencies.'
-      : 'Cannot preview this file. Check the format, 2 MiB limit and Blunt Code version (0.68+).'))
-    const child = execFile(executable(configured), ['findings', 'check-buffer', file, ...(plan ? ['--workflow-plan'] : [])],
+    const message = mode === '--secrets' ? 'Secret check incomplete. Check the 1 MiB and 50-match limits and Blunt Code version (0.69+).' :
+      mode === '--workflow-plan' ? 'Cannot plan this workflow. Check the current file for issues and use literal job dependencies.' :
+        'Cannot preview this file. Check the format, 2 MiB limit and Blunt Code version (0.68+).'
+    const fail = () => reject(Error(message))
+    const child = execFile(executable(configured), ['findings', 'check-buffer', file, ...(mode ? [mode] : [])],
       { cwd: os.homedir(), windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 15000 }, (error, stdout) => {
         if (error) return fail()
         try {
           const result = JSON.parse(stdout)
-          if (plan) {
+          if (mode === '--workflow-plan') {
             if (result.state !== 'workflow_plan' || !Array.isArray(result.jobs)) return fail()
             return resolve(result.jobs)
+          }
+          if (mode === '--secrets') {
+            if (result.state !== 'secret_preview' || !Array.isArray(result.diagnostics) || !Array.isArray(result.masked_lines)) return fail()
+            return resolve(result)
           }
           if (result.state !== 'preview' || !Array.isArray(result.diagnostics)) return fail()
           resolve(result.diagnostics)
@@ -158,6 +163,28 @@ function setup(v, context, run = scan, preview = previewBuffer) {
       '\nShowing ' + visible.length + ' of ' + report.total_findings + ' findings. Click for Problems.'
   }
 
+  async function copyMasked(editor, range, result, stale) {
+    const changed = () => stale() || editor.selections.length !== 1 || !range.isEqual(editor.selection)
+    if (changed()) return
+    const doc = editor.document
+    const hidden = new Set(result.masked_lines)
+    if (result.masked_lines.some(n => !Number.isSafeInteger(n) || n < 1 || n > doc.lineCount) ||
+        result.diagnostics.some(issue => !hidden.has(issue.line))) {
+      return window.showWarningMessage('Incomplete masking results. Nothing copied.')
+    }
+    let count = 0
+    const snippet = doc.getText(range).split('\n').map((line, i) => {
+      if (!hidden.has(range.start.line + i + 1) || !line || line === '\r') return line
+      count++
+      return line.endsWith('\r') ? '***\r' : '***'
+    }).join('\n')
+    if (!count && await window.showWarningMessage('No recognized secrets in this selection. Copy it unchanged?', 'Copy unchanged') !== 'Copy unchanged') return
+    if (changed()) return
+    try { await v.env.clipboard.writeText(snippet) }
+    catch { return window.showWarningMessage('Could not write to the clipboard.') }
+    return window.showInformationMessage('Copied selection with ' + count + (count === 1 ? ' line' : ' lines') + ' masked. Review before sharing.')
+  }
+
   async function checkCurrent(action) {
     if (!workspace.isTrusted) return
     const editor = window.activeTextEditor
@@ -166,7 +193,7 @@ function setup(v, context, run = scan, preview = previewBuffer) {
     if (!root) return window.showInformationMessage('Open a file in a trusted local folder first.')
     const file = path.relative(root.uri.fsPath, doc.uri.fsPath).split(path.sep).join('/')
     const version = doc.version
-    const stale = () => doc.isClosed || window.activeTextEditor?.document !== doc || version !== doc.version
+    const stale = () => !workspace.isTrusted || doc.isClosed || window.activeTextEditor !== editor || version !== doc.version
     if (doc.offsetAt(doc.lineAt(doc.lineCount - 1).range.end) > 2 * 1024 * 1024) {
       return window.showWarningMessage('The file exceeds the 2 MiB preview limit.')
     }
@@ -176,7 +203,7 @@ function setup(v, context, run = scan, preview = previewBuffer) {
     try {
       if (action === 'plan') {
         if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(file)) return window.showInformationMessage('Open a GitHub Actions workflow at the project root first.')
-        const jobs = await preview(configured, file, text, true)
+        const jobs = await preview(configured, file, text, '--workflow-plan')
         if (stale()) return
         const pick = await window.showQuickPick(jobs.map(job => ({
           label: 'Stage ' + job.stage + ' · ' + job.id, description: 'Line ' + job.line,
@@ -186,7 +213,20 @@ function setup(v, context, run = scan, preview = previewBuffer) {
         const line = pick.job.line - 1
         return window.showTextDocument(doc, { selection: new v.Range(line, 0, line, 0) })
       }
-      issues = await preview(configured, file, text)
+      if (action === 'secrets' || action === 'mask') {
+        const range = editor.selection
+        if (action === 'mask' && (range.isEmpty || editor.selections.length !== 1)) {
+          return window.showInformationMessage('Select one snippet to copy first.')
+        }
+        if (Buffer.byteLength(text) > 1024 * 1024) return window.showWarningMessage('The file exceeds the 1 MiB secret check limit.')
+        const result = await preview(configured, file, text, '--secrets')
+        if (stale()) return
+        if (action === 'mask') return copyMasked(editor, range, result, stale)
+        issues = result.diagnostics
+        if (!issues.length) return window.showInformationMessage('No known secret patterns detected in this buffer. Project checks were not run.')
+      } else {
+        issues = await preview(configured, file, text)
+      }
     } catch (error) {
       return window.showWarningMessage(error.message)
     }
@@ -201,7 +241,7 @@ function setup(v, context, run = scan, preview = previewBuffer) {
       let after
       try { after = await preview(configured, file, updated) }
       catch { return window.showWarningMessage('Could not verify the cleanup. No edit was made.') }
-      if (stale() || !workspace.isTrusted || window.activeTextEditor !== editor) return
+      if (stale()) return
       // Fingerprints are line-independent. Removing one of several occurrences
       // can renumber its peers, so compare rule counts rather than occurrence IDs.
       const delta = new Map()
@@ -218,10 +258,12 @@ function setup(v, context, run = scan, preview = previewBuffer) {
       label: row.title, description: 'Line ' + row.line + (row.first_line ? ' · first on line ' + row.first_line : ''),
       detail: row.hint, row
     }))
-    const pick = await window.showQuickPick(choices, { placeHolder: 'Unsaved preview · jump to a source issue' })
+    const pick = await window.showQuickPick(choices, { placeHolder: action === 'secrets' ? 'Possible secrets · jump to a location' : 'Unsaved preview · jump to a source issue' })
     if (!pick || stale()) return
     const { line, column } = pick.row
-    await window.showTextDocument(doc, { selection: new v.Range(line - 1, column - 1, line - 1, column) })
+    // Secret columns count Unicode code points. VS Code positions count UTF-16 units.
+    const start = action === 'secrets' ? Array.from(doc.lineAt(line - 1).text).slice(0, column - 1).join('').length : column - 1
+    await window.showTextDocument(doc, { selection: new v.Range(line - 1, start, line - 1, start + 1) })
   }
 
   function stop() {
@@ -368,6 +410,8 @@ function setup(v, context, run = scan, preview = previewBuffer) {
   const command = (id, fn) => v.commands.registerCommand('bluntcode.' + id, fn)
   context.subscriptions.push({dispose: stop}, status, problems,
     command('checkCurrent', () => checkCurrent()),
+    command('checkSecrets', () => checkCurrent('secrets')),
+    command('copyMasked', () => checkCurrent('mask')),
     command('cleanDuplicate', () => checkCurrent('clean')),
     command('workflowPlan', () => checkCurrent('plan')),
     command('scan', () => select('scan')), command('start', () => select('start')),

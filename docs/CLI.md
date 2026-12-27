@@ -74,8 +74,10 @@ bluntcode scan <path> [options]
 
 ### Editor diagnostics
 
-Install Blunt Code 0.68 or newer and [download bluntcode.vsix](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). In VS Code or Cursor run **Extensions: Install from VSIX…** and select that file. Open a trusted local folder. For a portable CLI set `bluntcode.executable` in user settings to the full executable path.
+Install Blunt Code 0.69 or newer and [download bluntcode.vsix](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). In VS Code or Cursor run **Extensions: Install from VSIX…** and select that file. Open a trusted local folder. For a portable CLI set `bluntcode.executable` in user settings to the full executable path.
 
+- **Blunt Code: Check Current File for Secrets** lists possible credentials in the current editor, including unsaved changes. Select a result to jump to its location. Values stay out of the list.
+- **Blunt Code: Copy Selection with Secrets Masked** checks the whole file and copies one selection. Each selected part of a sensitive line becomes `***`, including selections inside private key blocks. If nothing matches, confirm before copying the selection unchanged. A failed check or a change to the selection or document cancels the copy. Review the result before sharing. Detection can miss secrets.
 - **Blunt Code: Show Workflow Job Order** groups jobs in the active GitHub Actions buffer by dependency stage. Search job IDs or prerequisites, then select a job to jump to its source. Open the repository root as the workspace folder.
 - **Blunt Code: Remove an Identical Config Entry** offers adjacent, identically spelled scalar entries in JSON, JSONC, YAML and dotenv. Choose one pair to remove the earlier line. The editor checks the proposed buffer first and cancels if the document changes, validation fails or the expected rule counts do not match. It does not call Save. Normal editor auto-save settings still apply. Use Undo to reverse the edit.
 - **Blunt Code: Check Current File Without Saving** previews the current file in a trusted local folder, including unsaved edits. Pick an issue to jump to its line. The preview runs only on request and leaves the Problems list and project history intact. Results expire if the editor text changes.
@@ -96,6 +98,10 @@ To preview a buffer from a terminal, pipe UTF-8 text to `bluntcode findings chec
 ```sh
 echo '{"port":3000,"port":4000}' | bluntcode findings check-buffer settings.json
 ```
+
+For secrets only, pipe the entire file through stdin. In Bash, run `bluntcode findings check-buffer config.js --secrets < config.js`. The command works on unfinished files and includes matches with inline ignores. It reads up to 1 MiB of UTF-8 and accepts up to 50 detector matches. Incomplete checks exit 3 with no result.
+
+The JSON has state `secret_preview`. Each entry in `diagnostics` gives a rule, title, severity and one-based line and Unicode column. The `masked_lines` array lists one-based lines to hide when copying. It can include more lines than the diagnostics, such as key bodies, repeated values and authorization headers. Neither source text nor value prefixes are returned. No scan is saved.
 
 To preview a [GitHub Actions workflow](analyzers.md#github-actions-workflows) in PowerShell, run the following from the repository root.
 

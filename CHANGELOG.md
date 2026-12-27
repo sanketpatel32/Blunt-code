@@ -19,6 +19,15 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.69.0] - 2026-12-27
+
+### Added
+- Check unsaved files for possible secrets in VS Code and Cursor. Jump to a match without displaying its value in the picker or adding a scan to history. The CLI offers the same preview with `findings check-buffer --secrets`.
+- **Copy Selection with Secrets Masked** checks the entire file before replacing sensitive lines in the selected snippet. It asks before copying unchanged text.
+
+### Changed
+- The README opens with *The Key Job*, an 18-second film with English captions, and a shorter guide to common editor tasks.
+
 ## [0.68.0] - 2026-12-27
 
 ### Added

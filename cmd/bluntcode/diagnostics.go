@@ -14,6 +14,7 @@ import (
 
 	"bluntcode/internal/analyzers"
 	"bluntcode/internal/analyzers/correctness"
+	"bluntcode/internal/analyzers/secrets"
 	"bluntcode/internal/core"
 	"bluntcode/internal/database"
 	"bluntcode/internal/redact"
@@ -21,19 +22,38 @@ import (
 	"bluntcode/internal/workspace"
 )
 
-const bufferUsage = "bluntcode findings check-buffer <relative-path> [--workflow-plan]"
+const bufferUsage = "bluntcode findings check-buffer <relative-path> [--workflow-plan | --secrets]"
 
 // The buffer comes through stdin. Never load project files or open scan history.
 func checkBuffer(args []string, input io.Reader, out, errOut io.Writer) int {
 	planning := len(args) == 2 && args[1] == "--workflow-plan"
-	if (!planning && len(args) != 1) || !safeDiagnosticPath(filepath.ToSlash(args[0])) {
+	checkSecrets := len(args) == 2 && args[1] == "--secrets"
+	if (!planning && !checkSecrets && len(args) != 1) || args[0] == "--secrets" || args[0] == "--workflow-plan" ||
+		!safeDiagnosticPath(filepath.ToSlash(args[0])) {
 		fmt.Fprintln(errOut, "usage: "+bufferUsage)
 		return 2
 	}
-	data, err := io.ReadAll(io.LimitReader(input, correctness.MaxBytes+1))
-	if err != nil || len(data) > correctness.MaxBytes || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		fmt.Fprintln(errOut, "Expected up to 2 MiB of UTF-8 text on stdin.")
+	limit := correctness.MaxBytes
+	if checkSecrets {
+		limit = secrets.MaxBufferBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(input, int64(limit)+1))
+	if err != nil || len(data) > limit || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		fmt.Fprintf(errOut, "Expected up to %d MiB of UTF-8 text on stdin.\n", limit>>20)
 		return 3
+	}
+	if checkSecrets {
+		issues, lines, ok := secrets.CheckBuffer(data)
+		if !ok {
+			fmt.Fprintln(errOut, "Incomplete secret preview. Check the 1 MiB and 50-match limits.")
+			return 3
+		}
+		if err := json.NewEncoder(out).Encode(map[string]any{
+			"state": "secret_preview", "diagnostics": issues, "masked_lines": lines,
+		}); err != nil {
+			return 3
+		}
+		return 0
 	}
 	rows, ok := correctness.CheckBuffer(filepath.ToSlash(args[0]), data)
 	if !ok {

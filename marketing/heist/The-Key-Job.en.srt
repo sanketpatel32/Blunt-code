@@ -1,0 +1,45 @@
+1
+00:00:00,000 --> 00:00:01,560
+[Brass hit, quick mechanical footsteps]
+Officer: Anything to declare?
+
+2
+00:00:01,834 --> 00:00:03,434
+Courier: Just a tiny commit.
+
+3
+00:00:03,570 --> 00:00:05,940
+[Footsteps quicken. A scanner chirps.
+The music stops.]
+
+4
+00:00:06,030 --> 00:00:07,675
+Officer: Is that an API key?
+
+5
+00:00:07,900 --> 00:00:08,584
+Courier: That’s…
+
+6
+00:00:08,600 --> 00:00:09,633
+my house key.
+
+7
+00:00:09,833 --> 00:00:10,306
+[Camera clicks. Brass returns.]
+
+8
+00:00:10,320 --> 00:00:12,852
+Blunt Code scans your project for secrets,
+
+9
+00:00:12,857 --> 00:00:14,178
+right on your machine.
+
+10
+00:00:14,565 --> 00:00:16,490
+Try it free on GitHub.
+
+11
+00:00:16,500 --> 00:00:17,967
+[Camera shutter, two short plucks]

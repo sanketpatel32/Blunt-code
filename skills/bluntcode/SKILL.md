@@ -33,6 +33,8 @@ PowerShell assigns only stdout to `$raw`. If your host merges streams, add `2> $
 
 ## Inspect and verify
 
+For a local secret preview in 0.69+, pipe the complete buffer (up to 1 MiB of UTF-8) to `bluntcode findings check-buffer <relative-path> --secrets`. Use rule names and locations only. Keep source and matches out of arguments, logs and replies. An empty result cannot certify a file safe to share.
+
 For GitHub Actions in 0.68+, use `findings check-buffer .github/workflows/ci.yml` with UTF-8 workflow text on stdin. Add `--workflow-plan` for literal dependencies, stage numbers and source lines. This never executes the workflow. A successful plan does not verify CI. Recheck any editor cleanup with the project’s tests.
 
 For unsaved source checks in 0.67+, pipe UTF-8 directly to `bluntcode findings check-buffer <relative-path>` via stdin. Keep unsaved contents out of arguments and logs. This limited preview checks conflicts and configuration mistakes, produces no usable scan ID and cannot verify a fix. Use `first_file`, `first_line` and `hint` when available to inspect both occurrences. A secrets read limit or missing file can leave coverage incomplete.

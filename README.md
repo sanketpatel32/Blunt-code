@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="https://github.com/sanketpatel32/Blunt-code/raw/main/web/public/bluntcode-mark.svg" alt="Blunt Code mark" width="96" />
+  <img src="https://raw.githubusercontent.com/sanketpatel32/Blunt-code/main/web/public/bluntcode-mark.svg" alt="" width="64" height="64" />
 </p>
 
 <h1 align="center">Blunt Code</h1>
 
 <p align="center">
-  <strong>Review code, configuration mistakes and security findings locally.</strong><br/>
-  Start offline with built-in checks, then add linters, dependency scans, and PR review as needed.
+  <strong>Catch exposed keys, broken workflows and configuration mistakes before you commit.</strong><br/>
+  Run your first scan offline from the Windows app, your editor or the command line.
 </p>
 
 <p align="center">
@@ -17,25 +17,22 @@
 </p>
 
 <p align="center">
-  <a href="https://sanketpatel32.github.io/Blunt-code/">Website</a> ·
-  <a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video.mp4">Video</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#vs-code-and-cursor">VS Code &amp; Cursor</a> ·
   <a href="#features">Features</a> ·
-  <a href="#for-ai-agents">Agent skill</a> ·
-  <a href="#local-coding-agents-over-mcp">MCP</a> ·
+  <a href="#for-ai-agents">Agents &amp; MCP</a> ·
   <a href="#cli">CLI</a> ·
-  <a href="#analyzers-and-profiles">Analyzers</a> ·
-  <a href="#privacy">Privacy</a> ·
-  <a href="docs/ci.md">CI guide</a> ·
-  <a href="https://github.com/sanketpatel32/Blunt-code/blob/main/CHANGELOG.md">Changelog</a>
+  <a href="#documentation">Docs</a> ·
+  <a href="https://sanketpatel32.github.io/Blunt-code/">Website</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video.mp4">
-    <img src="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video-poster.jpg" alt="Blunt Code 35-second product tour" width="720" />
+  <a href="https://sanketpatel32.github.io/Blunt-code/the-key-job.mp4">
+    <img src="https://raw.githubusercontent.com/sanketpatel32/Blunt-code/main/marketing/heist/Blunt-Code-The-Key-Job-Cover.jpg" alt="Watch The Key Job, an 18-second film about an API key hidden in a commit" width="800" />
   </a><br/>
-  <sub><strong>Watch the 35-second tour</strong> — scan to graded risk board, all on your machine. <a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video.mp4">Direct link</a></sub>
+  <strong><a href="https://sanketpatel32.github.io/Blunt-code/the-key-job.mp4">▶ Watch The Key Job</a></strong> &nbsp; 18 seconds · 1080p<br/>
+  <sub><a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/heist/share/Blunt-Code-The-Key-Job-Share.mp4">Download MP4 (6.1 MB)</a> · <a href="https://github.com/sanketpatel32/Blunt-code/blob/main/marketing/heist/The-Key-Job.en.srt">English captions</a> · <a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video.mp4">35-second product tour</a></sub>
 </p>
 
 ---
@@ -115,17 +112,17 @@ Set-Location Blunt-code
 
 [Download the Blunt Code extension](https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix). Choose **Extensions: Install from VSIX…** in the Command Palette, then open a trusted local project. The extension uses the installed Blunt Code CLI.
 
-Run **Blunt Code: Scan Folder** for one check or **Blunt Code: Start Scanning on Save** for continuous checks. Select a finding in **Problems** to jump to the line. **Copy Findings for Agent** puts the scan ID and visible finding references on your clipboard.
+Run **Blunt Code: Scan Folder** once or **Start Scanning on Save** for continuous checks. Select a finding in **Problems** to open its source line.
 
-**Before saving**, run **Blunt Code: Check Current File Without Saving** to preview merge conflicts, duplicate configuration entries and JSON manifest errors. Choose a result to jump to the line. The preview stays local and does not create a scan record. For project-wide checks such as import capitalization and Go cleanup mistakes, run a Local scan.
+| Before you… | Run this Blunt Code command |
+|---|---|
+| Save an API client | **Check Current File for Secrets** jumps to a possible credential in your unsaved code. The results omit the value. |
+| Paste code into a chat | Select a snippet and choose **Copy Selection with Secrets Masked**. It replaces sensitive lines with `***` on the clipboard. Review the copy before sharing. |
+| Commit a config file | **Check Current File Without Saving** catches conflicts, duplicate entries and manifest errors. **Remove an Identical Config Entry** rechecks a proposed edit before applying it. |
+| Push a GitHub Actions change | **Show Workflow Job Order** lists dependency stages and jumps to each job. [Workflow checks](docs/analyzers.md#github-actions-workflows) catch missing jobs and cycles without running CI. |
+| Review a teammate’s fix | **Choose a Saved Scan**, then **Toggle New Findings Since This Scan**. Open a newer scan from the same folder and profile to see what appeared. |
 
-**Check GitHub Actions locally.** Open a workflow in a trusted project and run **Blunt Code: Show Workflow Job Order**. Pick a job to jump to its definition. **Check Current File Without Saving** catches missing dependencies, cycles and [other workflow mistakes](docs/analyzers.md#github-actions-workflows) without running the workflow.
-
-**Clean up duplicate settings.** Run **Blunt Code: Remove an Identical Config Entry**. Choose a proposed line removal or press Esc to cancel. Blunt Code rechecks the proposed text and leaves conflicting values alone.
-
-**Review without rescanning.** Run **Blunt Code: Open Last Scan Without Scanning** or `bluntcode findings diagnostics .`. Check the saved timestamp before relying on a location. **Find and Open Issue** searches by file, title, analyzer or rule. **Toggle New Findings Since This Scan** hides existing findings until you toggle it off. **Pause Scanning on Save** keeps markers visible.
-
-**Compare two saved scans.** Use **Choose a Saved Scan** to open an older result. Run **Toggle New Findings Since This Scan** and choose a newer scan from the same folder and profile. **Filter Findings by File** narrows Problems to one file. Use **Copy Selected Findings for Agent** to share only the references you pick.
+The two secret commands check up to 1 MiB locally without saving or creating scan history. For issue references without source code, use **Copy Selected Findings for Agent**. [All editor commands and limits](docs/CLI.md#editor-diagnostics)
 
 For a short terminal review, `bluntcode findings diagnostics . --severity medium+ --limit 10` reads the saved result without starting any analyzers.
 
@@ -137,6 +134,7 @@ For other editors, run `bluntcode scan . --profile local --incremental --watch -
 
 | Area | What you get |
 |---|---|
+| **Before you commit** | [Check unsaved code for secrets](#vs-code-and-cursor), mask sensitive lines in a copy, inspect GitHub Actions dependencies and clean up duplicate settings. |
 | **Private by design** | Loopback-only server (`127.0.0.1`), per-launch bearer auth, zero telemetry (bundled analyzers' telemetry off too), opt-in update check, local SQLite at `%LOCALAPPDATA%\BluntCode\bluntcode.db` |
 | **15 analyzers, 5 profiles** | Built-in source checks, project structure, secrets, static pentest, TODO/FIXME, and license scanners, plus managed Ruff, Biome, Gitleaks, Semgrep, OSV Scanner, Trivy, Checkov, built-in duplicate detection, and live DAST probing |
 | **Diff & PR review** | Merge-base `--diff BASE` scans, `pre-commit`/`pre-push` git hooks, GitHub & Bitbucket PR inbox with isolated git fetches, opt-in auto-poll, and preview-before-post summary comments |
@@ -229,6 +227,7 @@ For future Windows sessions, use [agent setup](#for-ai-agents) with `--path` or 
 
 | Task | Command |
 |---|---|
+| Check a UTF-8 buffer piped to stdin for secrets | `bluntcode findings check-buffer config.js --secrets` |
 | Review unused code and dependencies after a Local scan | `bluntcode findings list <scan-id> --analyzer structure` |
 | Print the built-in agent guide | `bluntcode agent docs` |
 | Get a JSON summary without opening a window | `bluntcode agent scan . --profile local --fail-on high+` |

@@ -282,6 +282,66 @@ function activeBuffer(h, file, text) {
   return doc
 }
 
+test('secret preview jumps to a Unicode location without exposing source or scanning', async () => {
+  const h = harness(async (_,file,text,mode) => {
+    assert.equal(mode,'--secrets')
+    assert.equal(text,'🔑 demo')
+    return {diagnostics:[{line:1,column:3,title:'Possible secret'}],masked_lines:[1]}
+  })
+  activeBuffer(h,'draft.js','🔑 demo')
+  h.pick = items => {
+    assert.ok(!JSON.stringify(items).includes('demo'))
+    return items[0]
+  }
+  await h.commands.checkSecrets()
+  assert.deepEqual(h.opened[1],[0,3,0,4])
+  assert.equal(h.runs.length,0)
+  assert.equal(h.clip,undefined)
+})
+
+function selectSnippet(h, text, snippet, startLine) {
+  const doc = activeBuffer(h,'draft.js',text)
+  const editor = h.window.activeTextEditor
+  const range = {start:{line:startLine},isEqual:other => other === range}
+  editor.selection = range
+  editor.selections = [range]
+  doc.getText = selection => selection === range ? snippet : text
+  return editor
+}
+
+test('masked copy checks the entire file and only copies the selection, including partial sensitive lines', async () => {
+  const text = 'outside\r\nkey start\r\nbody\r\nend\r\nsafe\r\noutside'
+  const h = harness(async (_,file,input,mode) => {
+    assert.equal(input,text)
+    assert.equal(mode,'--secrets')
+    return {diagnostics:[{line:2}],masked_lines:[2,3,4]}
+  })
+  selectSnippet(h,text,'ody\r\nend\r\nsafe\r\n',2)
+  await h.commands.copyMasked()
+  assert.equal(h.clip,'***\r\n***\r\nsafe\r\n')
+  assert.equal(h.edited,undefined)
+  assert.equal(h.runs.length,0)
+})
+
+test('masked copy fails closed on changes, errors, invalid results and cancelled plain copies', async () => {
+  for (const mode of ['edited','moved','untrusted','failed','invalid','missing','cancelled','confirmed']) {
+    const h = harness(async () => {
+      if (mode === 'edited') editor.document.version++
+      if (mode === 'moved') editor.selection = {}
+      if (mode === 'untrusted') h.workspace.isTrusted = false
+      if (mode === 'failed') throw Error('incomplete')
+      if (mode === 'invalid') return {diagnostics:[],masked_lines:[2]}
+      if (mode === 'missing') return {diagnostics:[{line:1}],masked_lines:[]}
+      if (mode === 'cancelled' || mode === 'confirmed') return {diagnostics:[],masked_lines:[]}
+      return {diagnostics:[{line:1}],masked_lines:[1]}
+    })
+    const editor = selectSnippet(h,'plain','plain',0)
+    if (mode === 'confirmed') h.window.showWarningMessage = () => 'Copy unchanged'
+    await h.commands.copyMasked()
+    assert.equal(h.clip,mode === 'confirmed' ? 'plain' : undefined,mode)
+  }
+})
+
 test('cleanup verifies an adjacent duplicate before a single editor edit', async () => {
   for (const [file,rule,text,want] of [
     ['a.yaml','duplicate-yaml-key','port: 8\nport: 8\n','port: 8\n'],
@@ -337,7 +397,7 @@ test('cancelled, stale, failed or regressing cleanup does not modify text', asyn
 
 test('job order chooses a job in the current buffer without scanning', async () => {
   const h=harness(async (_,file,text,plan) => {
-    assert.equal(plan,true)
+    assert.equal(plan,'--workflow-plan')
     return [{id:'test',line:2,stage:1,needs:[]},{id:'build',line:3,stage:2,needs:['test']}]
   })
   activeBuffer(h,'.github/workflows/test.yaml','jobs:\n  test: {}\n  build: {needs: test}')

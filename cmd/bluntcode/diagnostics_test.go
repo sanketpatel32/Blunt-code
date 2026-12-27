@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,6 +179,55 @@ func TestRelatedLocationsAreBounded(t *testing.T) {
 		if (row.FirstLine == 7 && row.FirstFile == file) != (file == "safe/a.ts") {
 			t.Fatal(file, row)
 		}
+	}
+}
+
+func TestSecretBuffer(t *testing.T) {
+	for _, bad := range [][]string{nil, {"--secrets"}, {"--workflow-plan", "--secrets"}, {"draft.js", "--secrets", "--workflow-plan"}} {
+		if checkBuffer(bad, nil, io.Discard, io.Discard) != 2 {
+			t.Fatalf("accepted missing path or incompatible modes: %v", bad)
+		}
+	}
+	args := []string{"draft.json", "--secrets"}
+	// The draft need not parse. Never reveal ignored matches, previews or key bodies.
+	secret := "Q9x6" + "Z2t8p1Rw"
+	input := "// bluntcode:ignore\r\n🔑 password = \"" + secret + "\"\r\n" +
+		"-----BEGIN PRIVATE KEY-----\r\nbodyOnly\r\n-----END PRIVATE KEY-----\r\n" +
+		"ordinary line\r\n" + secret + "\r\nAuthorization: Bearer shortValue\r\n"
+	var out, errs bytes.Buffer
+	if code := checkBuffer(args, strings.NewReader(input), &out, &errs); code != 0 || errs.Len() != 0 {
+		t.Fatal(code, errs.String())
+	}
+	var got struct {
+		State       string             `json:"state"`
+		Diagnostics []editorDiagnostic `json:"diagnostics"`
+		Masked      []int              `json:"masked_lines"`
+	}
+	if json.Unmarshal(out.Bytes(), &got) != nil || got.State != "secret_preview" || len(got.Diagnostics) != 2 ||
+		!slices.Equal(got.Masked, []int{2, 3, 4, 5, 7, 8}) {
+		t.Fatal("expected two findings and full masking coverage")
+	}
+	for _, raw := range []string{secret[:4], "bodyOnly", "shortValue", "password", "ordinary line"} {
+		if strings.Contains(out.String(), raw) {
+			t.Fatal("secret preview echoed input")
+		}
+	}
+	for _, issue := range got.Diagnostics {
+		if issue.Rule == "secrets.generic-assignment" && (issue.Line != 2 || issue.Column != 15) {
+			t.Fatal("incorrect Unicode location")
+		}
+	}
+	for _, invalid := range []string{strings.Repeat("a", 1<<20+1), strings.Repeat("token=\""+secret+"\"\n", 51), "\xff", "a\x00b"} {
+		out.Reset()
+		errs.Reset()
+		if checkBuffer(args, strings.NewReader(invalid), &out, &errs) != 3 || out.Len() != 0 || strings.Contains(errs.String(), secret[:4]) {
+			t.Fatal("incomplete preview must fail without data")
+		}
+	}
+	out.Reset()
+	if checkBuffer(args, strings.NewReader("plain"), &out, &errs) != 0 ||
+		!strings.Contains(out.String(), `"diagnostics":[]`) || !strings.Contains(out.String(), `"masked_lines":[]`) {
+		t.Fatal("expected empty arrays")
 	}
 }
 
