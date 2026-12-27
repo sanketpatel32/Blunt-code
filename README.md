@@ -10,21 +10,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/sanketpatel32/Blunt-code/releases"><img src="https://img.shields.io/github/v/release/sanketpatel32/Blunt-code?label=version&color=1a1a1a" alt="release" /></a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20CLI-0a66ff" alt="platform" />
-  <img src="https://img.shields.io/badge/privacy-local%20by%20default-0a6522" alt="privacy" />
-  <img src="https://img.shields.io/badge/license-MIT-8a8a8a" alt="license" />
-</p>
-
-<p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#vs-code-and-cursor">VS Code &amp; Cursor</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#for-ai-agents">Agents &amp; MCP</a> ·
-  <a href="#cli">CLI</a> ·
-  <a href="#documentation">Docs</a> ·
-  <a href="https://sanketpatel32.github.io/Blunt-code/">Website</a>
+  <strong><a href="https://github.com/sanketpatel32/Blunt-code/releases/latest/download/install.cmd">Download for Windows</a></strong> &nbsp; · &nbsp;
+  <a href="https://github.com/sanketpatel32/Blunt-code/releases/latest">Linux CLI &amp; portable ZIP</a> &nbsp; · &nbsp;
+  <a href="https://github.com/sanketpatel32/Blunt-code/releases/latest/download/bluntcode.vsix">VS Code &amp; Cursor extension</a>
 </p>
 
 <p align="center">
@@ -33,6 +21,17 @@
   </a><br/>
   <strong><a href="https://sanketpatel32.github.io/Blunt-code/the-key-job.mp4">▶ Watch The Key Job</a></strong> &nbsp; 18 seconds · 1080p<br/>
   <sub><a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/heist/share/Blunt-Code-The-Key-Job-Share.mp4">Download MP4 (6.1 MB)</a> · <a href="https://github.com/sanketpatel32/Blunt-code/blob/main/marketing/heist/The-Key-Job.en.srt">English captions</a> · <a href="https://github.com/sanketpatel32/Blunt-code/raw/main/marketing/market-video.mp4">35-second product tour</a></sub>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#vs-code-and-cursor">Editor guide</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#for-ai-agents">Agents &amp; MCP</a> ·
+  <a href="#cli">CLI</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="https://sanketpatel32.github.io/Blunt-code/">Website</a>
 </p>
 
 ---

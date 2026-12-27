@@ -19,6 +19,11 @@ records differ for older versions:
   0.21.2.
 - **0.3.0, 0.4.0** are tagged but have no GitHub release page.
 
+## [0.69.1] - 2026-12-27
+
+### Fixed
+- The README now links directly to the Windows installer, portable packages and editor extension. The download links stay readable when the external badge service is unavailable.
+
 ## [0.69.0] - 2026-12-27
 
 ### Added

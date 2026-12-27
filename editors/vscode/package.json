@@ -3,7 +3,7 @@
   "displayName": "Blunt Code",
   "description": "Run offline Blunt Code scans on demand or on save and jump to findings in Problems.",
   "publisher": "sanketpatel32",
-  "version": "0.69.0",
+  "version": "0.69.1",
   "license": "MIT",
   "repository": {"type":"git","url":"https://github.com/sanketpatel32/Blunt-code.git"},
   "engines": {"vscode": "^1.85.0"},
